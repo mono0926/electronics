@@ -5,6 +5,7 @@ monoの電子工作プロジェクトのリポジトリです。
 
 ## 🛠 プロジェクト一覧
 
+- [AI Bot](ai-bot/README.md) - 余った iPhone 11 × ESP32 2WD で作る自律 AI ペットロボット
 - [Cube Timer](cube-timer/README.md) - スピードキューブ用タイマーの製作
 - [Piano LED Visualizer](piano-led-visualizer/README.md) - ピアノ演奏をLEDで視覚化するプロジェクト
 
