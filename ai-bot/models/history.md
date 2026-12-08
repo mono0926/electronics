@@ -7,6 +7,12 @@
 
 ## 履歴
 
+### v2.1.0 (2026-12-08)
+- **ゆめかわ「うさ耳＆リボン」スナップ装着アタッチメント ([`ai_bot_kawaii_ears.step`](ai_bot_kawaii_ears.step)) 追加**:
+  - クレードル上部バー (`46.0 × 18.4 × 5.0mm`) にツールレスで上から差し込める U 字サドル構造（PETG 片側クリアランス `0.25mm`、前面脚 `Z_mounted = 78.5mm` 止めで iPhone 11 本体・画面と完全無干渉）。
+  - 前面リボンの下側に 45° サポートレス受け台を組み込み、`Z = 0` 正立配置のままで完全サポート不要（Bambu Lab P2S / `0.4mm` ノズル / `0.20mm` / `PETG` 実スライス：約 1時間2分・`15.08g`・警告ゼロ）。
+  - `test_ai_bot_chassis.py` にクレードル／iPhone 11 無干渉テストを追加し 5/5 PASS を確認。
+
 ### v2.0.0 (2026-12-08)
 - **`build123d` Python CAD へ全面刷新 ＆ STEP 出力対応**:
   - OpenSCAD (`ai_bot_chassis.scad`) から `build123d` (`ai_bot_chassis.py`) へ移行し、Bambu Studio / Autodesk Fusion へ劣化なく直接読み込める B-Rep `.step`（`ai_bot_bottom.step`, `ai_bot_top.step`, `ai_bot_cradle.step`, `ai_bot_hardware.step`）を自動出力する構成へアップデート。

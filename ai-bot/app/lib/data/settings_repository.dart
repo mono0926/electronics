@@ -31,7 +31,11 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
             1.0,
         dualCameraEnabled: values[_keyDualCam] != 'false',
         demoMode: values[_keyDemoMode] != 'false',
-        faceStyle: faceRaw == 'kaomoji' ? FaceStyle.kaomoji : FaceStyle.dog,
+        faceStyle: switch (faceRaw) {
+          'dog' => FaceStyle.dog,
+          'kaomoji' => FaceStyle.kaomoji,
+          _ => FaceStyle.kawaii,
+        },
       );
     } on Object catch (_) {
       return const RobotSettings();

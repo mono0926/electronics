@@ -34,6 +34,7 @@ class GeminiLiveService() {
     String modelName = 'gemini-3.8-live',
     String? memoryPromptBlock,
     String? resumptionHandle,
+    bool kawaiiMode = true,
   }) async {
     await disconnect();
     if (apiKey.trim().isEmpty && ephemeralToken.trim().isEmpty) {
@@ -101,6 +102,7 @@ class GeminiLiveService() {
         modelName: modelName,
         memoryPromptBlock: memoryPromptBlock,
         resumptionHandle: resumptionHandle,
+        kawaiiMode: kawaiiMode,
       );
       channel.sink.add(jsonEncode(setup));
 

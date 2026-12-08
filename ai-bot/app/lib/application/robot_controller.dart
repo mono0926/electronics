@@ -93,6 +93,12 @@ class RobotController() extends Notifier<RobotUiState> {
   double _lastTargetCenterX = 0.5;
   static const _searchTimeout = Duration(milliseconds: 3500);
 
+  Timer? _petResetTimer;
+  Timer? _idleTimer;
+  DateTime _lastActivityAt = DateTime.now();
+  DateTime? _lastPetCueSentAt;
+  static const _idleSleepTimeout = Duration(seconds: 35);
+
   BotMemorySnapshot _memorySnapshot = BotMemorySnapshot.empty;
   final StringBuffer _pendingUserTranscript = StringBuffer();
   final StringBuffer _pendingAiTranscript = StringBuffer();
@@ -205,6 +211,22 @@ class RobotController() extends Notifier<RobotUiState> {
           activeCamera: started.activeCamera,
         ),
       );
+      _idleTimer?.cancel();
+      _idleTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+        if (!ref.mounted ||
+            state.liveConnected ||
+            state.followMode != FollowMode.off ||
+            _isDrainingQueue) {
+          return;
+        }
+        if (DateTime.now().difference(_lastActivityAt) >= _idleSleepTimeout &&
+            state.mood != RobotMood.sleepy) {
+          state = state.copyWith(
+            mood: RobotMood.sleepy,
+            statusBanner: 'すやすやおひるね中…（なでなでして起こしてね）',
+          );
+        }
+      });
     } on Object catch (_) {
       // 実機外では無視
     }
@@ -219,6 +241,16 @@ class RobotController() extends Notifier<RobotUiState> {
       return;
     }
     state = state.copyWith(face: face);
+
+    if (face.detected || face.personDetected) {
+      _lastActivityAt = DateTime.now();
+      if (state.mood == RobotMood.sleepy && !state.liveConnected) {
+        state = state.copyWith(
+          mood: RobotMood.happy,
+          statusBanner: _defaultBanner(state.settings),
+        );
+      }
+    }
 
     // 追従操舵は前面カメラの検出結果のときのみ実行（アクションキュー実行中・旋回中は譲る）
     if (!face.sourceIsFront ||
@@ -412,10 +444,45 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> toggleFaceStyle() async {
-    final next = state.settings.faceStyle == FaceStyle.dog
-        ? FaceStyle.kaomoji
-        : FaceStyle.dog;
+    final next = switch (state.settings.faceStyle) {
+      FaceStyle.kawaii => FaceStyle.dog,
+      FaceStyle.dog => FaceStyle.kaomoji,
+      FaceStyle.kaomoji => FaceStyle.kawaii,
+    };
     await updateSettings(state.settings.copyWith(faceStyle: next));
+  }
+
+  /// 画面をなでなでしたときの喜び反応（ハート＆うさ耳ふりふり＆会話中ならリアクション通知）。
+  void onPetted() {
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    _petResetTimer?.cancel();
+    state = state.copyWith(
+      isBeingPetted: true,
+      mood: RobotMood.happy,
+      statusBanner: 'なでなでされてうれしいぴょん♪',
+    );
+    _petResetTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (!ref.mounted) {
+        return;
+      }
+      state = state.copyWith(
+        isBeingPetted: false,
+        mood: state.liveConnected ? RobotMood.listening : RobotMood.neutral,
+        statusBanner: state.liveConnected
+            ? 'Gemini Live 会話中（音声＋映像ストリーミング）'
+            : _defaultBanner(state.settings),
+      );
+    });
+
+    if (_live.isConnected &&
+        (_lastPetCueSentAt == null ||
+            now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4))) {
+      _lastPetCueSentAt = now;
+      _live.sendText(
+        '[イベント] 4歳のおともだちが画面をなでなでしてくれました！うれしそうに短くおへんじしてね。',
+      );
+    }
   }
 
   void setMood(RobotMood mood) {
@@ -631,6 +698,7 @@ class RobotController() extends Notifier<RobotUiState> {
       modelName: state.settings.modelName,
       memoryPromptBlock: _memorySnapshot.buildPromptMemoryBlock(),
       resumptionHandle: resumptionHandle,
+      kawaiiMode: state.settings.faceStyle == FaceStyle.kawaii,
     );
     if (!ok) {
       return;
@@ -920,6 +988,8 @@ class RobotController() extends Notifier<RobotUiState> {
   void _cleanup(DualCameraService camera, LiveAudioService audio) {
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();
+    _petResetTimer?.cancel();
+    _idleTimer?.cancel();
     unawaited(_bleStatusSub?.cancel());
     unawaited(_bleErrSub?.cancel());
     unawaited(_telemSub?.cancel());

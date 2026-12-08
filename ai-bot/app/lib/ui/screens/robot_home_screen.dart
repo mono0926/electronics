@@ -6,6 +6,7 @@ import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/kawaii_face_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +17,7 @@ class const RobotHomeScreen({super.key}) extends ConsumerStatefulWidget {
 
 class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
   bool _showOverlay = false;
+  Offset? _petFocalPoint;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +43,7 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // フルスクリーン顔 UI（画面タップで会話開始 or 笑顔ダンス、長押し/ボタンでパネル表示）
+          // フルスクリーン顔 UI（タップで会話開始/ダンス、なでなでで喜び演出、長押しでパネル表示）
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
@@ -51,18 +53,36 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                 unawaited(ctrl.doHappyDance());
               }
             },
+            onPanStart: (details) {
+              setState(() => _petFocalPoint = details.localPosition);
+              ctrl.onPetted();
+            },
+            onPanUpdate: (details) {
+              setState(() => _petFocalPoint = details.localPosition);
+              ctrl.onPetted();
+            },
+            onPanEnd: (_) => setState(() => _petFocalPoint = null),
+            onPanCancel: () => setState(() => _petFocalPoint = null),
             onLongPress: () => setState(() => _showOverlay = !_showOverlay),
-            child: ui.settings.faceStyle == FaceStyle.dog
-                ? DogFaceView(
-                    mood: ui.mood,
-                    gazeX: gazeX,
-                    gazeY: gazeY,
-                  )
-                : KaomojiFaceView(
-                    mood: ui.mood,
-                    gazeX: gazeX,
-                    gazeY: gazeY,
-                  ),
+            child: switch (ui.settings.faceStyle) {
+              FaceStyle.kawaii => KawaiiFaceView(
+                mood: ui.mood,
+                gazeX: gazeX,
+                gazeY: gazeY,
+                isBeingPetted: ui.isBeingPetted,
+                petFocalPoint: _petFocalPoint,
+              ),
+              FaceStyle.dog => DogFaceView(
+                mood: ui.mood,
+                gazeX: gazeX,
+                gazeY: gazeY,
+              ),
+              FaceStyle.kaomoji => KaomojiFaceView(
+                mood: ui.mood,
+                gazeX: gazeX,
+                gazeY: gazeY,
+              ),
+            },
           ),
 
           // 上部ステータスバー（控えめ表示）
@@ -175,11 +195,11 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                     heroTag: 'face_toggle',
                     tooltip: '顔デザイン切替',
                     onPressed: () => unawaited(ctrl.toggleFaceStyle()),
-                    child: Icon(
-                      ui.settings.faceStyle == FaceStyle.dog
-                          ? Icons.sentiment_satisfied_alt
-                          : Icons.pets,
-                    ),
+                    child: Icon(switch (ui.settings.faceStyle) {
+                      FaceStyle.kawaii => Icons.auto_awesome,
+                      FaceStyle.dog => Icons.pets,
+                      FaceStyle.kaomoji => Icons.sentiment_satisfied_alt,
+                    }),
                   ),
                   const SizedBox(width: 8),
                   FloatingActionButton.small(

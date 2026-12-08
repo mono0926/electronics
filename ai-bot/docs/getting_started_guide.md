@@ -69,7 +69,7 @@ _※画像は AI 生成による完成イメージです_
 ## 🖨 Phase 2：3D プリント ＆ メカ下ごしらえ
 
 1. **実物パーツを採寸**: 届いたモバイルバッテリー・ボールキャスター・TT モーター・タイヤ・iPhone 11 を採寸し、必要なら [`models/ai_bot_chassis.py`](../models/ai_bot_chassis.py) 上部のパラメータを更新して STEP ファイルを再生成します（詳細は [`models/README.md`](../models/README.md)）。
-2. **STEP 印刷**: `ai_bot_bottom.step` / `ai_bot_top.step`（天面を Z=0 へ事前反転済み） / `ai_bot_cradle.step` / `ai_bot_hardware.step` の 4 パーツを Bambu Studio へそのまま読み込み、Bambu Lab P2S（`0.4mm` ノズル・`0.20mm` ピッチ・推奨 PETG）で印刷します。`bottom` / `top` / `hardware` は完全フラット底面でサポートなし印刷でき、`cradle` のみツリーサポート（自動）を使用します。
+2. **STEP 印刷**: `ai_bot_bottom.step` / `ai_bot_top.step`（天面を Z=0 へ事前反転済み） / `ai_bot_cradle.step` / `ai_bot_hardware.step` の基本 4 パーツ（＋ゆめかわ仕様にする場合はオプションの `ai_bot_kawaii_ears.step` も）を Bambu Studio へそのまま読み込み、Bambu Lab P2S（`0.4mm` ノズル・`0.20mm` ピッチ・推奨 PETG）で印刷します。`bottom` / `top` / `hardware` / `kawaii_ears` はサポートなし印刷でき、`cradle` のみツリーサポート（自動）を使用します。
 3. **インサート圧入**: Pinecil V2 を使って `bottom`（外周 6 箇所）、`cradle`（底面 4 箇所）、`hardware`（スキッド 2 箇所）に `M3×4mm` ヒートセットインサートナット（計 12 箇所）を垂直に圧入します。
 4. **モーターのノイズ対策はんだ付け**: 左右 TT モーターの端子間に **`0.1µF` セラミックコンデンサ** を最短距離ではんだ付けし、配線を軽くねじって（ツイストペア）熱収縮チューブで保護します。
 

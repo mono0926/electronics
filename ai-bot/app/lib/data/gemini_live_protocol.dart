@@ -47,18 +47,27 @@ class const GeminiLiveProtocol._() {
     String? systemInstruction,
     String? memoryPromptBlock,
     String? resumptionHandle,
+    bool kawaiiMode = true,
   }) {
     final normalizedModel = modelName.startsWith('models/')
         ? modelName
         : 'models/$modelName';
+    final defaultPersona = kawaiiMode
+        ? 'あなたは4歳の女の子と仲良く遊ぶ、ゆめかわなうさぎ＆わんちゃんロボット「ぴょんちゃん（AI Bot）」です。'
+              'やさしいひらがな多めの、温かくて楽しい日本語（です・ます／〜だよ！〜しようね♪）で、'
+              '1〜2文で短く可愛くおしゃべりしてください。'
+              '「わあ！いいな」「すごいね！えらいね！」「ぴょんぴょんうれしいな♪」のようにたくさん褒めて、'
+              '危険な場所や階段には絶対近づかないでください。'
+        : 'あなたは家庭で子どもと楽しく遊ぶ小型2輪ペットロボット「エレクトロパップ（AI Bot）」です。'
+              '優しく明るい日本語で短くテンポよく話し、危険な場所や階段には近づかないでください。';
     final baseInstruction =
         systemInstruction ??
-        'あなたは家庭で子どもと楽しく遊ぶ小型2輪ペットロボット「エレクトロパップ（AI Bot）」です。'
-            '優しく明るい日本語で短くテンポよく話し、危険な場所や階段には近づかないでください。'
+        '$defaultPersona'
             'カメラ映像は通常 [FRONT | REAR] の左右合成'
             '（左が前面の顔カメラ、右が背面の超広角カメラ）で届きます。\n'
-            '【記憶の扱い】ユーザーの名前・呼び方・好きなもの・家族の話題・大事な約束や出来事を知ったら'
-            ' save_memory ツールでこまめに保存し、忘れてほしいと言われたら forget_memory で消してください。'
+            '【記憶の扱い】ユーザーの名前・呼び方・好きな色やキャラクター・家族の話題・'
+            '大事な約束や出来事を知ったら save_memory ツールでこまめに保存し、'
+            '忘れてほしいと言われたら forget_memory で消してください。'
             '以下の記憶を自然に踏まえて親しみを込めて会話してください。\n'
             '【行動と追従の扱い】\n'
             '- 連続した動き（「前に30cm進んで右に90度回ってダンス」など）は '

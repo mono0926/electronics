@@ -1,20 +1,22 @@
-# AI Bot (iPhone 11 × ESP32 2WD 自律 AI ペットロボット) 🤖🐶✨
+# AI Bot (iPhone 11 × ESP32 2WD 自律 AI ペットロボット) 🤖🐰🐶✨
 
-![完成イメージ：犬顔モード](images/concept_dog_face.jpg)
+![完成イメージ：ゆめかわモード](images/concept_kawaii_face.jpg)
 _※画像は AI 生成による完成イメージです_
 
 余っている **iPhone 11（無印）** を「頭脳・目・耳・口・顔（ディスプレイ）」としてそのまま搭載し、足回りだけを安価な **ESP32 ＋ 2WD 差動駆動シャーシ** で作る、子どもが安全に楽しく遊べる小型自律 AI ペットロボットです。
 
 ## 🎨 完成イメージ・表情バリエーション＆動作デモ
 
-| 犬イラスト風フェイス | カオモジ `(　´･‿･｀)` フェイス | 背面カメラ（高性能リアアイ）構造 |
-| :---: | :---: | :---: |
-| ![犬顔モード](images/concept_dog_face.jpg) | ![カオモジモード](images/concept_kaomoji_face.jpg) | ![背面構造ビュー](images/concept_rear_view.jpg) |
+| ゆめかわ（うさ耳＆リボン） *(既定)* | 犬イラスト風フェイス | カオモジ `(　´･‿･｀)` フェイス | 背面カメラ（リアアイ） |
+| :---: | :---: | :---: | :---: |
+| ![ゆめかわモード](images/concept_kawaii_face.jpg) | ![犬顔モード](images/concept_dog_face.jpg) | ![カオモジモード](images/concept_kaomoji_face.jpg) | ![背面構造ビュー](images/concept_rear_view.jpg) |
 
 ### 🎬 動作イメージ動画
-![動作イメージ GIF](images/concept_demo.gif)
 
-- 高画質 MP4 版（音声付きイメージ）：[images/concept_demo.mp4](images/concept_demo.mp4)
+| ゆめかわバージョン（なでなで＆ダンス） | スタンダードバージョン |
+| :---: | :---: |
+| ![ゆめかわ動作イメージ GIF](images/concept_kawaii_demo.gif) | ![動作イメージ GIF](images/concept_demo.gif) |
+| [MP4（音声付き）](images/concept_kawaii_demo.mp4) | [MP4（音声付き）](images/concept_demo.mp4) |
 
 ---
 
@@ -34,7 +36,7 @@ _※画像は AI 生成による完成イメージです_
 ```
 
 1. **普段のふれあい・会話（画面＝前）**:
-   - 画面いっぱいの可愛い顔（犬イラスト風 / `(　´･‿･｀)` 切替対応）と前面 12MP カメラで、お子さんと目を合わせながら接近・顔追従・音声会話を行います。
+   - 画面いっぱいの可愛い顔（**ゆめかわうさ耳** / 犬イラスト風 / `(　´･‿･｀)` 切替対応）と前面 12MP カメラで、お子さんと目を合わせながら接近・顔追従・音声会話を行います。画面をなでなでするとハートが舞って喜び、しばらく人がいないとすやすや眠ります。
 2. **探索・空間スキャン（背面＝高性能リアアイ）**:
    - 広い部屋の見渡しや ARKit SLAM を使った探索をしたい時だけ、内蔵ジャイロ（`CoreMotion`）制御で **クルッと 180° ターン** して背面 12MP 超広角カメラ（0.5x / 120°）を前に向けて走り、目的を達成したらまたクルッと振り返って報告します。
 3. **15〜20° の両得傾斜角**:
@@ -83,10 +85,10 @@ ai-bot/
 │       └── ai_bot.ino           ← ESP32 BLE + TB6612FNG + 前後 VL53L0X ファームウェア
 ├── models/
 │   ├── README.md                ← 採寸・STEP書き出し・Bambu Lab P2S 印刷ガイド（実スライス統計付き）
-│   ├── ai_bot_chassis.py        ← build123d パラメトリック 3D モデル (4パーツ STEP 生成)
+│   ├── ai_bot_chassis.py        ← build123d パラメトリック 3D モデル (全5パーツ STEP 生成)
 │   ├── test_ai_bot_chassis.py   ← 自動幾何・干渉検証テスト (`unittest`)
 │   ├── history.md               ← 3Dモデル設計変更履歴
-│   └── *.step                   ← Bambu Studio / Fusion 直接読込用 STEP データ (4種)
+│   └── *.step                   ← Bambu Studio / Fusion 直接読込用 STEP データ (基本4種＋うさ耳)
 └── images/                      ← 完成イメージ画像・動作イメージ動画/GIF
 ```
 

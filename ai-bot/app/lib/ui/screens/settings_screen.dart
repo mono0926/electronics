@@ -95,7 +95,8 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             title: const Text('顔デザイン'),
             trailing: SegmentedButton<FaceStyle>(
               segments: const [
-                ButtonSegment(value: FaceStyle.dog, label: Text('犬イラスト')),
+                ButtonSegment(value: FaceStyle.kawaii, label: Text('ゆめかわ')),
+                ButtonSegment(value: FaceStyle.dog, label: Text('犬')),
                 ButtonSegment(value: FaceStyle.kaomoji, label: Text('(´･‿･`)')),
               ],
               selected: {s.faceStyle},

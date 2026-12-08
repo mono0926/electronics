@@ -2,6 +2,7 @@ import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 
 enum FaceStyle() {
+  kawaii,
   dog,
   kaomoji,
 }
@@ -101,7 +102,7 @@ class const RobotSettings({
   final double rightTrim = 1.0,
   final bool dualCameraEnabled = true,
   final bool demoMode = true,
-  final FaceStyle faceStyle = FaceStyle.dog,
+  final FaceStyle faceStyle = FaceStyle.kawaii,
 }) {
   bool get hasGeminiCredentials =>
       apiKey.trim().isNotEmpty || ephemeralToken.trim().isNotEmpty;
@@ -146,6 +147,7 @@ class const RobotUiState({
   required final bool isTurning,
   required final bool isSearchingTarget,
   required final int queuedActionCount,
+  required final bool isBeingPetted,
   required final List<MemoryFact> memories,
   required final String userTranscript,
   required final String aiTranscript,
@@ -166,6 +168,7 @@ class const RobotUiState({
     isTurning: false,
     isSearchingTarget: false,
     queuedActionCount: 0,
+    isBeingPetted: false,
     memories: [],
     userTranscript: '',
     aiTranscript: '',
@@ -187,6 +190,7 @@ class const RobotUiState({
     bool? isTurning,
     bool? isSearchingTarget,
     int? queuedActionCount,
+    bool? isBeingPetted,
     List<MemoryFact>? memories,
     String? userTranscript,
     String? aiTranscript,
@@ -207,6 +211,7 @@ class const RobotUiState({
       isTurning: isTurning ?? this.isTurning,
       isSearchingTarget: isSearchingTarget ?? this.isSearchingTarget,
       queuedActionCount: queuedActionCount ?? this.queuedActionCount,
+      isBeingPetted: isBeingPetted ?? this.isBeingPetted,
       memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
       aiTranscript: aiTranscript ?? this.aiTranscript,

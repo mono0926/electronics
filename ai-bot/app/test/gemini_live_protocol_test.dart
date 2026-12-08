@@ -43,7 +43,20 @@ void main() {
                 as List<dynamic>;
         final sysText =
             (sysParts.first as Map<String, dynamic>)['text'] as String;
+        expect(sysText, contains('ぴょんちゃん'));
         expect(sysText, contains('犬が大好き'));
+
+        final standardSetup =
+            GeminiLiveProtocol.buildSetupMessage(kawaiiMode: false)['setup']
+                as Map<String, dynamic>;
+        final stdParts =
+            (standardSetup['systemInstruction']
+                    as Map<String, dynamic>)['parts']
+                as List<dynamic>;
+        expect(
+          (stdParts.first as Map<String, dynamic>)['text'] as String,
+          contains('エレクトロパップ'),
+        );
 
         expect(setup['contextWindowCompression'], isA<Map<String, dynamic>>());
         expect(
