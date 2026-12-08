@@ -80,5 +80,27 @@ void main() {
       expect(res.leftPct, 60);
       expect(res.rightPct, 60);
     });
+
+    test('computeTiltCompensatedYawDegPerSec handles sign and 18deg tilt', () {
+      // landscapeRight + 18°上向き傾斜では、右旋回(正)で gyroX/Z とも負値になる
+      final turnRightDeg = MotionController.computeTiltCompensatedYawDegPerSec(
+        gyroXRadPerSec: -0.9510565, // -cos(18°)
+        gyroZRadPerSec: -0.3090170, // -sin(18°)
+      );
+      expect(turnRightDeg, closeTo(57.2958, 0.05));
+
+      final turnLeftDeg = MotionController.computeTiltCompensatedYawDegPerSec(
+        gyroXRadPerSec: 0.9510565,
+        gyroZRadPerSec: 0.3090170,
+      );
+      expect(turnLeftDeg, closeTo(-57.2958, 0.05));
+    });
+
+    test('computeScreenGazeX mirrors non-mirrored camera X for viewer', () {
+      expect(MotionController.computeScreenGazeX(0.78), closeTo(0.22, 1e-6));
+      expect(MotionController.computeScreenGazeX(0.20), closeTo(0.80, 1e-6));
+      expect(MotionController.computeScreenGazeX(1.5), 0.0);
+      expect(MotionController.computeScreenGazeX(-0.3), 1.0);
+    });
   });
 }

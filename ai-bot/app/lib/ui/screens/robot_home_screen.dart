@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/application/robot_controller.dart';
+import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
@@ -21,6 +22,15 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
     final ui = ref.watch(robotControllerProvider);
     final ctrl = ref.read(robotControllerProvider.notifier);
 
+    final gazeX = ui.face.sourceIsFront
+        ? MotionController.computeScreenGazeX(ui.face.centerX)
+        : 0.5;
+    final gazeY = ui.face.sourceIsFront ? ui.face.centerY : 0.5;
+    final showBanner =
+        _showOverlay ||
+        (!ui.statusBanner.startsWith('デモモード待機中') &&
+            !ui.statusBanner.startsWith('BLE 実機モード'));
+
     return Scaffold(
       body: Stack(
         fit: StackFit.expand,
@@ -39,13 +49,13 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
             child: ui.settings.faceStyle == FaceStyle.dog
                 ? DogFaceView(
                     mood: ui.mood,
-                    gazeX: ui.face.centerX,
-                    gazeY: ui.face.centerY,
+                    gazeX: gazeX,
+                    gazeY: gazeY,
                   )
                 : KaomojiFaceView(
                     mood: ui.mood,
-                    gazeX: ui.face.centerX,
-                    gazeY: ui.face.centerY,
+                    gazeX: gazeX,
+                    gazeY: gazeY,
                   ),
           ),
 
@@ -126,7 +136,7 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                     _TranscriptBubble(text: '👤 ${ui.userTranscript}'),
                   if (ui.aiTranscript.isNotEmpty)
                     _TranscriptBubble(text: '🐶 ${ui.aiTranscript}'),
-                  if (_showOverlay) _TranscriptBubble(text: ui.statusBanner),
+                  if (showBanner) _TranscriptBubble(text: ui.statusBanner),
                 ],
               ),
             ),

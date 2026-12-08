@@ -72,6 +72,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     )
     try session.setPreferredSampleRate(16000)
     try session.setActive(true)
+    try? session.overrideOutputAudioPort(.speaker)
 
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
@@ -87,6 +88,16 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
     let inputNode = engine.inputNode
     let hwFormat = inputNode.outputFormat(forBus: 0)
+    guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 else {
+      throw NSError(
+        domain: "LiveAudioPlugin",
+        code: -1,
+        userInfo: [
+          NSLocalizedDescriptionKey:
+            "マイク入力フォーマットが無効です（マイク権限を確認してください）",
+        ]
+      )
+    }
     let outFmt = AVAudioFormat(
       commonFormat: .pcmFormatInt16,
       sampleRate: 16000,

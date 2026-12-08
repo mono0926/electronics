@@ -9,8 +9,8 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   unawaited(
     SystemChrome.setPreferredOrientations([
+      // クレードル装着向き（画面左=ノッチ, 右=L字Lightning）およびジャイロ軸符号と一致させる
       DeviceOrientation.landscapeRight,
-      DeviceOrientation.landscapeLeft,
     ]),
   );
   unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));

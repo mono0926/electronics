@@ -25,6 +25,8 @@ class DualCameraService() {
               height: (event['height'] as num?)?.toDouble() ?? 0.0,
               dualCameraActive: event['dualActive'] == true,
               activeCamera: event['activeCamera'] as String? ?? 'front',
+              sourceIsFront: event['sourceIsFront'] as bool? ?? true,
+              sessionInterrupted: event['interrupted'] == true,
             );
           }
           return FaceDetectionResult.none;

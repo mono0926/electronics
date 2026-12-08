@@ -19,6 +19,7 @@ class GeminiLiveService() {
 
   bool _isConnected = false;
   bool get isConnected => _isConnected;
+  Completer<bool>? _setupCompleter;
 
   Future<bool> connect({
     String apiKey = '',
@@ -36,12 +37,13 @@ class GeminiLiveService() {
       ephemeralToken: ephemeralToken,
     );
 
+    final setupCompleter = Completer<bool>();
+    _setupCompleter = setupCompleter;
+
     try {
       final channel = WebSocketChannel.connect(uri);
       await channel.ready;
       _channel = channel;
-      _isConnected = true;
-      _connectionController.add(true);
 
       _sub = channel.stream.listen(
         (raw) {
@@ -56,6 +58,11 @@ class GeminiLiveService() {
           }
           try {
             final event = GeminiLiveProtocol.parseServerMessage(text);
+            if (event.setupComplete && !setupCompleter.isCompleted) {
+              _isConnected = true;
+              _connectionController.add(true);
+              setupCompleter.complete(true);
+            }
             _eventsController.add(event);
           } on Object catch (e) {
             _errorController.add('Live API メッセージ解析失敗: $e');
@@ -63,17 +70,43 @@ class GeminiLiveService() {
         },
         onError: (Object err) {
           _errorController.add('Live API 通信エラー: $err');
+          if (!setupCompleter.isCompleted) {
+            setupCompleter.complete(false);
+          }
           unawaited(disconnect());
         },
         onDone: () {
+          if (!setupCompleter.isCompleted) {
+            _errorController.add('setupComplete 受信前に Live API 接続が終了しました');
+            setupCompleter.complete(false);
+          }
           unawaited(disconnect());
         },
       );
 
       final setup = GeminiLiveProtocol.buildSetupMessage(modelName: modelName);
       channel.sink.add(jsonEncode(setup));
+
+      final ready = await setupCompleter.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {
+          _errorController.add(
+            'Gemini Live API の初期化 (setupComplete) がタイムアウトしました',
+          );
+          return false;
+        },
+      );
+      _setupCompleter = null;
+      if (!ready) {
+        await disconnect();
+        return false;
+      }
       return true;
     } on Object catch (e) {
+      _setupCompleter = null;
+      if (!setupCompleter.isCompleted) {
+        setupCompleter.complete(false);
+      }
       _errorController.add('Live API 接続失敗: $e');
       await disconnect();
       return false;
@@ -127,6 +160,11 @@ class GeminiLiveService() {
   }
 
   Future<void> disconnect() async {
+    final completer = _setupCompleter;
+    _setupCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(false);
+    }
     final wasConnected = _isConnected;
     _isConnected = false;
     await _sub?.cancel();

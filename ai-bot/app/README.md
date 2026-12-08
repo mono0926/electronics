@@ -15,6 +15,7 @@
    - 会話しながら AI が `move_robot` / `turn_angle` / `switch_camera_view` / `set_expression` / `do_happy_dance` / `stop_robot` を自律実行します。
 4. **ESP32 BLE 制御 ＋ パーツ不要のデモモード**
    - 部品到着前でも「デモモード ON」のまま顔アニメーション・ジャイロ・カメラ・Gemini Live API 会話テストが可能。
+   - 画面向きは物理クレードルに合わせて **`landscapeRight` 固定（画面側から見て左＝ノッチ、右＝L字Lightning）** になっています。
 
 ---
 

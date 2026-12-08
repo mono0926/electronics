@@ -8,14 +8,18 @@
 
 - [`ai_bot_chassis.scad`](ai_bot_chassis.scad) — 全パーツをパラメータ化した OpenSCAD 設計ファイル
 
-3つのパーツで構成されています（`PART` 変数で切替出力）：
+4つのパーツで構成されています（`PART` 変数で切替出力）：
 
 | `PART` 値 | パーツ名 | 主な役割 |
 | :--- | :--- | :--- |
-| `"bottom"` | **下部シャーシ** | 直径 188mm 丸型バンパー・底面バッテリー収納ポケット・左右 TT モーターサドル・前後 `VL53L0X` ToF 窓・背面スイッチ穴・M3 インサートボス×6・転倒防止スキッド |
+| `"bottom"` | **下部シャーシ** | 直径 188mm 丸型バンパー・**底面完全フラット（サポート不要）**・開放型バッテリーコーナーポスト・TT モーター M3 縦置きマウント・ユニバーサル基板 M3 スタンドオフ×4・前後 `VL53L0X` 差込ガイド窓・背面スイッチ穴・M3 インサートボス×6 |
 | `"top"` | **上部カバー** | M3 ネジ固定蓋・クレードル台座穴×4・L字 Lightning ケーブル逃げスリット・放熱スリット |
-| `"cradle"` | **iPhone 11 クレードル** | 画面側 18° 上向き固定・**背面2眼カメラ完全露出**の狭幅センタークランプ・Apple ロゴ／放熱窓・上部脱落防止フック |
-| `"assembly"` | 組み立て確認用プレビュー | 全体位置関係と半透明 iPhone 11 モックの確認（印刷用ではありません） |
+| `"cradle"` | **iPhone 11 クレードル** | 画面側 18° 上向き固定（画面左＝ノッチ / 右＝Lightning 向き）・**背面2眼カメラ完全露出**の狭幅センタークランプ (`56mm`)・Apple ロゴ／放熱窓・上部脱落防止フック |
+| `"hardware"` | **底面ハードウェア** | **前部 1mm 浮かせ転倒防止スキッド**（自動計算高さ `SKID_H`・フラット印刷）＋ 必要時の後部キャスタースペーサー（`CASTER_SPACER_H > 0.2mm` 時） |
+| `"assembly"` | 組み立て確認用プレビュー | タイヤ・キャスター・底面スキッド・iPhone 11 半透明モックを含む全体位置・接地確認（印刷用ではありません） |
+
+> [!NOTE]
+> **自動接地合わせ計算**: `GROUND_DROP = WHEEL_DIA / 2 - TT_SHAFT_Z`（初期値 `32.5 - 16.5 = 16.0mm`）を基準に、後部キャスター（`CASTER_H = 16.0mm`）と左右駆動輪の床面が完全一致し、前部スキッド（`SKID_H = 15.0mm`）が正確に 1.0mm 浮く設計です。
 
 ---
 
@@ -26,29 +30,31 @@
 | 確認する実物パーツ | 書き換える変数 | 初期値 (mm) | コツ |
 | :--- | :--- | :---: | :--- |
 | モバイルバッテリー（幅 / 長さ / 厚み） | `BATTERY_W`, `BATTERY_L`, `BATTERY_H` | `68`, `105`, `16` | 実寸＋`1.5mm` 程度にするとガタつかず収まる |
-| ボールキャスター（全高） | `CASTER_H` | `16.0` | 床面〜底板の高さを合わせ、前側スキッドが床から 1mm 浮くようにする |
-| TT ギヤードモーター（幅 / 高さ / 長さ） | `TT_W`, `TT_H`, `TT_L` | `22.5`, `19.0`, `65.0` | クリアランス `+0.5mm` 前後 |
+| ボールキャスター（全高） | `CASTER_H` | `16.0` | `GROUND_DROP >= CASTER_H` となるよう自動アサート＆スペーサー生成 |
+| TT ギヤードモーター（長さY / 厚みX / 高さZ） | `TT_L`, `TT_T`, `TT_H` | `65.0`, `19.0`, `22.5` | クリアランス `+0.5mm` 前後 |
+| タイヤ（外径 / 幅） | `WHEEL_DIA`, `WHEEL_W` | `65.0`, `26.0` | 変更すると `SKID_H` / `CASTER_SPACER_H` も自動追従 |
 | iPhone 11（裸 / 薄型ケース装着時） | `IPHONE_W`, `IPHONE_H`, `IPHONE_T` | `152.2`, `77.0`, `9.2` | 裸運用前提の初期値。ケース付きなら外寸＋`1.0mm` に変更 |
 
 ---
 
 ## 🛠 2. STL 書き出し手順 (OpenSCAD)
 
-Mac に OpenSCAD を入れてコマンドラインまたは GUI から 3 パーツを個別に STL 書き出しします：
+Mac に OpenSCAD を入れてコマンドラインまたは GUI から 4 パーツを個別に STL 書き出しします：
 
 ```bash
 # OpenSCAD が未インストールの場合
 brew install --cask openscad
 
-# 3パーツを個別に STL 出力
+# 4パーツを個別に STL 出力
 cd ai-bot/models
-openscad -D 'PART="bottom"' -o bottom_chassis.stl ai_bot_chassis.scad
-openscad -D 'PART="top"'    -o top_cover.stl      ai_bot_chassis.scad
-openscad -D 'PART="cradle"' -o iphone_cradle.stl  ai_bot_chassis.scad
+openscad -D 'PART="bottom"'   -o bottom_chassis.stl  ai_bot_chassis.scad
+openscad -D 'PART="top"'      -o top_cover.stl       ai_bot_chassis.scad
+openscad -D 'PART="cradle"'   -o iphone_cradle.stl   ai_bot_chassis.scad
+openscad -D 'PART="hardware"' -o bottom_hardware.stl ai_bot_chassis.scad
 ```
 
 > [!TIP]
-> CLI を入れない場合でも、[OpenSCAD Web Playground](https://ochafik.com/openscad2/) やデスクトップ版 OpenSCAD で `ai_bot_chassis.scad` を開き、`PART` を `"bottom"` → `"top"` → `"cradle"` に変えて `F6 (Render)` → `Export as STL` で同じファイルが出力できます。
+> CLI を入れない場合でも、[OpenSCAD Web Playground](https://ochafik.com/openscad2/) やデスクトップ版 OpenSCAD で `ai_bot_chassis.scad` を開き、`PART` を `"bottom"` → `"top"` → `"cradle"` → `"hardware"` に変えて `F6 (Render)` → `Export as STL` で同じファイルが出力できます。
 
 ---
 
@@ -63,14 +69,14 @@ openscad -D 'PART="cradle"' -o iphone_cradle.stl  ai_bot_chassis.scad
 | **ウォールループ数** | **3〜4 層** | インサートナット圧入部・モーターマウントの強度確保 |
 | **上下シェル層** | 各 **4〜5 層** | — |
 | **インフィル** | **20〜25%（ジャイロイド）** | 軽量かつ全方向に強い |
-| **サポート材** | ・`bottom`: **なし**（一部オーバーハングが気になる場合のみ通常サポート）<br>・`top`: **なし**（裏返し印刷推奨）<br>・`cradle`: **ツリーサポート（ビルドプレート上のみ）** | `cradle` は上部クリップと下受けリップ用にツリーサポート推奨 |
-| **印刷向き** | ・`bottom`: 底面を下（ただし底面突起があるためラフトorスキッド別体化/サポートONでも可）<br>・`top`: 天面を下にしてフラット配置 | `top_cover` は天面をテクスチャード PEI プレートに当てると表面が超綺麗！ |
-| **推定使用量・時間** | 合計 **約 260〜340g / 約 7〜9時間** | 3パーツ合算の目安 |
+| **サポート材** | ・`bottom` / `top` / `hardware`: **なし**（完全フラット底面）<br>・`cradle`: **ツリーサポート（ビルドプレート上のみ）** | `cradle` は上部クリップと下受けリップ用にツリーサポート推奨 |
+| **印刷向き** | ・`bottom` / `hardware`: 底面を下にしてフラット配置<br>・`top`: 天面を下にしてフラット配置 | `top_cover` は天面をテクスチャード PEI プレートに当てると表面が超綺麗！ |
+| **推定使用量・時間** | 合計 **約 260〜340g / 約 7〜9時間** | 4パーツ合算の目安 |
 
 ---
 
 ## 🔩 4. M3 ヒートセットインサート圧入のコツ
 
 1. Pinecil V2 の温度を **230〜250℃（PETG） / 200〜220℃（PLA）** に設定します。
-2. `bottom` のボス 6 箇所と `cradle` 底面の 4 箇所に、`M3×4mm` インサートナットを乗せ、垂直にゆっくり押し込みます（表面より 0.2mm 奥で止めるとツライチで綺麗です）。
+2. `bottom` の外周ボス 6 箇所＋基板スタンドオフ 4 箇所、`cradle` 底面の 4 箇所、`hardware`（スキッド）の 2 箇所に `M3×4mm` インサートナットを乗せ、垂直にゆっくり押し込みます（表面より 0.2mm 奥で止めるとツライチで綺麗です）。
 3. 完全に冷めて樹脂が固まってから M3 ネジを仮締めしてください。

@@ -26,6 +26,51 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private var visionBusy = false
 
   private var eventSink: FlutterEventSink?
+  private var interruptionObservers: [NSObjectProtocol] = []
+
+  override init() {
+    super.init()
+    let nc = NotificationCenter.default
+    interruptionObservers.append(
+      nc.addObserver(
+        forName: AVCaptureSession.wasInterruptedNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.emitSessionInterruption(interrupted: true)
+      }
+    )
+    interruptionObservers.append(
+      nc.addObserver(
+        forName: AVCaptureSession.interruptionEndedNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.emitSessionInterruption(interrupted: false)
+      }
+    )
+  }
+
+  deinit {
+    let nc = NotificationCenter.default
+    for obs in interruptionObservers {
+      nc.removeObserver(obs)
+    }
+  }
+
+  private func emitSessionInterruption(interrupted: Bool) {
+    eventSink?([
+      "interrupted": interrupted,
+      "detected": false,
+      "cx": 0.5,
+      "cy": 0.5,
+      "width": 0.0,
+      "height": 0.0,
+      "dualActive": isDualActive,
+      "activeCamera": preferredCamera,
+      "sourceIsFront": true,
+    ])
+  }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = DualCameraVisionPlugin()
@@ -257,7 +302,8 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
 
     let frontConn = AVCaptureConnection(inputPorts: [frontPort], output: fOutput)
     let rearConn = AVCaptureConnection(inputPorts: [rearPort], output: rOutput)
-    applyOrientation(to: frontConn, mirrored: true)
+    // 前面カメラもロボット視点の非反転（右側が cx > 0.5）に統一し、顔追従の左右一致と Gemini Live の文字正立を両立
+    applyOrientation(to: frontConn, mirrored: false)
     applyOrientation(to: rearConn, mirrored: false)
 
     guard session.canAddConnection(frontConn), session.canAddConnection(rearConn) else {
@@ -305,7 +351,8 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     }
     session.addOutput(output)
     if let conn = output.connection(with: .video) {
-      applyOrientation(to: conn, mirrored: position == .front)
+      // 前面カメラもロボット視点の非反転に統一
+      applyOrientation(to: conn, mirrored: false)
     }
     session.commitConfiguration()
 

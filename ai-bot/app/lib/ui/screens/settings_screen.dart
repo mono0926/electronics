@@ -83,7 +83,8 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
           SwitchListTile(
             title: const Text('前面＋背面超広角 デュアルカメラ同時利用'),
             subtitle: const Text(
-              'iPhone 11 AVCaptureMultiCamSession（発熱時は OFF で省電力）',
+              'iPhone 11 AVCaptureMultiCamSession（発熱時は OFF で省電力）。\n'
+              'クレードルには「画面左＝ノッチ、右＝L字Lightning」向きで装着してください。',
             ),
             value: s.dualCameraEnabled,
             onChanged: (v) => unawaited(
@@ -196,9 +197,13 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             builder: (context, snapshot) {
               final devices = snapshot.data ?? const [];
               if (devices.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('デモモードを OFF にして「スキャン」を押すと AI-Bot-ESP32 を検索します'),
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    ui.statusBanner.startsWith('BLE')
+                        ? ui.statusBanner
+                        : 'デモモードを OFF にして「スキャン」を押すと AI-Bot-ESP32 を検索します',
+                  ),
                 );
               }
               return Column(

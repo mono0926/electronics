@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:ai_bot_app/data/ble_robot_service.dart';
 import 'package:ai_bot_app/data/dual_camera_service.dart';
@@ -47,6 +46,7 @@ final robotControllerProvider = NotifierProvider<RobotController, RobotUiState>(
 /// ロボットの顔・カメラ・BLE・ジャイロ・Gemini Live AI を統合制御するコントローラ。
 class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<BleConnectionStatus>? _bleStatusSub;
+  StreamSubscription<String>? _bleErrSub;
   StreamSubscription<BotTelemetry>? _telemSub;
   StreamSubscription<FaceDetectionResult>? _visionSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
@@ -89,6 +89,9 @@ class RobotController() extends Notifier<RobotUiState> {
 
     _bleStatusSub = _ble.statusStream.listen((status) {
       state = state.copyWith(bleStatus: status);
+    });
+    _bleErrSub = _ble.errorStream.listen((err) {
+      state = state.copyWith(statusBanner: err);
     });
     _telemSub = _ble.telemetryStream.listen((telem) {
       state = state.copyWith(telemetry: telem);
@@ -161,8 +164,18 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   void _onFaceUpdated(FaceDetectionResult face) {
+    if (face.sessionInterrupted) {
+      state = state.copyWith(
+        face: face,
+        statusBanner: '熱保護等でカメラが一時中断しました（省電力シングル切替推奨）',
+      );
+      return;
+    }
     state = state.copyWith(face: face);
-    if (state.mode == RobotMode.followFace && !state.isTurning) {
+    // 顔追従操舵は前面カメラの検出結果のときのみ実行する
+    if (face.sourceIsFront &&
+        state.mode == RobotMode.followFace &&
+        !state.isTurning) {
       final rawCmd = MotionController.computeFollowFace(
         face,
         maxSpeedPct: state.settings.maxSpeedPercent,
@@ -186,10 +199,11 @@ class RobotController() extends Notifier<RobotUiState> {
     if (dtSec <= 0 || dtSec > 0.25) {
       return;
     }
-    // LandscapeRight 横置き固定時は X 軸周り角速度 (または Y/Z 合成) が地面垂直軸旋回に対応。
-    // 実機キャリブレーションしやすいよう、絶対値最大の主回転成分を使用せず横置き基準軸 Z/X を扱う。
-    final yawRadPerSec = event.x;
-    _integratedYawDeg += yawRadPerSec * (180.0 / math.pi) * dtSec;
+    final yawDegPerSec = MotionController.computeTiltCompensatedYawDegPerSec(
+      gyroXRadPerSec: event.x,
+      gyroZRadPerSec: event.z,
+    );
+    _integratedYawDeg += yawDegPerSec * dtSec;
 
     final target = _targetYawDeg;
     if (target != null && state.isTurning) {
@@ -559,6 +573,7 @@ class RobotController() extends Notifier<RobotUiState> {
     _motionHoldTimer?.cancel();
     _turnTimeoutTimer?.cancel();
     unawaited(_bleStatusSub?.cancel());
+    unawaited(_bleErrSub?.cancel());
     unawaited(_telemSub?.cancel());
     unawaited(_visionSub?.cancel());
     unawaited(_gyroSub?.cancel());
@@ -584,6 +599,8 @@ extension on FaceDetectionResult {
       height: height,
       dualCameraActive: dualCameraActive ?? this.dualCameraActive,
       activeCamera: activeCamera ?? this.activeCamera,
+      sourceIsFront: sourceIsFront,
+      sessionInterrupted: sessionInterrupted,
     );
   }
 }

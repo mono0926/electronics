@@ -18,11 +18,13 @@ class BleRobotService() {
   final _telemetryController = StreamController<BotTelemetry>.broadcast();
   final _devicesController =
       StreamController<List<DiscoveredBotDevice>>.broadcast();
+  final _errorController = StreamController<String>.broadcast();
 
   Stream<BleConnectionStatus> get statusStream => _statusController.stream;
   Stream<BotTelemetry> get telemetryStream => _telemetryController.stream;
   Stream<List<DiscoveredBotDevice>> get devicesStream =>
       _devicesController.stream;
+  Stream<String> get errorStream => _errorController.stream;
 
   BleConnectionStatus _status = BleConnectionStatus.demo;
   BleConnectionStatus get status => _status;
@@ -113,10 +115,16 @@ class BleRobotService() {
       _devicesController.add(sorted);
     });
 
-    await FlutterBluePlus.startScan(
-      timeout: const Duration(seconds: 6),
-      withServices: [Guid(BleProtocol.serviceUuid)],
-    );
+    try {
+      await FlutterBluePlus.startScan(
+        timeout: const Duration(seconds: 6),
+        withServices: [Guid(BleProtocol.serviceUuid)],
+      );
+    } on Object catch (e) {
+      _errorController.add('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
+      _updateStatus(BleConnectionStatus.disconnected);
+      return;
+    }
     if (_status == BleConnectionStatus.scanning) {
       _updateStatus(BleConnectionStatus.disconnected);
     }
@@ -157,6 +165,7 @@ class BleRobotService() {
       }
 
       if (_cmdChar == null) {
+        _errorController.add('BLE 接続失敗: 対象キャラクタリスティックが見つかりません');
         await disconnect();
         return;
       }
@@ -174,7 +183,8 @@ class BleRobotService() {
 
       _updateStatus(BleConnectionStatus.connected);
       _startKeepAlive();
-    } on Object catch (_) {
+    } on Object catch (e) {
+      _errorController.add('BLE 接続失敗: $e');
       await disconnect();
     }
   }
@@ -273,5 +283,6 @@ class BleRobotService() {
     await _statusController.close();
     await _telemetryController.close();
     await _devicesController.close();
+    await _errorController.close();
   }
 }

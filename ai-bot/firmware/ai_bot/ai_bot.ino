@@ -123,15 +123,19 @@ volatile int8_t  targetRightPct = 0;
 volatile uint8_t cmdFlags       = 0;
 volatile uint32_t lastCmdMs     = 0;
 volatile bool    bleConnected   = false;
+volatile bool    estopRequested = false;
 
 int currentLeftPct  = 0;
 int currentRightPct = 0;
 
 uint8_t safetyFlags = 0;
 
+// BLE コールバック (Core 0) と loop() (Core 1) 間の同期用
+portMUX_TYPE cmdMux = portMUX_INITIALIZER_UNLOCKED;
+
 // シリアル単体デバッグ用モード
-bool     serialTestActive = false;
-uint32_t serialTestUntil  = 0;
+volatile bool serialTestActive = false;
+uint32_t      serialTestUntil  = 0;
 
 BLECharacteristic* pTelemetryChar = nullptr;
 
@@ -155,8 +159,11 @@ void applyMotorChannel(int in1Pin, int in2Pin, int pwmPin, uint8_t ledcCh, int p
 }
 
 void hardStopMotors() {
+  portENTER_CRITICAL(&cmdMux);
   targetLeftPct   = 0;
   targetRightPct  = 0;
+  estopRequested  = false;
+  portEXIT_CRITICAL(&cmdMux);
   currentLeftPct  = 0;
   currentRightPct = 0;
   applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, 0);
@@ -180,15 +187,22 @@ int stepToward(int current, int target, int maxStep) {
 class BotServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) override {
     (void)pServer;
-    bleConnected = true;
-    lastCmdMs = millis();
+    portENTER_CRITICAL(&cmdMux);
+    bleConnected   = true;
+    lastCmdMs      = millis();
+    estopRequested = false;
+    portEXIT_CRITICAL(&cmdMux);
     Serial.println("[BLE] Connected");
   }
 
   void onDisconnect(BLEServer* pServer) override {
-    bleConnected = false;
-    hardStopMotors();
-    Serial.println("[BLE] Disconnected -> Motors stopped, restarting advertising");
+    portENTER_CRITICAL(&cmdMux);
+    bleConnected   = false;
+    targetLeftPct  = 0;
+    targetRightPct = 0;
+    estopRequested = true;
+    portEXIT_CRITICAL(&cmdMux);
+    Serial.println("[BLE] Disconnected -> Stopping motors, restarting advertising");
     pServer->getAdvertising()->start();
   }
 };
@@ -211,15 +225,16 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
     left  = constrain(left,  static_cast<int8_t>(-100), static_cast<int8_t>(100));
     right = constrain(right, static_cast<int8_t>(-100), static_cast<int8_t>(100));
 
+    portENTER_CRITICAL(&cmdMux);
     serialTestActive = false;
-    targetLeftPct  = left;
-    targetRightPct = right;
-    cmdFlags       = flags;
-    lastCmdMs      = millis();
-
+    targetLeftPct    = left;
+    targetRightPct   = right;
+    cmdFlags         = flags;
+    lastCmdMs        = millis();
     if (flags & CMD_FLAG_ESTOP) {
-      hardStopMotors();
+      estopRequested = true;
     }
+    portEXIT_CRITICAL(&cmdMux);
   }
 };
 
@@ -258,21 +273,23 @@ void initToFSensors() {
   }
 }
 
-uint16_t readSingleToF(Adafruit_VL53L0X& sensor) {
+bool readSingleToF(Adafruit_VL53L0X& sensor, uint16_t& outMm) {
   if (!sensor.isRangeComplete()) {
-    return TOF_INVALID_MM;
+    return false; // 計測未完了時は前回値を維持
   }
   uint16_t mm = sensor.readRange();
   if (sensor.timeoutOccurred() || mm == 0 || mm > 2000) {
-    return TOF_INVALID_MM;
+    outMm = TOF_INVALID_MM; // 障害物が範囲外へ離れた場合はクリア
+    return true;
   }
-  return mm;
+  outMm = mm;
+  return true;
 }
 
 void updateToFSensors() {
   if (frontTofAvailable) {
-    uint16_t d = readSingleToF(loxFront);
-    if (d != TOF_INVALID_MM || frontDistMm == TOF_INVALID_MM) {
+    uint16_t d = TOF_INVALID_MM;
+    if (readSingleToF(loxFront, d)) {
       frontDistMm = d;
     }
   } else {
@@ -280,8 +297,8 @@ void updateToFSensors() {
   }
 
   if (rearTofAvailable) {
-    uint16_t d = readSingleToF(loxRear);
-    if (d != TOF_INVALID_MM || rearDistMm == TOF_INVALID_MM) {
+    uint16_t d = TOF_INVALID_MM;
+    if (readSingleToF(loxRear, d)) {
       rearDistMm = d;
     }
   } else {
@@ -386,6 +403,15 @@ void setup() {
 void loop() {
   const uint32_t now = millis();
 
+  // 緊急停止・切断要求は Core 1 の loop 先頭で最優先実行
+  bool doEstop = false;
+  portENTER_CRITICAL(&cmdMux);
+  doEstop = estopRequested;
+  portEXIT_CRITICAL(&cmdMux);
+  if (doEstop) {
+    hardStopMotors();
+  }
+
   handleSerialCommands();
 
   // 1. ToF 読取
@@ -400,6 +426,16 @@ void loop() {
   if (now - lastRampMs >= RAMP_INTERVAL_MS) {
     lastRampMs = now;
 
+    // BLE タスクからの指令値をアトミックにスナップショット
+    portENTER_CRITICAL(&cmdMux);
+    const int8_t   snapTargetL   = targetLeftPct;
+    const int8_t   snapTargetR   = targetRightPct;
+    const uint8_t  snapCmdFlags  = cmdFlags;
+    const uint32_t snapLastCmdMs = lastCmdMs;
+    const bool     snapBleConn   = bleConnected;
+    const bool     snapTestAct   = serialTestActive;
+    portEXIT_CRITICAL(&cmdMux);
+
     uint8_t flags = 0;
     if (frontTofAvailable) flags |= FLAG_FRONT_TOF_OK;
     if (rearTofAvailable)  flags |= FLAG_REAR_TOF_OK;
@@ -407,26 +443,28 @@ void loop() {
     int effTargetL = 0;
     int effTargetR = 0;
 
-    if (serialTestActive) {
+    if (snapTestAct) {
       if (static_cast<int32_t>(now - serialTestUntil) < 0) {
-        effTargetL = targetLeftPct;
-        effTargetR = targetRightPct;
+        effTargetL = snapTargetL;
+        effTargetR = snapTargetR;
       } else {
+        portENTER_CRITICAL(&cmdMux);
         serialTestActive = false;
         targetLeftPct = 0;
         targetRightPct = 0;
+        portEXIT_CRITICAL(&cmdMux);
       }
-    } else if (!bleConnected || (now - lastCmdMs > BLE_WATCHDOG_MS)) {
+    } else if (!snapBleConn || (now - snapLastCmdMs > BLE_WATCHDOG_MS)) {
       flags |= FLAG_WATCHDOG_STOP;
-    } else if (cmdFlags & CMD_FLAG_ESTOP) {
+    } else if (snapCmdFlags & CMD_FLAG_ESTOP) {
       flags |= FLAG_ESTOP_ACTIVE;
     } else {
-      effTargetL = targetLeftPct;
-      effTargetR = targetRightPct;
+      effTargetL = snapTargetL;
+      effTargetR = snapTargetR;
     }
 
     // 衝突ガード（直進/後退成分に対してブロック、その場旋回は許可）
-    const bool bypassTof = (cmdFlags & CMD_FLAG_BYPASS_TOF) != 0;
+    const bool bypassTof = (snapCmdFlags & CMD_FLAG_BYPASS_TOF) != 0;
     const int  linearSum = effTargetL + effTargetR;
     if (!bypassTof) {
       if (linearSum > 0 && frontDistMm < OBSTACLE_STOP_MM) {

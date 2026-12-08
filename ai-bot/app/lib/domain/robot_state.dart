@@ -44,6 +44,8 @@ class const FaceDetectionResult({
   required final double height,
   required final bool dualCameraActive,
   required final String activeCamera,
+  final bool sourceIsFront = true,
+  final bool sessionInterrupted = false,
 }) {
   static const none = FaceDetectionResult(
     detected: false,

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:ai_bot_app/domain/robot_state.dart';
 
 class const MotorCommand(final int leftPct, final int rightPct) {
@@ -68,6 +70,24 @@ class const MotionController._() {
         ? MotorCommand(speed, -speed)
         : MotorCommand(-speed, speed);
   }
+
+  /// `DeviceOrientation.landscapeRight` ＋ 上向き傾斜時のジャイロ角速度から
+  /// 床面垂直軸（Yaw）回りの角速度 (deg/s, +で右旋回) を算出する。
+  static double computeTiltCompensatedYawDegPerSec({
+    required double gyroXRadPerSec,
+    required double gyroZRadPerSec,
+    double tiltDeg = 18.0,
+  }) {
+    final rad = tiltDeg * math.pi / 180.0;
+    final worldZRadPerSec =
+        gyroXRadPerSec * math.cos(rad) + gyroZRadPerSec * math.sin(rad);
+    return -worldZRadPerSec * (180.0 / math.pi);
+  }
+
+  /// 非反転前面カメラ座標 `cameraCenterX` (0=ロボット左, 1=ロボット右) を
+  /// 画面向かいの人から見た左右目線座標 (0=画面左, 1=画面右) へ変換する。
+  static double computeScreenGazeX(double cameraCenterX) =>
+      (1.0 - cameraCenterX).clamp(0.0, 1.0);
 
   /// 左右トリム係数と速度上限を適用する。
   static MotorCommand applyLimitsAndTrim(
