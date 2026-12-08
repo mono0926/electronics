@@ -1,0 +1,119 @@
+import 'dart:async';
+
+import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:flutter/services.dart';
+
+/// iOS ネイティブ (`DualCameraVisionPlugin.swift`) と連携し、
+/// 前面カメラ + 背面超広角カメラの同時利用 (AVCaptureMultiCamSession) と
+/// Apple Vision 顔検出ストリームを扱うサービス。
+class DualCameraService() {
+  static const _methodChannel = MethodChannel('ai_bot/camera');
+  static const _visionChannel = EventChannel('ai_bot/vision_events');
+
+  Stream<FaceDetectionResult>? _visionStream;
+
+  Stream<FaceDetectionResult> get visionStream {
+    _visionStream ??= _visionChannel
+        .receiveBroadcastStream()
+        .map((event) {
+          if (event is Map) {
+            return FaceDetectionResult(
+              detected: event['detected'] == true,
+              centerX: (event['cx'] as num?)?.toDouble() ?? 0.5,
+              centerY: (event['cy'] as num?)?.toDouble() ?? 0.5,
+              width: (event['width'] as num?)?.toDouble() ?? 0.0,
+              height: (event['height'] as num?)?.toDouble() ?? 0.0,
+              dualCameraActive: event['dualActive'] == true,
+              activeCamera: event['activeCamera'] as String? ?? 'front',
+            );
+          }
+          return FaceDetectionResult.none;
+        })
+        .handleError((Object _) {
+          // 非対応プラットフォーム / 権限未許可時は無視
+        });
+    return _visionStream!;
+  }
+
+  Future<bool> isMultiCamSupported() async {
+    try {
+      final supported = await _methodChannel.invokeMethod<bool>(
+        'isMultiCamSupported',
+      );
+      return supported ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<({bool dualActive, String activeCamera})> start({
+    required bool dualCamera,
+    String preferredCamera = 'front',
+  }) async {
+    try {
+      final result = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'start',
+        {
+          'dualCamera': dualCamera,
+          'preferredCamera': preferredCamera,
+        },
+      );
+      return (
+        dualActive: result?['dualActive'] == true,
+        activeCamera: result?['activeCamera'] as String? ?? preferredCamera,
+      );
+    } on MissingPluginException {
+      return (dualActive: false, activeCamera: preferredCamera);
+    } on PlatformException {
+      return (dualActive: false, activeCamera: preferredCamera);
+    }
+  }
+
+  Future<void> switchCamera(String camera) async {
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'switchCamera',
+        {'camera': camera},
+      );
+    } on MissingPluginException {
+      // デスクトップ/テスト環境
+    } on PlatformException {
+      // 失敗時は現状維持
+    }
+  }
+
+  Future<Uint8List?> captureJpeg({
+    required CameraCaptureMode mode,
+    int maxWidth = 640,
+    double quality = 0.65,
+  }) async {
+    final modeArg = switch (mode) {
+      CameraCaptureMode.dualComposite => 'composite',
+      CameraCaptureMode.frontOnly => 'front',
+      CameraCaptureMode.rearUltraWide => 'rear',
+    };
+    try {
+      return await _methodChannel.invokeMethod<Uint8List>('captureJpeg', {
+        'mode': modeArg,
+        'maxWidth': maxWidth,
+        'quality': quality,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<void> stop() async {
+    try {
+      await _methodChannel.invokeMethod<void>('stop');
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
+}

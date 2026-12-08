@@ -1,0 +1,294 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+class const GeminiToolCall({
+  required final String id,
+  required final String name,
+  required final Map<String, dynamic> args,
+});
+
+class const GeminiLiveServerEvent({
+  final bool setupComplete = false,
+  final bool interrupted = false,
+  final bool turnComplete = false,
+  final List<Uint8List> audioChunks = const [],
+  final String? inputTranscription,
+  final String? outputTranscription,
+  final List<GeminiToolCall> toolCalls = const [],
+});
+
+/// Gemini Live API (`BidiGenerateContent`) 用 WebSocket JSON プロトコル。
+class const GeminiLiveProtocol._() {
+  static Uri buildWebSocketUri({
+    String apiKey = '',
+    String ephemeralToken = '',
+  }) {
+    final trimmedToken = ephemeralToken.trim();
+    if (trimmedToken.isNotEmpty) {
+      return Uri.parse(
+        'wss://generativelanguage.googleapis.com/ws/'
+        'google.ai.generativelanguage.v1beta.GenerativeService.'
+        'BidiGenerateContentConstrained?access_token='
+        '${Uri.encodeQueryComponent(trimmedToken)}',
+      );
+    }
+    return Uri.parse(
+      'wss://generativelanguage.googleapis.com/ws/'
+      'google.ai.generativelanguage.v1beta.GenerativeService.'
+      'BidiGenerateContent?key=${Uri.encodeQueryComponent(apiKey.trim())}',
+    );
+  }
+
+  static Map<String, dynamic> buildSetupMessage({
+    String modelName = 'gemini-3.8-live',
+    String? systemInstruction,
+  }) {
+    final normalizedModel = modelName.startsWith('models/')
+        ? modelName
+        : 'models/$modelName';
+    return {
+      'setup': {
+        'model': normalizedModel,
+        'generationConfig': {
+          'responseModalities': ['AUDIO'],
+        },
+        'systemInstruction': {
+          'parts': [
+            {
+              'text':
+                  systemInstruction ??
+                  'あなたは家庭で子どもと楽しく遊ぶ小型2輪ペットロボット「エレクトロパップ（AI Bot）」です。'
+                      '優しく明るい日本語で短くテンポよく話し、危険な場所や階段には近づかないでください。'
+                      'カメラ映像は通常 [FRONT | REAR] の左右合成'
+                      '（左が前面の顔カメラ、右が背面の超広角カメラ）で届きます。'
+                      '会話の区切りや求められたときは、move_robot / turn_angle / switch_camera_view / '
+                      'set_expression / do_happy_dance / stop_robot ツールを使って'
+                      '生き物らしく動き回ってください。',
+            },
+          ],
+        },
+        'inputAudioTranscription': <String, dynamic>{},
+        'outputAudioTranscription': <String, dynamic>{},
+        'tools': [
+          {
+            'functionDeclarations': [
+              {
+                'name': 'move_robot',
+                'description': 'ロボットを前後移動またはゆるやかにカーブさせます。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'direction': {
+                      'type': 'STRING',
+                      'enum': ['forward', 'backward', 'left', 'right'],
+                    },
+                    'duration_ms': {'type': 'INTEGER'},
+                    'speed': {'type': 'INTEGER'},
+                  },
+                  'required': ['direction'],
+                },
+              },
+              {
+                'name': 'turn_angle',
+                'description':
+                    '内蔵ジャイロを使って指定角度だけ正確にその場旋回します（+で右、-で左、180で後ろを向く）。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'degrees': {'type': 'NUMBER'},
+                  },
+                  'required': ['degrees'],
+                },
+              },
+              {
+                'name': 'switch_camera_view',
+                'description': '送信するカメラ映像を切り替えます。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'mode': {
+                      'type': 'STRING',
+                      'enum': ['dual_composite', 'front', 'rear'],
+                    },
+                  },
+                  'required': ['mode'],
+                },
+              },
+              {
+                'name': 'set_expression',
+                'description': '画面の表情を変更します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'mood': {
+                      'type': 'STRING',
+                      'enum': [
+                        'neutral',
+                        'happy',
+                        'curious',
+                        'listening',
+                        'speaking',
+                        'surprised',
+                        'sleepy',
+                      ],
+                    },
+                  },
+                  'required': ['mood'],
+                },
+              },
+              {
+                'name': 'do_happy_dance',
+                'description': '嬉しそうに左右に小さくフリフリ踊ります。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'stop_robot',
+                'description': 'ロボットを即座に停止します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+  }
+
+  static Map<String, dynamic> buildRealtimeAudioMessage(Uint8List pcm16kBytes) {
+    return {
+      'realtimeInput': {
+        'audio': {
+          'data': base64Encode(pcm16kBytes),
+          'mimeType': 'audio/pcm;rate=16000',
+        },
+      },
+    };
+  }
+
+  static Map<String, dynamic> buildRealtimeVideoMessage(Uint8List jpegBytes) {
+    return {
+      'realtimeInput': {
+        'video': {
+          'data': base64Encode(jpegBytes),
+          'mimeType': 'image/jpeg',
+        },
+      },
+    };
+  }
+
+  static Map<String, dynamic> buildRealtimeTextMessage(String text) {
+    return {
+      'realtimeInput': {'text': text},
+    };
+  }
+
+  static Map<String, dynamic> buildToolResponseMessage({
+    required String id,
+    required String name,
+    required Map<String, dynamic> result,
+  }) {
+    return {
+      'toolResponse': {
+        'functionResponses': [
+          {
+            'id': id,
+            'name': name,
+            'response': result,
+          },
+        ],
+      },
+    };
+  }
+
+  static GeminiLiveServerEvent parseServerMessage(String rawJson) {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map<String, dynamic>) {
+      return const GeminiLiveServerEvent();
+    }
+
+    final setupComplete = decoded.containsKey('setupComplete');
+    final audioChunks = <Uint8List>[];
+    var interrupted = false;
+    var turnComplete = false;
+    String? inputTranscript;
+    String? outputTranscript;
+
+    final serverContent = decoded['serverContent'];
+    if (serverContent is Map<String, dynamic>) {
+      interrupted = serverContent['interrupted'] == true;
+      turnComplete = serverContent['turnComplete'] == true;
+
+      final inTx = serverContent['inputTranscription'];
+      if (inTx is Map<String, dynamic> && inTx['text'] is String) {
+        inputTranscript = inTx['text'] as String;
+      }
+      final outTx = serverContent['outputTranscription'];
+      if (outTx is Map<String, dynamic> && outTx['text'] is String) {
+        outputTranscript = outTx['text'] as String;
+      }
+
+      final modelTurn = serverContent['modelTurn'];
+      if (modelTurn is Map<String, dynamic>) {
+        final parts = modelTurn['parts'];
+        if (parts is List) {
+          for (final part in parts) {
+            if (part is Map<String, dynamic>) {
+              final inlineData = part['inlineData'];
+              if (inlineData is Map<String, dynamic>) {
+                final b64 = inlineData['data'];
+                if (b64 is String && b64.isNotEmpty) {
+                  audioChunks.add(base64Decode(b64));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    final toolCalls = <GeminiToolCall>[];
+    final toolCallObj = decoded['toolCall'];
+    if (toolCallObj is Map<String, dynamic>) {
+      final calls = toolCallObj['functionCalls'];
+      if (calls is List) {
+        for (final call in calls) {
+          if (call is Map<String, dynamic>) {
+            final id = call['id'] as String? ?? '';
+            final name = call['name'] as String? ?? '';
+            final args = call['args'];
+            toolCalls.add(
+              GeminiToolCall(
+                id: id,
+                name: name,
+                args: args is Map<String, dynamic>
+                    ? args
+                    : const <String, dynamic>{},
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    return GeminiLiveServerEvent(
+      setupComplete: setupComplete,
+      interrupted: interrupted,
+      turnComplete: turnComplete,
+      audioChunks: audioChunks,
+      inputTranscription: inputTranscript,
+      outputTranscription: outputTranscript,
+      toolCalls: toolCalls,
+    );
+  }
+}

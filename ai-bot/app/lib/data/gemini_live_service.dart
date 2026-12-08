@@ -1,0 +1,151 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:ai_bot_app/data/gemini_live_protocol.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+/// Gemini Live API との WebSocket 双方向セッションを管理するサービス。
+class GeminiLiveService() {
+  WebSocketChannel? _channel;
+  StreamSubscription<dynamic>? _sub;
+  final _eventsController = StreamController<GeminiLiveServerEvent>.broadcast();
+  final _connectionController = StreamController<bool>.broadcast();
+  final _errorController = StreamController<String>.broadcast();
+
+  Stream<GeminiLiveServerEvent> get events => _eventsController.stream;
+  Stream<bool> get connectionStream => _connectionController.stream;
+  Stream<String> get errorStream => _errorController.stream;
+
+  bool _isConnected = false;
+  bool get isConnected => _isConnected;
+
+  Future<bool> connect({
+    String apiKey = '',
+    String ephemeralToken = '',
+    String modelName = 'gemini-3.8-live',
+  }) async {
+    await disconnect();
+    if (apiKey.trim().isEmpty && ephemeralToken.trim().isEmpty) {
+      _errorController.add('Gemini API キーまたは Ephemeral Token が未設定です');
+      return false;
+    }
+
+    final uri = GeminiLiveProtocol.buildWebSocketUri(
+      apiKey: apiKey,
+      ephemeralToken: ephemeralToken,
+    );
+
+    try {
+      final channel = WebSocketChannel.connect(uri);
+      await channel.ready;
+      _channel = channel;
+      _isConnected = true;
+      _connectionController.add(true);
+
+      _sub = channel.stream.listen(
+        (raw) {
+          String? text;
+          if (raw is String) {
+            text = raw;
+          } else if (raw is List<int>) {
+            text = utf8.decode(raw);
+          }
+          if (text == null) {
+            return;
+          }
+          try {
+            final event = GeminiLiveProtocol.parseServerMessage(text);
+            _eventsController.add(event);
+          } on Object catch (e) {
+            _errorController.add('Live API メッセージ解析失敗: $e');
+          }
+        },
+        onError: (Object err) {
+          _errorController.add('Live API 通信エラー: $err');
+          unawaited(disconnect());
+        },
+        onDone: () {
+          unawaited(disconnect());
+        },
+      );
+
+      final setup = GeminiLiveProtocol.buildSetupMessage(modelName: modelName);
+      channel.sink.add(jsonEncode(setup));
+      return true;
+    } on Object catch (e) {
+      _errorController.add('Live API 接続失敗: $e');
+      await disconnect();
+      return false;
+    }
+  }
+
+  void sendAudioPcm16k(Uint8List pcmBytes) {
+    if (!_isConnected || _channel == null || pcmBytes.isEmpty) {
+      return;
+    }
+    _channel!.sink.add(
+      jsonEncode(GeminiLiveProtocol.buildRealtimeAudioMessage(pcmBytes)),
+    );
+  }
+
+  void sendVideoFrameJpeg(Uint8List jpegBytes) {
+    if (!_isConnected || _channel == null || jpegBytes.isEmpty) {
+      return;
+    }
+    _channel!.sink.add(
+      jsonEncode(GeminiLiveProtocol.buildRealtimeVideoMessage(jpegBytes)),
+    );
+  }
+
+  void sendText(String text) {
+    if (!_isConnected || _channel == null || text.trim().isEmpty) {
+      return;
+    }
+    _channel!.sink.add(
+      jsonEncode(GeminiLiveProtocol.buildRealtimeTextMessage(text)),
+    );
+  }
+
+  void sendToolResponse({
+    required String id,
+    required String name,
+    required Map<String, dynamic> result,
+  }) {
+    if (!_isConnected || _channel == null) {
+      return;
+    }
+    _channel!.sink.add(
+      jsonEncode(
+        GeminiLiveProtocol.buildToolResponseMessage(
+          id: id,
+          name: name,
+          result: result,
+        ),
+      ),
+    );
+  }
+
+  Future<void> disconnect() async {
+    final wasConnected = _isConnected;
+    _isConnected = false;
+    await _sub?.cancel();
+    _sub = null;
+    try {
+      await _channel?.sink.close();
+    } on Object catch (_) {
+      // ignore close errors
+    }
+    _channel = null;
+    if (wasConnected) {
+      _connectionController.add(false);
+    }
+  }
+
+  Future<void> dispose() async {
+    await disconnect();
+    await _eventsController.close();
+    await _connectionController.close();
+    await _errorController.close();
+  }
+}

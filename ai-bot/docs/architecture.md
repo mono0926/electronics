@@ -12,10 +12,11 @@
 │                         iPhone 11 (iOS / Flutter)                    │
 │                                                                      │
 │  [顔アニメーション UI]  (犬イラスト / (　´･‿･｀) 切替)              │
-│  [前面 12MP カメラ] ────▶ Apple Vision (30fps 無料顔追従・視線)     │
-│  [背面 12MP 超広角] ────▶ ARKit VIO / 空間把握 (180°ターン探索用)   │
+│  [AVCaptureMultiCamSession] (A13 Bionic 対応: 前面＋背面超広角 同時) │
+│    ├─ 前面 12MP カメラ ──▶ Apple Vision (顔追従) + 前方映像          │
+│    └─ 背面 12MP 超広角 ──▶ 後方・広域映像 (合成 [FRONT | REAR] 送信)│
 │  [CoreMotion ジャイロ] ──▶ 正確な 90° / 180° 旋回 PID フィードバック  │
-│  [マイク / スピーカー] ──▶ Gemini Live API (音声会話 + Function Call)│
+│  [AVAudioEngine (.voiceChat)] ──▶ Gemini Live API (gemini-3.8-live)  │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 │
              BLE (WriteWithoutResponse 20Hz / Notify 10Hz)
@@ -105,15 +106,20 @@
    - Apple `Vision` フレームワークで前面カメラから顔位置を検出し、画面中央に来るよう左右輪を微調整＋瞬きアニメーション。API コスト ¥0。
    - **ジャイロ 180° ターン**: `CoreMotion` の Yaw 角を積分・目標角との差分で P 制御し、どの床材でもピタッと 90° / 180° 旋回を実現。
 2. **会話・ミッション（`CONVERSATION` / `REAR_EXPLORE`）：Gemini Live API**
-   - 双方向音声ストリーミング＋画像フレーム送信。
+   - `AVAudioEngine`（`.voiceChat` ハードウェアエコーキャンセル有効）により 16kHz PCM マイク入力と 24kHz PCM スピーカー出力をリアルタイム双方向ストリーミング。
+   - **デュアルカメラ同時利用（`AVCaptureMultiCamSession`）**:
+     - iPhone 11（A13 Bionic）は前面 12MP Wide ＋ 背面 12MP Ultra Wide (0.5x) の同時キャプチャにハードウェア対応。
+     - `DualCameraVisionPlugin.swift` により、`[FRONT | REAR]` の横並び合成 JPEG（または前面のみ / 背面超広角のみ）を 1fps で Gemini Live API へ送信しつつ、同時に前面フレームで Apple Vision 顔検出を実行可能。
+     - 長時間連続稼働で発熱が気になる場合は、アプリ設定から「省電力シングル切替モード」に切り替え可能。
    - **モデル・API 設計方針**:
-     - 現行世代の Gemini Live / マルチモーダルモデルを採用し、思考制御が必要な場面では `thinkingConfig.thinkingLevel` のみを使用する（レガシーモデルや `thinkingBudget`、および非推奨パラメータ `temperature` / `top_p` / `top_k` は使用しない）。
-     - エージェント用のプロンプトは固定システム指示を先頭に配置し、セキュアなトークン管理（Ephemeral Token またはプロキシ経由 / Firebase AI Logic Server Prompt Templates 連携）を前提とする。
-   - **Function Calling ツール例**:
+     - 現行世代の **`gemini-3.8-live`**（WebSocket `BidiGenerateContent`）を採用。思考制御付きモデルを使う場合でも `thinkingConfig.thinkingLevel` のみを使用し、レガシーモデル（`gemini-2.0-*` / `gemini-2.5-*`）や `thinkingBudget`、非推奨パラメータは使用しない。
+     - 非同期ツール実行（`behavior: "NON_BLOCKING"`）と割り込み信号（`interrupted: true` 時の再生キュー即クリア）に対応し、セキュアなトークン運用（API Key 直指定または Ephemeral Token `BidiGenerateContentConstrained`）の両方をサポートする。
+   - **Function Calling ツール**:
      - `move_robot(direction, duration_ms, speed)`
      - `turn_angle(degrees)`（`CoreMotion` で正確旋回）
-     - `switch_camera_and_scan(target_description)`（180° ターン → 背面 0.5x 超広角で探索 → 戻って報告）
-     - `set_expression(mood)`（`happy`, `curious`, `sleepy`, `surprised`）
+     - `switch_camera_view(mode)`（`front` / `rear` / `dual_composite` 切替）
+     - `set_expression(mood)`（`neutral`, `happy`, `curious`, `listening`, `speaking`, `surprised`, `sleepy`）
+     - `do_happy_dance()` / `stop_robot()`
 
 ---
 

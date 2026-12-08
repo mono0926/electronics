@@ -1,0 +1,164 @@
+import 'package:ai_bot_app/domain/ble_protocol.dart';
+
+enum FaceStyle() {
+  dog,
+  kaomoji,
+}
+
+enum RobotMood() {
+  neutral,
+  happy,
+  curious,
+  listening,
+  speaking,
+  surprised,
+  sleepy,
+}
+
+enum RobotMode() {
+  idle,
+  followFace,
+  liveAi,
+  manual,
+}
+
+enum CameraCaptureMode() {
+  dualComposite,
+  frontOnly,
+  rearUltraWide,
+}
+
+enum BleConnectionStatus() {
+  disconnected,
+  scanning,
+  connecting,
+  connected,
+  demo,
+}
+
+class const FaceDetectionResult({
+  required final bool detected,
+  required final double centerX,
+  required final double centerY,
+  required final double width,
+  required final double height,
+  required final bool dualCameraActive,
+  required final String activeCamera,
+}) {
+  static const none = FaceDetectionResult(
+    detected: false,
+    centerX: 0.5,
+    centerY: 0.5,
+    width: 0,
+    height: 0,
+    dualCameraActive: false,
+    activeCamera: 'front',
+  );
+}
+
+class const RobotSettings({
+  final String apiKey = '',
+  final String ephemeralToken = '',
+  final String modelName = 'gemini-3.8-live',
+  final int maxSpeedPercent = 65,
+  final double leftTrim = 1.0,
+  final double rightTrim = 1.0,
+  final bool dualCameraEnabled = true,
+  final bool demoMode = true,
+  final FaceStyle faceStyle = FaceStyle.dog,
+}) {
+  bool get hasGeminiCredentials =>
+      apiKey.trim().isNotEmpty || ephemeralToken.trim().isNotEmpty;
+
+  RobotSettings copyWith({
+    String? apiKey,
+    String? ephemeralToken,
+    String? modelName,
+    int? maxSpeedPercent,
+    double? leftTrim,
+    double? rightTrim,
+    bool? dualCameraEnabled,
+    bool? demoMode,
+    FaceStyle? faceStyle,
+  }) {
+    return RobotSettings(
+      apiKey: apiKey ?? this.apiKey,
+      ephemeralToken: ephemeralToken ?? this.ephemeralToken,
+      modelName: modelName ?? this.modelName,
+      maxSpeedPercent: maxSpeedPercent ?? this.maxSpeedPercent,
+      leftTrim: leftTrim ?? this.leftTrim,
+      rightTrim: rightTrim ?? this.rightTrim,
+      dualCameraEnabled: dualCameraEnabled ?? this.dualCameraEnabled,
+      demoMode: demoMode ?? this.demoMode,
+      faceStyle: faceStyle ?? this.faceStyle,
+    );
+  }
+}
+
+class const RobotUiState({
+  required final RobotSettings settings,
+  required final BleConnectionStatus bleStatus,
+  required final BotTelemetry telemetry,
+  required final FaceDetectionResult face,
+  required final RobotMode mode,
+  required final RobotMood mood,
+  required final CameraCaptureMode cameraMode,
+  required final int leftMotorPct,
+  required final int rightMotorPct,
+  required final bool liveConnected,
+  required final bool isTurning,
+  required final String userTranscript,
+  required final String aiTranscript,
+  required final String statusBanner,
+}) {
+  factory initial() => const RobotUiState(
+    settings: RobotSettings(),
+    bleStatus: BleConnectionStatus.demo,
+    telemetry: BotTelemetry.empty,
+    face: FaceDetectionResult.none,
+    mode: RobotMode.idle,
+    mood: RobotMood.neutral,
+    cameraMode: CameraCaptureMode.dualComposite,
+    leftMotorPct: 0,
+    rightMotorPct: 0,
+    liveConnected: false,
+    isTurning: false,
+    userTranscript: '',
+    aiTranscript: '',
+    statusBanner: 'デモモード待機中（画面タップで会話・テスト可）',
+  );
+
+  RobotUiState copyWith({
+    RobotSettings? settings,
+    BleConnectionStatus? bleStatus,
+    BotTelemetry? telemetry,
+    FaceDetectionResult? face,
+    RobotMode? mode,
+    RobotMood? mood,
+    CameraCaptureMode? cameraMode,
+    int? leftMotorPct,
+    int? rightMotorPct,
+    bool? liveConnected,
+    bool? isTurning,
+    String? userTranscript,
+    String? aiTranscript,
+    String? statusBanner,
+  }) {
+    return RobotUiState(
+      settings: settings ?? this.settings,
+      bleStatus: bleStatus ?? this.bleStatus,
+      telemetry: telemetry ?? this.telemetry,
+      face: face ?? this.face,
+      mode: mode ?? this.mode,
+      mood: mood ?? this.mood,
+      cameraMode: cameraMode ?? this.cameraMode,
+      leftMotorPct: leftMotorPct ?? this.leftMotorPct,
+      rightMotorPct: rightMotorPct ?? this.rightMotorPct,
+      liveConnected: liveConnected ?? this.liveConnected,
+      isTurning: isTurning ?? this.isTurning,
+      userTranscript: userTranscript ?? this.userTranscript,
+      aiTranscript: aiTranscript ?? this.aiTranscript,
+      statusBanner: statusBanner ?? this.statusBanner,
+    );
+  }
+}

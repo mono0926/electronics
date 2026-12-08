@@ -69,34 +69,44 @@ _※画像は AI 生成による完成イメージです_
 
 ```text
 ai-bot/
-├── README.md                 ← このファイル
+├── README.md                    ← このファイル
+├── app/                         ← iPhone 11 用 Flutter (iOS) アプリ（デュアルカメラ + Gemini Live API + BLE）
 ├── docs/
-│   └── architecture.md       ← システム全体・BLEプロトコル・Flutter/Gemini・筐体設計書
+│   ├── getting_started_guide.md ← 部品調達〜完成までのステップバイステップガイド 👈 まずはこちら！
+│   ├── architecture.md          ← システム全体・BLEプロトコル・Flutter/Gemini・筐体設計書
+│   └── troubleshooting.md       ← トラブルシューティング集
 ├── hardware/
-│   ├── bom.md                ← 完全部品表（秋月電子・Amazon 購入リンク付き）
-│   └── wiring.md             ← ESP32 ピンアサイン・電源スター配線・初回テスト手順
+│   ├── bom.md                   ← 完全部品表（秋月電子・Amazon 購入リンク＆発注チェックリスト付き）
+│   └── wiring.md                ← ESP32 ピンアサイン・電源スター配線・ユニバーサル基板配置・初回テスト手順
 ├── firmware/
 │   └── ai_bot/
-│       └── ai_bot.ino        ← ESP32 BLE + TB6612FNG + 前後 VL53L0X ファームウェア
-└── images/                   ← 完成イメージ画像・動作イメージ動画/GIF
+│       └── ai_bot.ino           ← ESP32 BLE + TB6612FNG + 前後 VL53L0X ファームウェア
+├── models/
+│   ├── README.md                ← 採寸・STL書き出し・Bambu Lab P2S 印刷ガイド
+│   └── ai_bot_chassis.scad      ← パラメトリック 3D モデル (bottom / top / cradle)
+└── images/                      ← 完成イメージ画像・動作イメージ動画/GIF
 ```
 
 ---
 
 ## 📚 ドキュメント
 
-- [**完全部品表 (BOM)**](hardware/bom.md) — 購入先リンク（秋月電子 / Amazon.co.jp）と概算費用
-- [**配線図・ピンアサイン**](hardware/wiring.md) — ESP32 安全ピン選定・電源保護回路・初回チェックリスト
-- [**システム設計・アーキテクチャ**](docs/architecture.md) — BLE バイナリプロトコル・Flutter × Gemini Live API・3D 筐体設計
+- [**ビギナーズ・スタートガイド**](docs/getting_started_guide.md) 👈 **部品調達〜組み立て〜完成まで一気通貫！**
+- [**完全部品表 (BOM)**](hardware/bom.md) — 購入先リンク（秋月電子 / Amazon.co.jp）・発注チェックリスト・概算費用
+- [**配線図・ピンアサイン**](hardware/wiring.md) — ESP32 安全ピン選定・電源保護回路・ユニバーサル基板レイアウト・初回チェックリスト
+- [**3D プリントモデル＆造形ガイド**](models/README.md) — Bambu Lab P2S 推奨設定＆OpenSCAD パラメトリックデータ（[`ai_bot_chassis.scad`](models/ai_bot_chassis.scad)）
+- [**トラブルシューティング**](docs/troubleshooting.md) — Brownout・BLE切断・ToF・発熱・Gemini Live API の解決策
+- [**システム設計・アーキテクチャ**](docs/architecture.md) — BLE バイナリプロトコル・`AVCaptureMultiCamSession`・Gemini Live API 設計
 - [**ESP32 ファームウェア (`ai_bot.ino`)**](firmware/ai_bot/ai_bot.ino) — BLE 制御・500ms ウォッチドッグ・150mm ToF 衝突ガード・シリアルテスト対応
+- [**iPhone 11 用 Flutter アプリ (`app/`)**](app/README.md) — デュアルカメラ・犬顔 / `(　´･‿･｀)` UI・Gemini 3.8 Live・デモモード搭載
 
 ---
 
 ## 🗺 開発ロードマップ
 
-- [x] **Phase 0**: コンセプト確定・BOM・配線図・BLE プロトコル・ESP32 ファームウェア設計
+- [x] **Phase 0**: コンセプト確定・BOM・配線図・製作ガイド・3D パラメトリックモデル・ESP32 ファームウェア・Flutter (iOS) アプリ完成
 - [ ] **Phase 1**: パーツ調達 & ブレッドボード配線・シリアルテスト（タイヤを浮かせて動作確認）
-- [ ] **Phase 2**: Bambu Lab P2S 向け 3D モデル設計・プリント・組み立て
-- [ ] **Phase 3**: Flutter (iOS) アプリ基礎（犬顔 / `(　´･‿･｀)` UI + BLE 操作 + ジャイロ 180° ターン）
-- [ ] **Phase 4**: オンデバイス Vision 顔追従 & Gemini Live API (Function Calling) 統合
+- [ ] **Phase 2**: Bambu Lab P2S で 3D モデル印刷（実物採寸反映）・組み立て
+- [ ] **Phase 3**: iPhone 11 実機へ Flutter アプリ投入・BLE 接続＆180° ジャイロ旋回キャリブレーション
+- [ ] **Phase 4**: 実機走行＋前面/背面デュアルカメラ＋Gemini Live API テスト＆子ども向け調整
 - [ ] **Phase 5**: （任意拡張）LEGO 互換天板 / 顔チルトサーボ / 落下防止下向き ToF 追加

@@ -1,0 +1,224 @@
+import 'dart:async';
+
+import 'package:ai_bot_app/application/robot_controller.dart';
+import 'package:ai_bot_app/data/ble_robot_service.dart';
+import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+class const SettingsScreen({super.key}) extends ConsumerStatefulWidget {
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
+  late TextEditingController _apiKeyCtrl;
+  late TextEditingController _tokenCtrl;
+  late TextEditingController _modelCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final s = ref.read(robotControllerProvider).settings;
+    _apiKeyCtrl = TextEditingController(text: s.apiKey);
+    _tokenCtrl = TextEditingController(text: s.ephemeralToken);
+    _modelCtrl = TextEditingController(text: s.modelName);
+  }
+
+  @override
+  void dispose() {
+    _apiKeyCtrl.dispose();
+    _tokenCtrl.dispose();
+    _modelCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveTextFields() async {
+    final ctrl = ref.read(robotControllerProvider.notifier);
+    final current = ref.read(robotControllerProvider).settings;
+    await ctrl.updateSettings(
+      current.copyWith(
+        apiKey: _apiKeyCtrl.text.trim(),
+        ephemeralToken: _tokenCtrl.text.trim(),
+        modelName: _modelCtrl.text.trim().isEmpty
+            ? 'gemini-3.8-live'
+            : _modelCtrl.text.trim(),
+      ),
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('設定を保存しました')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ui = ref.watch(robotControllerProvider);
+    final s = ui.settings;
+    final ctrl = ref.read(robotControllerProvider.notifier);
+    final ble = ref.read(bleServiceProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('AI Bot 設定'),
+        actions: [
+          TextButton.icon(
+            onPressed: _saveTextFields,
+            icon: const Icon(Icons.save),
+            label: const Text('保存'),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          SwitchListTile(
+            title: const Text('デモモード（実機なしで動作・UIテスト）'),
+            subtitle: const Text('パーツ未接続でも仮の ToF 距離と動作テストが行えます'),
+            value: s.demoMode,
+            onChanged: (v) =>
+                unawaited(ctrl.updateSettings(s.copyWith(demoMode: v))),
+          ),
+          SwitchListTile(
+            title: const Text('前面＋背面超広角 デュアルカメラ同時利用'),
+            subtitle: const Text(
+              'iPhone 11 AVCaptureMultiCamSession（発熱時は OFF で省電力）',
+            ),
+            value: s.dualCameraEnabled,
+            onChanged: (v) => unawaited(
+              ctrl.updateSettings(s.copyWith(dualCameraEnabled: v)),
+            ),
+          ),
+          ListTile(
+            title: const Text('顔デザイン'),
+            trailing: SegmentedButton<FaceStyle>(
+              segments: const [
+                ButtonSegment(value: FaceStyle.dog, label: Text('犬イラスト')),
+                ButtonSegment(value: FaceStyle.kaomoji, label: Text('(´･‿･`)')),
+              ],
+              selected: {s.faceStyle},
+              onSelectionChanged: (set) => unawaited(
+                ctrl.updateSettings(s.copyWith(faceStyle: set.first)),
+              ),
+            ),
+          ),
+          const Divider(),
+          Text(
+            '子ども向け安全速度リミッター: ${s.maxSpeedPercent}%',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          Slider(
+            min: 30,
+            max: 100,
+            divisions: 14,
+            value: s.maxSpeedPercent.toDouble(),
+            label: '${s.maxSpeedPercent}%',
+            onChanged: (v) => unawaited(
+              ctrl.updateSettings(s.copyWith(maxSpeedPercent: v.round())),
+            ),
+          ),
+          Text(
+            '左モータートリム: ${s.leftTrim.toStringAsFixed(2)}  /  右モータートリム: ${s.rightTrim.toStringAsFixed(2)}',
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  min: 0.70,
+                  divisions: 30,
+                  value: s.leftTrim,
+                  onChanged: (v) =>
+                      unawaited(ctrl.updateSettings(s.copyWith(leftTrim: v))),
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  min: 0.70,
+                  divisions: 30,
+                  value: s.rightTrim,
+                  onChanged: (v) =>
+                      unawaited(ctrl.updateSettings(s.copyWith(rightTrim: v))),
+                ),
+              ),
+            ],
+          ),
+          const Divider(),
+          Text(
+            'Gemini Live API 設定',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _apiKeyCtrl,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Gemini API Key（端末の SecureStorage に暗号化保存）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _tokenCtrl,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Ephemeral Token（任意・設定時は優先使用）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _modelCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Live モデル名',
+              hintText: 'gemini-3.8-live',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Divider(),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'BLE デバイス接続',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              FilledButton.icon(
+                onPressed: s.demoMode ? null : () => unawaited(ble.startScan()),
+                icon: const Icon(Icons.bluetooth_searching),
+                label: const Text('スキャン'),
+              ),
+            ],
+          ),
+          StreamBuilder<List<DiscoveredBotDevice>>(
+            stream: ble.devicesStream,
+            builder: (context, snapshot) {
+              final devices = snapshot.data ?? const [];
+              if (devices.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('デモモードを OFF にして「スキャン」を押すと AI-Bot-ESP32 を検索します'),
+                );
+              }
+              return Column(
+                children: [
+                  for (final d in devices)
+                    ListTile(
+                      leading: const Icon(Icons.smart_toy),
+                      title: Text(d.name),
+                      subtitle: Text('${d.id} (${d.rssi} dBm)'),
+                      trailing: FilledButton(
+                        onPressed: () => unawaited(ble.connect(d.device)),
+                        child: const Text('接続'),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}

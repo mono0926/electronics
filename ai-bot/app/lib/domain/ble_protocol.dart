@@ -1,0 +1,94 @@
+import 'dart:typed_data';
+
+/// ESP32 (`ai_bot.ino`) と完全一致する BLE GATT 定数およびバイナリプロトコル。
+class BleProtocol._() {
+  static const String deviceName = 'AI-Bot-ESP32';
+  static const String serviceUuid = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+  static const String commandCharUuid = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+  static const String telemetryCharUuid =
+      '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+  static const int commandHeader = 0xA5;
+  static const int cmdFlagEstop = 1 << 0;
+  static const int cmdFlagBypassTof = 1 << 1;
+
+  static const int flagFrontBlocked = 1 << 0;
+  static const int flagRearBlocked = 1 << 1;
+  static const int flagWatchdogStop = 1 << 2;
+  static const int flagEstopActive = 1 << 3;
+  static const int flagFrontTofOk = 1 << 4;
+  static const int flagRearTofOk = 1 << 5;
+
+  static const int invalidDistanceMm = 0xFFFF;
+
+  /// iPhone -> ESP32 制御コマンド (4 Bytes) を生成する。
+  static Uint8List encodeCommand({
+    required int leftPct,
+    required int rightPct,
+    bool emergencyStop = false,
+    bool bypassTofGuard = false,
+  }) {
+    final clampedLeft = leftPct.clamp(-100, 100);
+    final clampedRight = rightPct.clamp(-100, 100);
+    var flags = 0;
+    if (emergencyStop) {
+      flags |= cmdFlagEstop;
+    }
+    if (bypassTofGuard) {
+      flags |= cmdFlagBypassTof;
+    }
+    return Uint8List.fromList([
+      commandHeader,
+      clampedLeft & 0xFF,
+      clampedRight & 0xFF,
+      flags & 0xFF,
+    ]);
+  }
+
+  /// ESP32 -> iPhone テレメトリ (8 Bytes, Little Endian) をパースする。
+  static BotTelemetry? decodeTelemetry(List<int> bytes) {
+    if (bytes.length < 8) {
+      return null;
+    }
+    final data = ByteData.sublistView(Uint8List.fromList(bytes));
+    final frontMm = data.getUint16(0, Endian.little);
+    final rearMm = data.getUint16(2, Endian.little);
+    final safetyFlags = data.getUint8(4);
+    final uptime100ms = data.getUint16(6, Endian.little);
+    return BotTelemetry(
+      frontMm: frontMm,
+      rearMm: rearMm,
+      safetyFlags: safetyFlags,
+      uptime100ms: uptime100ms,
+    );
+  }
+}
+
+/// ESP32 から通知されるテレメトリデータ。
+class const BotTelemetry({
+  required final int frontMm,
+  required final int rearMm,
+  required final int safetyFlags,
+  required final int uptime100ms,
+}) {
+  static const empty = BotTelemetry(
+    frontMm: BleProtocol.invalidDistanceMm,
+    rearMm: BleProtocol.invalidDistanceMm,
+    safetyFlags: 0,
+    uptime100ms: 0,
+  );
+
+  bool get isFrontBlocked => (safetyFlags & BleProtocol.flagFrontBlocked) != 0;
+  bool get isRearBlocked => (safetyFlags & BleProtocol.flagRearBlocked) != 0;
+  bool get isWatchdogStopped =>
+      (safetyFlags & BleProtocol.flagWatchdogStop) != 0;
+  bool get isEstopActive => (safetyFlags & BleProtocol.flagEstopActive) != 0;
+  bool get isFrontTofAvailable =>
+      (safetyFlags & BleProtocol.flagFrontTofOk) != 0;
+  bool get isRearTofAvailable => (safetyFlags & BleProtocol.flagRearTofOk) != 0;
+
+  String get frontDisplay =>
+      frontMm == BleProtocol.invalidDistanceMm ? '---' : '${frontMm}mm';
+  String get rearDisplay =>
+      rearMm == BleProtocol.invalidDistanceMm ? '---' : '${rearMm}mm';
+}

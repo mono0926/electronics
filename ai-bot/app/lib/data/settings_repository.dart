@@ -1,0 +1,60 @@
+import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+class SettingsRepository([FlutterSecureStorage? storage]) {
+  final FlutterSecureStorage _storage = storage ?? const FlutterSecureStorage();
+
+  static const _keyApiKey = 'ai_bot_gemini_api_key';
+  static const _keyToken = 'ai_bot_gemini_ephemeral_token';
+  static const _keyModel = 'ai_bot_gemini_model';
+  static const _keyMaxSpeed = 'ai_bot_max_speed';
+  static const _keyLeftTrim = 'ai_bot_left_trim';
+  static const _keyRightTrim = 'ai_bot_right_trim';
+  static const _keyDualCam = 'ai_bot_dual_cam';
+  static const _keyDemoMode = 'ai_bot_demo_mode';
+  static const _keyFaceStyle = 'ai_bot_face_style';
+
+  Future<RobotSettings> load() async {
+    try {
+      final values = await _storage.readAll();
+      final faceRaw = values[_keyFaceStyle];
+      return RobotSettings(
+        apiKey: values[_keyApiKey] ?? '',
+        ephemeralToken: values[_keyToken] ?? '',
+        modelName: values[_keyModel] ?? 'gemini-3.8-live',
+        maxSpeedPercent:
+            int.tryParse(values[_keyMaxSpeed] ?? '')?.clamp(30, 100) ?? 65,
+        leftTrim:
+            double.tryParse(values[_keyLeftTrim] ?? '')?.clamp(0.7, 1.0) ?? 1.0,
+        rightTrim:
+            double.tryParse(values[_keyRightTrim] ?? '')?.clamp(0.7, 1.0) ??
+            1.0,
+        dualCameraEnabled: values[_keyDualCam] != 'false',
+        demoMode: values[_keyDemoMode] != 'false',
+        faceStyle: faceRaw == 'kaomoji' ? FaceStyle.kaomoji : FaceStyle.dog,
+      );
+    } on Object catch (_) {
+      return const RobotSettings();
+    }
+  }
+
+  Future<void> save(RobotSettings settings) async {
+    await Future.wait([
+      _storage.write(key: _keyApiKey, value: settings.apiKey),
+      _storage.write(key: _keyToken, value: settings.ephemeralToken),
+      _storage.write(key: _keyModel, value: settings.modelName),
+      _storage.write(
+        key: _keyMaxSpeed,
+        value: settings.maxSpeedPercent.toString(),
+      ),
+      _storage.write(key: _keyLeftTrim, value: settings.leftTrim.toString()),
+      _storage.write(key: _keyRightTrim, value: settings.rightTrim.toString()),
+      _storage.write(
+        key: _keyDualCam,
+        value: settings.dualCameraEnabled.toString(),
+      ),
+      _storage.write(key: _keyDemoMode, value: settings.demoMode.toString()),
+      _storage.write(key: _keyFaceStyle, value: settings.faceStyle.name),
+    ]);
+  }
+}

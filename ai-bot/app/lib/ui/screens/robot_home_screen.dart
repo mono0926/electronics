@@ -1,0 +1,388 @@
+import 'dart:async';
+
+import 'package:ai_bot_app/application/robot_controller.dart';
+import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/ui/screens/settings_screen.dart';
+import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
+import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+class const RobotHomeScreen({super.key}) extends ConsumerStatefulWidget {
+  @override
+  ConsumerState<RobotHomeScreen> createState() => _RobotHomeScreenState();
+}
+
+class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
+  bool _showOverlay = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ui = ref.watch(robotControllerProvider);
+    final ctrl = ref.read(robotControllerProvider.notifier);
+
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // フルスクリーン顔 UI（画面タップで会話開始 or 笑顔ダンス、長押し/ボタンでパネル表示）
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (ui.settings.hasGeminiCredentials) {
+                unawaited(ctrl.toggleLiveSession());
+              } else {
+                unawaited(ctrl.doHappyDance());
+              }
+            },
+            onLongPress: () => setState(() => _showOverlay = !_showOverlay),
+            child: ui.settings.faceStyle == FaceStyle.dog
+                ? DogFaceView(
+                    mood: ui.mood,
+                    gazeX: ui.face.centerX,
+                    gazeY: ui.face.centerY,
+                  )
+                : KaomojiFaceView(
+                    mood: ui.mood,
+                    gazeX: ui.face.centerX,
+                    gazeY: ui.face.centerY,
+                  ),
+          ),
+
+          // 上部ステータスバー（控えめ表示）
+          Positioned(
+            top: 10,
+            left: 14,
+            right: 14,
+            child: SafeArea(
+              bottom: false,
+              child: Row(
+                children: [
+                  _StatusPill(
+                    icon: ui.bleStatus == BleConnectionStatus.connected
+                        ? Icons.bluetooth_connected
+                        : (ui.bleStatus == BleConnectionStatus.demo
+                              ? Icons.science_outlined
+                              : Icons.bluetooth_disabled),
+                    label: switch (ui.bleStatus) {
+                      BleConnectionStatus.connected => 'BLE接続中',
+                      BleConnectionStatus.demo => 'DEMO',
+                      BleConnectionStatus.scanning => 'スキャン中',
+                      BleConnectionStatus.connecting => '接続中',
+                      BleConnectionStatus.disconnected => '未接続',
+                    },
+                    color: ui.bleStatus == BleConnectionStatus.connected
+                        ? Colors.green
+                        : (ui.bleStatus == BleConnectionStatus.demo
+                              ? Colors.teal
+                              : Colors.orange),
+                  ),
+                  const SizedBox(width: 8),
+                  _StatusPill(
+                    icon: Icons.sensors,
+                    label:
+                        'F:${ui.telemetry.frontDisplay}  '
+                        'R:${ui.telemetry.rearDisplay}',
+                    color:
+                        (ui.telemetry.isFrontBlocked ||
+                            ui.telemetry.isRearBlocked)
+                        ? Colors.red
+                        : Colors.black54,
+                  ),
+                  const SizedBox(width: 8),
+                  _StatusPill(
+                    icon: ui.face.dualCameraActive
+                        ? Icons.cameraswitch
+                        : Icons.camera_alt_outlined,
+                    label: ui.face.dualCameraActive ? '前後2眼' : '単眼',
+                    color: ui.face.dualCameraActive
+                        ? Colors.indigo
+                        : Colors.black54,
+                  ),
+                  const Spacer(),
+                  if (ui.liveConnected)
+                    const _StatusPill(
+                      icon: Icons.graphic_eq,
+                      label: 'LIVE',
+                      color: Colors.deepOrange,
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+          // 会話字幕・ステータスバナー（下部）
+          Positioned(
+            left: 16,
+            right: 140,
+            bottom: 14,
+            child: SafeArea(
+              top: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (ui.userTranscript.isNotEmpty)
+                    _TranscriptBubble(text: '👤 ${ui.userTranscript}'),
+                  if (ui.aiTranscript.isNotEmpty)
+                    _TranscriptBubble(text: '🐶 ${ui.aiTranscript}'),
+                  if (_showOverlay) _TranscriptBubble(text: ui.statusBanner),
+                ],
+              ),
+            ),
+          ),
+
+          // 右下コントロール群（顔切替 / パネル表示 / 設定 / 緊急停止）
+          Positioned(
+            right: 14,
+            bottom: 14,
+            child: SafeArea(
+              top: false,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FloatingActionButton.small(
+                    heroTag: 'face_toggle',
+                    tooltip: '顔デザイン切替',
+                    onPressed: () => unawaited(ctrl.toggleFaceStyle()),
+                    child: Icon(
+                      ui.settings.faceStyle == FaceStyle.dog
+                          ? Icons.sentiment_satisfied_alt
+                          : Icons.pets,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FloatingActionButton.small(
+                    heroTag: 'controls_toggle',
+                    tooltip: '操作パネル表示',
+                    onPressed: () =>
+                        setState(() => _showOverlay = !_showOverlay),
+                    child: Icon(_showOverlay ? Icons.close : Icons.tune),
+                  ),
+                  const SizedBox(width: 8),
+                  FloatingActionButton.small(
+                    heroTag: 'settings_btn',
+                    tooltip: '設定',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SettingsScreen(),
+                      ),
+                    ),
+                    child: const Icon(Icons.settings),
+                  ),
+                  const SizedBox(width: 8),
+                  FloatingActionButton.small(
+                    heroTag: 'estop_btn',
+                    backgroundColor: Colors.red.shade700,
+                    foregroundColor: Colors.white,
+                    tooltip: '緊急停止',
+                    onPressed: () => unawaited(ctrl.emergencyStop()),
+                    child: const Icon(Icons.stop),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // 操作・テストオーバーレイパネル
+          if (_showOverlay)
+            Positioned(
+              left: 16,
+              bottom: 66,
+              child: _ControlDrawer(ui: ui, ctrl: ctrl),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class const _StatusPill({
+  required final IconData icon,
+  required final String label,
+  required final Color color,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.white),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class const _TranscriptBubble({required final String text})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.58),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: Colors.white, fontSize: 13),
+      ),
+    );
+  }
+}
+
+class const _ControlDrawer({
+  required final RobotUiState ui,
+  required final RobotController ctrl,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 手動十字キー
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _HoldDriveButton(
+                icon: Icons.arrow_upward,
+                onPress: () => unawaited(ctrl.sendMotor(60, 60)),
+                onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _HoldDriveButton(
+                    icon: Icons.rotate_left,
+                    onPress: () => unawaited(ctrl.sendMotor(-55, 55)),
+                    onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+                  ),
+                  const SizedBox(width: 8),
+                  _HoldDriveButton(
+                    icon: Icons.rotate_right,
+                    onPress: () => unawaited(ctrl.sendMotor(55, -55)),
+                    onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+                  ),
+                ],
+              ),
+              _HoldDriveButton(
+                icon: Icons.arrow_downward,
+                onPress: () => unawaited(ctrl.sendMotor(-55, -55)),
+                onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+              ),
+            ],
+          ),
+          const SizedBox(width: 12),
+          // モード・アクションボタン
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                spacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('顔追従'),
+                    selected: ui.mode == RobotMode.followFace,
+                    onSelected: (v) => unawaited(
+                      ctrl.setMode(v ? RobotMode.followFace : RobotMode.idle),
+                    ),
+                  ),
+                  ActionChip(
+                    label: const Text('180°ターン'),
+                    onPressed: () => unawaited(ctrl.turnByDegrees(180)),
+                  ),
+                  ActionChip(
+                    label: const Text('ダンス'),
+                    onPressed: () => unawaited(ctrl.doHappyDance()),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('前後合成'),
+                    selected: ui.cameraMode == CameraCaptureMode.dualComposite,
+                    onSelected: (_) => unawaited(
+                      ctrl.setCameraMode(CameraCaptureMode.dualComposite),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('前面'),
+                    selected: ui.cameraMode == CameraCaptureMode.frontOnly,
+                    onSelected: (_) => unawaited(
+                      ctrl.setCameraMode(CameraCaptureMode.frontOnly),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('背面0.5x'),
+                    selected: ui.cameraMode == CameraCaptureMode.rearUltraWide,
+                    onSelected: (_) => unawaited(
+                      ctrl.setCameraMode(CameraCaptureMode.rearUltraWide),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Motor L:${ui.leftMotorPct}%  R:${ui.rightMotorPct}%',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class const _HoldDriveButton({
+  required final IconData icon,
+  required final VoidCallback onPress,
+  required final VoidCallback onRelease,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => onPress(),
+      onTapUp: (_) => onRelease(),
+      onTapCancel: onRelease,
+      child: Container(
+        margin: const EdgeInsets.all(2),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white24,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, color: Colors.white, size: 22),
+      ),
+    );
+  }
+}
