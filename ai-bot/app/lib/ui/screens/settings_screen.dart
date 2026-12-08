@@ -182,6 +182,41 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
+                'AI Bot の記憶（端末内暗号化保存: ${ui.memories.length}件）',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (ui.memories.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () => unawaited(ctrl.clearAllMemories()),
+                  icon: const Icon(Icons.delete_sweep),
+                  label: const Text('すべて消去'),
+                ),
+            ],
+          ),
+          if (ui.memories.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'まだ長期記憶はありません。会話で名前や好きなものを話すと自動で覚えます。',
+              ),
+            )
+          else
+            for (final mem in ui.memories)
+              ListTile(
+                dense: true,
+                leading: Chip(label: Text(mem.category)),
+                title: Text(mem.content),
+                trailing: IconButton(
+                  tooltip: 'この記憶を削除',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => unawaited(ctrl.deleteMemoryById(mem.id)),
+                ),
+              ),
+          const Divider(),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
                 'BLE デバイス接続',
                 style: Theme.of(context).textTheme.titleMedium,
               ),

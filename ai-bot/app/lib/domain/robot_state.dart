@@ -1,4 +1,5 @@
 import 'package:ai_bot_app/domain/ble_protocol.dart';
+import 'package:ai_bot_app/domain/bot_memory.dart';
 
 enum FaceStyle() {
   dog,
@@ -20,6 +21,12 @@ enum RobotMode() {
   followFace,
   liveAi,
   manual,
+}
+
+enum FollowMode() {
+  off,
+  face,
+  person,
 }
 
 enum CameraCaptureMode() {
@@ -44,6 +51,11 @@ class const FaceDetectionResult({
   required final double height,
   required final bool dualCameraActive,
   required final String activeCamera,
+  final bool personDetected = false,
+  final double personCenterX = 0.5,
+  final double personCenterY = 0.5,
+  final double personWidth = 0.0,
+  final double personHeight = 0.0,
   final bool sourceIsFront = true,
   final bool sessionInterrupted = false,
 }) {
@@ -56,6 +68,28 @@ class const FaceDetectionResult({
     dualCameraActive: false,
     activeCamera: 'front',
   );
+
+  FaceDetectionResult copyWith({
+    bool? dualCameraActive,
+    String? activeCamera,
+  }) {
+    return FaceDetectionResult(
+      detected: detected,
+      centerX: centerX,
+      centerY: centerY,
+      width: width,
+      height: height,
+      dualCameraActive: dualCameraActive ?? this.dualCameraActive,
+      activeCamera: activeCamera ?? this.activeCamera,
+      personDetected: personDetected,
+      personCenterX: personCenterX,
+      personCenterY: personCenterY,
+      personWidth: personWidth,
+      personHeight: personHeight,
+      sourceIsFront: sourceIsFront,
+      sessionInterrupted: sessionInterrupted,
+    );
+  }
 }
 
 class const RobotSettings({
@@ -103,12 +137,16 @@ class const RobotUiState({
   required final BotTelemetry telemetry,
   required final FaceDetectionResult face,
   required final RobotMode mode,
+  required final FollowMode followMode,
   required final RobotMood mood,
   required final CameraCaptureMode cameraMode,
   required final int leftMotorPct,
   required final int rightMotorPct,
   required final bool liveConnected,
   required final bool isTurning,
+  required final bool isSearchingTarget,
+  required final int queuedActionCount,
+  required final List<MemoryFact> memories,
   required final String userTranscript,
   required final String aiTranscript,
   required final String statusBanner,
@@ -119,12 +157,16 @@ class const RobotUiState({
     telemetry: BotTelemetry.empty,
     face: FaceDetectionResult.none,
     mode: RobotMode.idle,
+    followMode: FollowMode.off,
     mood: RobotMood.neutral,
     cameraMode: CameraCaptureMode.dualComposite,
     leftMotorPct: 0,
     rightMotorPct: 0,
     liveConnected: false,
     isTurning: false,
+    isSearchingTarget: false,
+    queuedActionCount: 0,
+    memories: [],
     userTranscript: '',
     aiTranscript: '',
     statusBanner: 'デモモード待機中（画面タップで会話・テスト可）',
@@ -136,12 +178,16 @@ class const RobotUiState({
     BotTelemetry? telemetry,
     FaceDetectionResult? face,
     RobotMode? mode,
+    FollowMode? followMode,
     RobotMood? mood,
     CameraCaptureMode? cameraMode,
     int? leftMotorPct,
     int? rightMotorPct,
     bool? liveConnected,
     bool? isTurning,
+    bool? isSearchingTarget,
+    int? queuedActionCount,
+    List<MemoryFact>? memories,
     String? userTranscript,
     String? aiTranscript,
     String? statusBanner,
@@ -152,12 +198,16 @@ class const RobotUiState({
       telemetry: telemetry ?? this.telemetry,
       face: face ?? this.face,
       mode: mode ?? this.mode,
+      followMode: followMode ?? this.followMode,
       mood: mood ?? this.mood,
       cameraMode: cameraMode ?? this.cameraMode,
       leftMotorPct: leftMotorPct ?? this.leftMotorPct,
       rightMotorPct: rightMotorPct ?? this.rightMotorPct,
       liveConnected: liveConnected ?? this.liveConnected,
       isTurning: isTurning ?? this.isTurning,
+      isSearchingTarget: isSearchingTarget ?? this.isSearchingTarget,
+      queuedActionCount: queuedActionCount ?? this.queuedActionCount,
+      memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
       aiTranscript: aiTranscript ?? this.aiTranscript,
       statusBanner: statusBanner ?? this.statusBanner,

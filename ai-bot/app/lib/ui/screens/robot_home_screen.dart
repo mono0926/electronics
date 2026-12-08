@@ -22,10 +22,16 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
     final ui = ref.watch(robotControllerProvider);
     final ctrl = ref.read(robotControllerProvider.notifier);
 
-    final gazeX = ui.face.sourceIsFront
+    final hasFace = ui.face.sourceIsFront && ui.face.detected;
+    final hasPerson = ui.face.sourceIsFront && ui.face.personDetected;
+    final gazeX = hasFace
         ? MotionController.computeScreenGazeX(ui.face.centerX)
-        : 0.5;
-    final gazeY = ui.face.sourceIsFront ? ui.face.centerY : 0.5;
+        : (hasPerson
+              ? MotionController.computeScreenGazeX(ui.face.personCenterX)
+              : 0.5);
+    final gazeY = hasFace
+        ? ui.face.centerY
+        : (hasPerson ? ui.face.personCenterY : 0.5);
     final showBanner =
         _showOverlay ||
         (!ui.statusBanner.startsWith('デモモード待機中') &&
@@ -110,6 +116,20 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                         : Colors.black54,
                   ),
                   const Spacer(),
+                  if (ui.followMode != FollowMode.off) ...[
+                    _StatusPill(
+                      icon: ui.isSearchingTarget
+                          ? Icons.radar
+                          : Icons.directions_walk,
+                      label: ui.isSearchingTarget
+                          ? '探索中'
+                          : (ui.followMode == FollowMode.person
+                                ? '後ろ追従'
+                                : '顔追従'),
+                      color: ui.isSearchingTarget ? Colors.amber : Colors.blue,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (ui.liveConnected)
                     const _StatusPill(
                       icon: Icons.graphic_eq,
@@ -281,29 +301,29 @@ class const _ControlDrawer({
             children: [
               _HoldDriveButton(
                 icon: Icons.arrow_upward,
-                onPress: () => unawaited(ctrl.sendMotor(60, 60)),
-                onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+                onPress: () => unawaited(ctrl.manualDrive(60, 60)),
+                onRelease: () => unawaited(ctrl.manualDrive(0, 0)),
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _HoldDriveButton(
                     icon: Icons.rotate_left,
-                    onPress: () => unawaited(ctrl.sendMotor(-55, 55)),
-                    onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+                    onPress: () => unawaited(ctrl.manualDrive(-55, 55)),
+                    onRelease: () => unawaited(ctrl.manualDrive(0, 0)),
                   ),
                   const SizedBox(width: 8),
                   _HoldDriveButton(
                     icon: Icons.rotate_right,
-                    onPress: () => unawaited(ctrl.sendMotor(55, -55)),
-                    onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+                    onPress: () => unawaited(ctrl.manualDrive(55, -55)),
+                    onRelease: () => unawaited(ctrl.manualDrive(0, 0)),
                   ),
                 ],
               ),
               _HoldDriveButton(
                 icon: Icons.arrow_downward,
-                onPress: () => unawaited(ctrl.sendMotor(-55, -55)),
-                onRelease: () => unawaited(ctrl.sendMotor(0, 0)),
+                onPress: () => unawaited(ctrl.manualDrive(-55, -55)),
+                onRelease: () => unawaited(ctrl.manualDrive(0, 0)),
               ),
             ],
           ),
@@ -317,10 +337,19 @@ class const _ControlDrawer({
                 spacing: 6,
                 children: [
                   ChoiceChip(
-                    label: const Text('顔追従'),
-                    selected: ui.mode == RobotMode.followFace,
+                    label: const Text('後ろ追従'),
+                    selected: ui.followMode == FollowMode.person,
                     onSelected: (v) => unawaited(
-                      ctrl.setMode(v ? RobotMode.followFace : RobotMode.idle),
+                      ctrl.setFollowMode(
+                        v ? FollowMode.person : FollowMode.off,
+                      ),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('顔追従'),
+                    selected: ui.followMode == FollowMode.face,
+                    onSelected: (v) => unawaited(
+                      ctrl.setFollowMode(v ? FollowMode.face : FollowMode.off),
                     ),
                   ),
                   ActionChip(

@@ -102,5 +102,93 @@ void main() {
       expect(MotionController.computeScreenGazeX(1.5), 0.0);
       expect(MotionController.computeScreenGazeX(-0.3), 1.0);
     });
+
+    test('computeFollowPerson tracks back of person and protects heels', () {
+      const farRightPerson = FaceDetectionResult(
+        detected: false,
+        centerX: 0.5,
+        centerY: 0.5,
+        width: 0,
+        height: 0,
+        personDetected: true,
+        personCenterX: 0.72,
+        personCenterY: 0.6,
+        personWidth: 0.22,
+        personHeight: 0.5,
+        dualCameraActive: true,
+        activeCamera: 'front',
+      );
+      final followCmd = MotionController.computeFollowPerson(
+        farRightPerson,
+        maxSpeedPct: 70,
+        frontDistanceMm: 900,
+      );
+      expect(followCmd.leftPct, greaterThan(followCmd.rightPct));
+      expect(followCmd.rightPct, greaterThan(0));
+
+      // かかと衝突防止: 380mm 未満で前進ゼロ（操舵のみ / 極近では微後退）
+      const centeredPerson = FaceDetectionResult(
+        detected: false,
+        centerX: 0.5,
+        centerY: 0.5,
+        width: 0,
+        height: 0,
+        personDetected: true,
+        personWidth: 0.30,
+        personHeight: 0.6,
+        dualCameraActive: true,
+        activeCamera: 'front',
+      );
+      expect(
+        MotionController.computeFollowPerson(
+          centeredPerson,
+          maxSpeedPct: 70,
+          frontDistanceMm: 320,
+        ),
+        MotorCommand.stop,
+      );
+      final backOffCmd = MotionController.computeFollowPerson(
+        centeredPerson,
+        maxSpeedPct: 70,
+        frontDistanceMm: 160,
+        rearDistanceMm: 500,
+      );
+      expect(backOffCmd.leftPct, lessThan(0));
+      expect(backOffCmd.rightPct, lessThan(0));
+
+      // 見失い時は最後に見た方向へゆっくり探索旋回
+      final searchRight = MotionController.computeFollowPerson(
+        FaceDetectionResult.none,
+        maxSpeedPct: 65,
+        lastKnownTargetX: 0.8,
+        searchWhenLost: true,
+      );
+      expect(searchRight.leftPct, greaterThan(0));
+      expect(searchRight.rightPct, -searchRight.leftPct);
+
+      final searchLeft = MotionController.computeFollowPerson(
+        FaceDetectionResult.none,
+        maxSpeedPct: 65,
+        lastKnownTargetX: 0.2,
+        searchWhenLost: true,
+      );
+      expect(searchLeft.leftPct, lessThan(0));
+      expect(searchLeft.rightPct, -searchLeft.leftPct);
+    });
+
+    test('estimateDurationMsForDistanceCm clamps sensibly', () {
+      expect(
+        MotionController.estimateDurationMsForDistanceCm(50, speedPct: 100),
+        closeTo(1786, 30),
+      );
+      expect(
+        MotionController.estimateDurationMsForDistanceCm(1, speedPct: 100),
+        200,
+      );
+      expect(
+        MotionController.estimateDurationMsForDistanceCm(500, speedPct: 50),
+        5000,
+      );
+    });
   });
 }

@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:ai_bot_app/data/ble_robot_service.dart';
 import 'package:ai_bot_app/data/dual_camera_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
+import 'package:ai_bot_app/data/memory_repository.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
+import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter/foundation.dart';
@@ -39,11 +42,31 @@ final settingsRepositoryProvider = Provider<SettingsRepository>(
   (ref) => SettingsRepository(),
 );
 
+final memoryRepositoryProvider = Provider<MemoryRepository>(
+  (ref) => MemoryRepository(),
+);
+
 final robotControllerProvider = NotifierProvider<RobotController, RobotUiState>(
   RobotController.new,
 );
 
-/// ロボットの顔・カメラ・BLE・ジャイロ・Gemini Live AI を統合制御するコントローラ。
+sealed class const _QueuedAction();
+
+final class const _DriveAction({
+  required final int leftPct,
+  required final int rightPct,
+  required final int durationMs,
+  final int? stopAtObstacleMm,
+  final bool checkRear = false,
+}) extends _QueuedAction;
+
+final class const _TurnAction(final double degrees) extends _QueuedAction;
+
+final class const _DanceAction() extends _QueuedAction;
+
+final class const _WaitAction(final int durationMs) extends _QueuedAction;
+
+/// ロボットの顔・カメラ・BLE・ジャイロ・Gemini Live AI・永続記憶・追従を統合制御するコントローラ。
 class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<BleConnectionStatus>? _bleStatusSub;
   StreamSubscription<String>? _bleErrSub;
@@ -56,13 +79,24 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<String>? _liveErrSub;
 
   Timer? _videoFrameTimer;
-  Timer? _motionHoldTimer;
   double _integratedYawDeg = 0;
   DateTime? _lastGyroTime;
   Completer<void>? _turnCompleter;
   double? _targetYawDeg;
   Timer? _turnTimeoutTimer;
   int _sequenceEpoch = 0;
+
+  final Queue<_QueuedAction> _actionQueue = Queue<_QueuedAction>();
+  bool _isDrainingQueue = false;
+
+  DateTime? _lastTargetSeenAt;
+  double _lastTargetCenterX = 0.5;
+  static const _searchTimeout = Duration(milliseconds: 3500);
+
+  BotMemorySnapshot _memorySnapshot = BotMemorySnapshot.empty;
+  final StringBuffer _pendingUserTranscript = StringBuffer();
+  final StringBuffer _pendingAiTranscript = StringBuffer();
+  bool _isReconnectingLive = false;
 
   @override
   RobotUiState build() {
@@ -78,14 +112,20 @@ class RobotController() extends Notifier<RobotUiState> {
   LiveAudioService get _audio => ref.read(liveAudioServiceProvider);
   GeminiLiveService get _live => ref.read(geminiLiveServiceProvider);
   SettingsRepository get _settingsRepo => ref.read(settingsRepositoryProvider);
+  MemoryRepository get _memoryRepo => ref.read(memoryRepositoryProvider);
 
   Future<void> _initialize() async {
-    final loaded = await _settingsRepo.load();
+    final loadedSettings = await _settingsRepo.load();
+    final loadedMemory = await _memoryRepo.load();
     if (!ref.mounted) {
       return;
     }
-    state = state.copyWith(settings: loaded);
-    _ble.setDemoMode(loaded.demoMode);
+    _memorySnapshot = loadedMemory;
+    state = state.copyWith(
+      settings: loadedSettings,
+      memories: loadedMemory.facts,
+    );
+    _ble.setDemoMode(loadedSettings.demoMode);
 
     _bleStatusSub = _ble.statusStream.listen((status) {
       state = state.copyWith(bleStatus: status);
@@ -99,10 +139,17 @@ class RobotController() extends Notifier<RobotUiState> {
     _visionSub = _camera.visionStream.listen(_onFaceUpdated);
     _liveEventSub = _live.events.listen(_onLiveEvent);
     _liveConnSub = _live.connectionStream.listen((connected) {
+      if (_isReconnectingLive && !connected) {
+        return;
+      }
       state = state.copyWith(
         liveConnected: connected,
         mood: connected ? RobotMood.listening : RobotMood.neutral,
-        mode: connected ? RobotMode.liveAi : RobotMode.idle,
+        mode: connected
+            ? RobotMode.liveAi
+            : (state.followMode != FollowMode.off
+                  ? RobotMode.followFace
+                  : RobotMode.idle),
         statusBanner: connected
             ? 'Gemini Live 会話中（音声＋映像ストリーミング）'
             : _defaultBanner(state.settings),
@@ -133,7 +180,7 @@ class RobotController() extends Notifier<RobotUiState> {
     );
 
     if (!kIsWeb) {
-      await _startCameraIfPermitted(loaded);
+      await _startCameraIfPermitted(loadedSettings);
     }
   }
 
@@ -172,10 +219,16 @@ class RobotController() extends Notifier<RobotUiState> {
       return;
     }
     state = state.copyWith(face: face);
-    // 顔追従操舵は前面カメラの検出結果のときのみ実行する
-    if (face.sourceIsFront &&
-        state.mode == RobotMode.followFace &&
-        !state.isTurning) {
+
+    // 追従操舵は前面カメラの検出結果のときのみ実行（アクションキュー実行中・旋回中は譲る）
+    if (!face.sourceIsFront ||
+        state.followMode == FollowMode.off ||
+        _isDrainingQueue ||
+        state.isTurning) {
+      return;
+    }
+
+    if (state.followMode == FollowMode.face) {
       final rawCmd = MotionController.computeFollowFace(
         face,
         maxSpeedPct: state.settings.maxSpeedPercent,
@@ -185,6 +238,38 @@ class RobotController() extends Notifier<RobotUiState> {
       if (face.detected && state.mood != RobotMood.happy) {
         state = state.copyWith(mood: RobotMood.curious);
       }
+      return;
+    }
+
+    // FollowMode.person: 後ろ姿・全身追従＋見失い探索
+    final hasTarget = face.personDetected || face.detected;
+    final now = DateTime.now();
+    if (hasTarget) {
+      _lastTargetSeenAt = now;
+      _lastTargetCenterX = face.personDetected
+          ? face.personCenterX
+          : face.centerX;
+    }
+    final canSearch =
+        !hasTarget &&
+        _lastTargetSeenAt != null &&
+        now.difference(_lastTargetSeenAt!) <= _searchTimeout;
+
+    if (state.isSearchingTarget != canSearch) {
+      state = state.copyWith(isSearchingTarget: canSearch);
+    }
+
+    final rawCmd = MotionController.computeFollowPerson(
+      face,
+      maxSpeedPct: state.settings.maxSpeedPercent,
+      frontDistanceMm: state.telemetry.frontMm,
+      rearDistanceMm: state.telemetry.rearMm,
+      lastKnownTargetX: _lastTargetCenterX,
+      searchWhenLost: canSearch,
+    );
+    unawaited(sendMotor(rawCmd.leftPct, rawCmd.rightPct));
+    if (hasTarget && state.mood != RobotMood.happy && !state.liveConnected) {
+      state = state.copyWith(mood: RobotMood.curious);
     }
   }
 
@@ -244,15 +329,69 @@ class RobotController() extends Notifier<RobotUiState> {
     );
   }
 
+  /// 手動操作ボタン用：追従・AI連続動作キューを中断して即座に手動駆動する。
+  Future<void> manualDrive(int leftPct, int rightPct) async {
+    _cancelQueuedActions();
+    if (state.followMode != FollowMode.off || state.isSearchingTarget) {
+      state = state.copyWith(
+        followMode: FollowMode.off,
+        isSearchingTarget: false,
+      );
+    }
+    await sendMotor(leftPct, rightPct);
+  }
+
   Future<void> emergencyStop() async {
-    _sequenceEpoch++;
-    _motionHoldTimer?.cancel();
-    _finishGyroTurn();
+    _cancelQueuedActions();
     await sendMotor(0, 0, emergencyStop: true);
     state = state.copyWith(
       mode: RobotMode.idle,
+      followMode: FollowMode.off,
+      isSearchingTarget: false,
       mood: RobotMood.surprised,
       statusBanner: '緊急停止しました',
+    );
+  }
+
+  void _cancelQueuedActions() {
+    _sequenceEpoch++;
+    _actionQueue.clear();
+    _isDrainingQueue = false;
+    _finishGyroTurn();
+    state = state.copyWith(queuedActionCount: 0);
+  }
+
+  /// 会話接続を切らずに追従モード（off / face / person）だけを独立切替する。
+  Future<void> setFollowMode(FollowMode nextMode) async {
+    if (nextMode != FollowMode.off) {
+      _cancelQueuedActions();
+      _lastTargetSeenAt = DateTime.now();
+    } else {
+      await sendMotor(0, 0);
+    }
+    state = state.copyWith(
+      followMode: nextMode,
+      isSearchingTarget: false,
+      mode: state.liveConnected
+          ? RobotMode.liveAi
+          : (nextMode == FollowMode.off
+                ? RobotMode.idle
+                : RobotMode.followFace),
+      mood: nextMode != FollowMode.off ? RobotMood.curious : RobotMood.neutral,
+      statusBanner: switch (nextMode) {
+        FollowMode.off =>
+          state.liveConnected
+              ? 'Gemini Live 会話中（音声＋映像ストリーミング）'
+              : _defaultBanner(state.settings),
+        FollowMode.face =>
+          state.liveConnected
+              ? '顔追従 ＋ Gemini Live 会話中'
+              : '前面カメラ 顔追従モード稼働中 (APIコスト ¥0)',
+        FollowMode.person =>
+          state.liveConnected
+              ? '後ろ姿追従 ＋ Gemini Live 会話中'
+              : '後ろ姿・全身追従モード稼働中 (APIコスト ¥0)',
+      },
     );
   }
 
@@ -260,21 +399,16 @@ class RobotController() extends Notifier<RobotUiState> {
     if (mode != RobotMode.liveAi && state.liveConnected) {
       await stopLiveSession();
     }
-    if (mode != RobotMode.followFace) {
-      await sendMotor(0, 0);
+    switch (mode) {
+      case RobotMode.followFace:
+        await setFollowMode(FollowMode.face);
+      case RobotMode.idle:
+      case RobotMode.manual:
+        await setFollowMode(FollowMode.off);
+        state = state.copyWith(mode: mode);
+      case RobotMode.liveAi:
+        await startLiveSession();
     }
-    state = state.copyWith(
-      mode: mode,
-      mood: mode == RobotMode.followFace
-          ? RobotMood.curious
-          : RobotMood.neutral,
-      statusBanner: switch (mode) {
-        RobotMode.idle => _defaultBanner(state.settings),
-        RobotMode.followFace => '前面カメラ 顔追従モード稼働中 (APIコスト ¥0)',
-        RobotMode.liveAi => 'Gemini Live 会話モード',
-        RobotMode.manual => '手動操縦モード',
-      },
-    );
   }
 
   Future<void> toggleFaceStyle() async {
@@ -297,10 +431,16 @@ class RobotController() extends Notifier<RobotUiState> {
     }
   }
 
-  /// ジャイロを使って指定角度（例: +180° / -90°）だけその場旋回する。
+  /// ジャイロを使って指定角度（例: +180° / -90°）だけその場旋回する（外部API）。
   Future<void> turnByDegrees(double degrees) async {
-    final epoch = ++_sequenceEpoch;
-    _motionHoldTimer?.cancel();
+    _cancelQueuedActions();
+    await _performGyroTurn(_sequenceEpoch, degrees);
+  }
+
+  Future<void> _performGyroTurn(int epoch, double degrees) async {
+    if (epoch != _sequenceEpoch) {
+      return;
+    }
     _finishGyroTurn();
 
     state = state.copyWith(
@@ -310,7 +450,6 @@ class RobotController() extends Notifier<RobotUiState> {
     );
 
     if (state.settings.demoMode) {
-      // デモモードではシミュレーション回転を実行
       final cmd = degrees >= 0
           ? const MotorCommand(45, -45)
           : const MotorCommand(-45, 45);
@@ -333,14 +472,12 @@ class RobotController() extends Notifier<RobotUiState> {
     final completer = Completer<void>();
     _turnCompleter = completer;
 
-    // 初期キック
     final initCmd = MotionController.computeTurnVelocity(
       degrees,
       maxSpeedPct: state.settings.maxSpeedPercent,
     );
     await sendMotor(initCmd.leftPct, initCmd.rightPct);
 
-    // タイムアウト安全弁 (最大 2.5 秒で必ず終了)
     _turnTimeoutTimer?.cancel();
     _turnTimeoutTimer = Timer(
       const Duration(milliseconds: 2500),
@@ -365,12 +502,16 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> doHappyDance() async {
-    final epoch = ++_sequenceEpoch;
+    _cancelQueuedActions();
+    await _performHappyDance(_sequenceEpoch);
+  }
+
+  Future<void> _performHappyDance(int epoch) async {
     state = state.copyWith(
       mood: RobotMood.happy,
       statusBanner: 'わーい！うれしいダンス中 🐶✨',
     );
-    final steps = <(int, int, int)>[
+    const steps = <(int, int, int)>[
       (50, -50, 220),
       (-50, 50, 260),
       (50, -50, 260),
@@ -389,6 +530,70 @@ class RobotController() extends Notifier<RobotUiState> {
     }
   }
 
+  Future<void> _enqueueActions(List<_QueuedAction> actions) async {
+    if (actions.isEmpty) {
+      return;
+    }
+    _actionQueue.addAll(actions);
+    state = state.copyWith(queuedActionCount: _actionQueue.length);
+    if (_isDrainingQueue) {
+      return;
+    }
+    _isDrainingQueue = true;
+    final epoch = _sequenceEpoch;
+
+    try {
+      while (_actionQueue.isNotEmpty &&
+          epoch == _sequenceEpoch &&
+          ref.mounted) {
+        final action = _actionQueue.removeFirst();
+        state = state.copyWith(queuedActionCount: _actionQueue.length);
+        switch (action) {
+          case _DriveAction():
+            await _performTimedDrive(epoch, action);
+          case _TurnAction():
+            await _performGyroTurn(epoch, action.degrees);
+          case _DanceAction():
+            await _performHappyDance(epoch);
+          case _WaitAction():
+            await Future<void>.delayed(
+              Duration(milliseconds: action.durationMs),
+            );
+        }
+      }
+    } finally {
+      if (epoch == _sequenceEpoch && ref.mounted) {
+        _isDrainingQueue = false;
+        state = state.copyWith(queuedActionCount: 0);
+      }
+    }
+  }
+
+  Future<void> _performTimedDrive(int epoch, _DriveAction drive) async {
+    await sendMotor(drive.leftPct, drive.rightPct);
+    const pollMs = 50;
+    var elapsedMs = 0;
+    while (elapsedMs < drive.durationMs &&
+        epoch == _sequenceEpoch &&
+        ref.mounted) {
+      final stopMm = drive.stopAtObstacleMm;
+      if (stopMm != null) {
+        final dist = drive.checkRear
+            ? state.telemetry.rearMm
+            : state.telemetry.frontMm;
+        if (dist <= stopMm) {
+          break;
+        }
+      }
+      final slice = (drive.durationMs - elapsedMs).clamp(1, pollMs);
+      await Future<void>.delayed(Duration(milliseconds: slice));
+      elapsedMs += slice;
+    }
+    if (epoch == _sequenceEpoch && ref.mounted) {
+      await sendMotor(0, 0);
+    }
+  }
+
   Future<void> toggleLiveSession() async {
     if (state.liveConnected) {
       await stopLiveSession();
@@ -397,7 +602,7 @@ class RobotController() extends Notifier<RobotUiState> {
     }
   }
 
-  Future<void> startLiveSession() async {
+  Future<void> startLiveSession({String? resumptionHandle}) async {
     if (!state.settings.hasGeminiCredentials) {
       state = state.copyWith(
         mood: RobotMood.curious,
@@ -413,7 +618,9 @@ class RobotController() extends Notifier<RobotUiState> {
     }
 
     state = state.copyWith(
-      statusBanner: 'Gemini Live API に接続中...',
+      statusBanner: resumptionHandle != null
+          ? 'Gemini Live セッション引き継ぎ再接続中...'
+          : 'Gemini Live API に接続中...',
       userTranscript: '',
       aiTranscript: '',
     );
@@ -422,6 +629,8 @@ class RobotController() extends Notifier<RobotUiState> {
       apiKey: state.settings.apiKey,
       ephemeralToken: state.settings.ephemeralToken,
       modelName: state.settings.modelName,
+      memoryPromptBlock: _memorySnapshot.buildPromptMemoryBlock(),
+      resumptionHandle: resumptionHandle,
     );
     if (!ok) {
       return;
@@ -446,6 +655,7 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> stopLiveSession() async {
+    await _flushPendingTranscripts();
     _videoFrameTimer?.cancel();
     _videoFrameTimer = null;
     await _micSub?.cancel();
@@ -457,6 +667,7 @@ class RobotController() extends Notifier<RobotUiState> {
   void _onLiveEvent(GeminiLiveServerEvent event) {
     if (event.interrupted) {
       unawaited(_audio.clearPlayback());
+      unawaited(_flushPendingTranscripts());
       state = state.copyWith(mood: RobotMood.listening);
     }
 
@@ -465,15 +676,22 @@ class RobotController() extends Notifier<RobotUiState> {
       unawaited(_audio.playPcm24k(chunk));
     }
 
+    if (event.inputTranscription != null) {
+      _pendingUserTranscript.write(event.inputTranscription);
+      state = state.copyWith(userTranscript: _pendingUserTranscript.toString());
+    }
+    if (event.outputTranscription != null) {
+      _pendingAiTranscript.write(event.outputTranscription);
+      state = state.copyWith(aiTranscript: _pendingAiTranscript.toString());
+    }
+
     if (event.turnComplete && !event.interrupted) {
+      unawaited(_flushPendingTranscripts());
       state = state.copyWith(mood: RobotMood.listening);
     }
 
-    if (event.inputTranscription != null) {
-      state = state.copyWith(userTranscript: event.inputTranscription);
-    }
-    if (event.outputTranscription != null) {
-      state = state.copyWith(aiTranscript: event.outputTranscription);
+    if (event.goAwayTimeLeft != null && !_isReconnectingLive) {
+      unawaited(_reconnectLiveWithResumption());
     }
 
     for (final call in event.toolCalls) {
@@ -481,29 +699,163 @@ class RobotController() extends Notifier<RobotUiState> {
     }
   }
 
+  Future<void> _flushPendingTranscripts() async {
+    final userText = _pendingUserTranscript.toString().trim();
+    final aiText = _pendingAiTranscript.toString().trim();
+    _pendingUserTranscript.clear();
+    _pendingAiTranscript.clear();
+    if (userText.isEmpty && aiText.isEmpty) {
+      return;
+    }
+    var next = _memorySnapshot;
+    if (userText.isNotEmpty) {
+      next = next.appendTurn(role: 'user', text: userText);
+    }
+    if (aiText.isNotEmpty) {
+      next = next.appendTurn(role: 'assistant', text: aiText);
+    }
+    _memorySnapshot = next;
+    await _memoryRepo.save(next);
+  }
+
+  Future<void> _reconnectLiveWithResumption() async {
+    final handle = _live.latestResumptionHandle;
+    if (_isReconnectingLive || !state.liveConnected) {
+      return;
+    }
+    _isReconnectingLive = true;
+    try {
+      await _flushPendingTranscripts();
+      await startLiveSession(resumptionHandle: handle);
+    } finally {
+      _isReconnectingLive = false;
+    }
+  }
+
+  _DriveAction _buildDriveAction({
+    required String direction,
+    int? durationMs,
+    int? distanceCm,
+    int? speed,
+    int? stopAtObstacleCm,
+  }) {
+    final clampedSpeed = (speed ?? 55).clamp(30, 100);
+    final effectiveDuration = distanceCm != null && distanceCm > 0
+        ? MotionController.estimateDurationMsForDistanceCm(
+            distanceCm,
+            speedPct: clampedSpeed,
+          )
+        : (durationMs ?? 800).clamp(200, 5000);
+    final (l, r) = switch (direction) {
+      'backward' => (-clampedSpeed, -clampedSpeed),
+      'left' => (clampedSpeed ~/ 2, clampedSpeed),
+      'right' => (clampedSpeed, clampedSpeed ~/ 2),
+      _ => (clampedSpeed, clampedSpeed),
+    };
+    return _DriveAction(
+      leftPct: l,
+      rightPct: r,
+      durationMs: effectiveDuration,
+      stopAtObstacleMm: stopAtObstacleCm != null ? stopAtObstacleCm * 10 : null,
+      checkRear: direction == 'backward',
+    );
+  }
+
   Future<void> _executeToolCall(GeminiToolCall call) async {
     var result = <String, dynamic>{'status': 'ok'};
     switch (call.name) {
       case 'move_robot':
         final dir = call.args['direction'] as String? ?? 'forward';
-        final durationMs = ((call.args['duration_ms'] as num?)?.toInt() ?? 800)
-            .clamp(200, 3000);
-        final speed = ((call.args['speed'] as num?)?.toInt() ?? 55).clamp(
-          30,
-          100,
+        final durationMs = (call.args['duration_ms'] as num?)?.toInt();
+        final distanceCm = (call.args['distance_cm'] as num?)?.toInt();
+        final stopAtCm = (call.args['stop_at_obstacle_cm'] as num?)?.toInt();
+        final speed = (call.args['speed'] as num?)?.toInt();
+        final action = _buildDriveAction(
+          direction: dir,
+          durationMs: durationMs,
+          distanceCm: distanceCm,
+          speed: speed,
+          stopAtObstacleCm: stopAtCm,
         );
-        final (l, r) = switch (dir) {
-          'backward' => (-speed, -speed),
-          'left' => (speed ~/ 2, speed),
-          'right' => (speed, speed ~/ 2),
-          _ => (speed, speed),
+        unawaited(_enqueueActions([action]));
+        result = {
+          'queued': true,
+          'moved': dir,
+          'duration_ms': action.durationMs,
         };
-        await _runTimedMotion(l, r, durationMs);
-        result = {'moved': dir, 'duration_ms': durationMs};
       case 'turn_angle':
-        final deg = (call.args['degrees'] as num?)?.toDouble() ?? 180.0;
-        await turnByDegrees(deg.clamp(-360.0, 360.0));
-        result = {'turned_degrees': deg};
+        final deg = ((call.args['degrees'] as num?)?.toDouble() ?? 180.0).clamp(
+          -360.0,
+          360.0,
+        );
+        unawaited(_enqueueActions([_TurnAction(deg)]));
+        result = {'queued': true, 'turned_degrees': deg};
+      case 'run_action_sequence':
+        final rawSteps = call.args['steps'];
+        final actions = <_QueuedAction>[];
+        if (rawSteps is List) {
+          for (final item in rawSteps.take(12)) {
+            if (item is! Map) {
+              continue;
+            }
+            final act = item['action'] as String? ?? '';
+            switch (act) {
+              case 'forward':
+              case 'backward':
+              case 'left':
+              case 'right':
+                actions.add(
+                  _buildDriveAction(
+                    direction: act,
+                    durationMs: (item['duration_ms'] as num?)?.toInt(),
+                    distanceCm: (item['distance_cm'] as num?)?.toInt(),
+                    speed: (item['speed'] as num?)?.toInt(),
+                  ),
+                );
+              case 'turn':
+                final deg = ((item['degrees'] as num?)?.toDouble() ?? 90.0)
+                    .clamp(-360.0, 360.0);
+                actions.add(_TurnAction(deg));
+              case 'dance':
+                actions.add(const _DanceAction());
+              case 'wait':
+                final ms = ((item['duration_ms'] as num?)?.toInt() ?? 500)
+                    .clamp(100, 3000);
+                actions.add(_WaitAction(ms));
+            }
+          }
+        }
+        unawaited(_enqueueActions(actions));
+        result = {'queued_steps': actions.length};
+      case 'set_follow_mode':
+        final modeStr = call.args['mode'] as String? ?? 'person';
+        final followMode = switch (modeStr) {
+          'face' => FollowMode.face,
+          'person' => FollowMode.person,
+          _ => FollowMode.off,
+        };
+        await setFollowMode(followMode);
+        result = {'follow_mode': followMode.name};
+      case 'save_memory':
+        final category = call.args['category'] as String? ?? 'episode';
+        final content = call.args['content'] as String? ?? '';
+        _memorySnapshot = _memorySnapshot.addFact(
+          category: category,
+          content: content,
+        );
+        await _memoryRepo.save(_memorySnapshot);
+        state = state.copyWith(memories: _memorySnapshot.facts);
+        result = {
+          'saved': true,
+          'total_memories': _memorySnapshot.facts.length,
+        };
+      case 'forget_memory':
+        final query = call.args['query'] as String? ?? '';
+        final res = _memorySnapshot.forgetFacts(query);
+        _memorySnapshot = res.snapshot;
+        await _memoryRepo.save(_memorySnapshot);
+        state = state.copyWith(memories: _memorySnapshot.facts);
+        result = {'removed_count': res.removedCount};
       case 'switch_camera_view':
         final modeStr = call.args['mode'] as String? ?? 'dual_composite';
         final camMode = switch (modeStr) {
@@ -522,8 +874,8 @@ class RobotController() extends Notifier<RobotUiState> {
         setMood(mood);
         result = {'mood': mood.name};
       case 'do_happy_dance':
-        await doHappyDance();
-        result = {'danced': true};
+        unawaited(_enqueueActions([const _DanceAction()]));
+        result = {'queued': true, 'dance': true};
       case 'stop_robot':
         await emergencyStop();
         result = {'stopped': true};
@@ -534,19 +886,16 @@ class RobotController() extends Notifier<RobotUiState> {
     _live.sendToolResponse(id: call.id, name: call.name, result: result);
   }
 
-  Future<void> _runTimedMotion(
-    int leftPct,
-    int rightPct,
-    int durationMs,
-  ) async {
-    final epoch = ++_sequenceEpoch;
-    _motionHoldTimer?.cancel();
-    await sendMotor(leftPct, rightPct);
-    _motionHoldTimer = Timer(Duration(milliseconds: durationMs), () {
-      if (epoch == _sequenceEpoch) {
-        unawaited(sendMotor(0, 0));
-      }
-    });
+  Future<void> deleteMemoryById(String id) async {
+    _memorySnapshot = _memorySnapshot.removeFactById(id);
+    await _memoryRepo.save(_memorySnapshot);
+    state = state.copyWith(memories: _memorySnapshot.facts);
+  }
+
+  Future<void> clearAllMemories() async {
+    _memorySnapshot = BotMemorySnapshot.empty;
+    await _memoryRepo.clear();
+    state = state.copyWith(memories: const []);
   }
 
   Future<void> updateSettings(RobotSettings next) async {
@@ -570,7 +919,6 @@ class RobotController() extends Notifier<RobotUiState> {
 
   void _cleanup(DualCameraService camera, LiveAudioService audio) {
     _videoFrameTimer?.cancel();
-    _motionHoldTimer?.cancel();
     _turnTimeoutTimer?.cancel();
     unawaited(_bleStatusSub?.cancel());
     unawaited(_bleErrSub?.cancel());
@@ -583,24 +931,5 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_liveErrSub?.cancel());
     unawaited(camera.stop());
     unawaited(audio.stopCapture());
-  }
-}
-
-extension on FaceDetectionResult {
-  FaceDetectionResult copyWith({
-    bool? dualCameraActive,
-    String? activeCamera,
-  }) {
-    return FaceDetectionResult(
-      detected: detected,
-      centerX: centerX,
-      centerY: centerY,
-      width: width,
-      height: height,
-      dualCameraActive: dualCameraActive ?? this.dualCameraActive,
-      activeCamera: activeCamera ?? this.activeCamera,
-      sourceIsFront: sourceIsFront,
-      sessionInterrupted: sessionInterrupted,
-    );
   }
 }

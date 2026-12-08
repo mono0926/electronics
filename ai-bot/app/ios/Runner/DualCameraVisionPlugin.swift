@@ -66,6 +66,11 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       "cy": 0.5,
       "width": 0.0,
       "height": 0.0,
+      "personDetected": false,
+      "personCx": 0.5,
+      "personCy": 0.5,
+      "personWidth": 0.0,
+      "personHeight": 0.0,
       "dualActive": isDualActive,
       "activeCamera": preferredCamera,
       "sourceIsFront": true,
@@ -406,55 +411,77 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     }
     frameLock.unlock()
 
-    // 前面フレーム（または単眼アクティブカメラ）でのみ Vision 顔検出を実行
+    // 前面フレーム（または単眼アクティブカメラ）でのみ Vision 顔・全身検出を実行
     let shouldRunVision = isFront || (!isDualActive && frontOutput == nil)
     if shouldRunVision {
       let now = CFAbsoluteTimeGetCurrent()
       if !visionBusy && (now - lastVisionTimestamp) >= 0.10 {
         lastVisionTimestamp = now
         visionBusy = true
-        runFaceDetection(on: cgImage, isFront: isFront)
+        runVisionDetection(on: cgImage, isFront: isFront)
       }
     }
   }
 
-  private func runFaceDetection(on cgImage: CGImage, isFront: Bool) {
+  private func runVisionDetection(on cgImage: CGImage, isFront: Bool) {
     defer { visionBusy = false }
-    let request = VNDetectFaceRectanglesRequest()
+    let faceRequest = VNDetectFaceRectanglesRequest()
+    var requests: [VNRequest] = [faceRequest]
+    var humanRequest: VNDetectHumanRectanglesRequest?
+    if #available(iOS 13.0, *) {
+      let hReq = VNDetectHumanRectanglesRequest()
+      if #available(iOS 15.0, *) {
+        hReq.upperBodyOnly = false
+      }
+      humanRequest = hReq
+      requests.append(hReq)
+    }
+
     let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
     do {
-      try handler.perform([request])
-      let faces = request.results ?? []
-      let largest = faces.max(by: {
+      try handler.perform(requests)
+      let faces = faceRequest.results ?? []
+      let largestFace = faces.max(by: {
         ($0.boundingBox.width * $0.boundingBox.height)
           < ($1.boundingBox.width * $1.boundingBox.height)
       })
-      let payload: [String: Any]
-      if let face = largest {
-        let box = face.boundingBox
-        // Vision は左下原点 (0..1) -> UI向けに Y 反転 (0=上, 1=下)
-        payload = [
-          "detected": true,
-          "cx": Double(box.midX),
-          "cy": Double(1.0 - box.midY),
-          "width": Double(box.width),
-          "height": Double(box.height),
-          "dualActive": isDualActive,
-          "activeCamera": preferredCamera,
-          "sourceIsFront": isFront,
-        ]
-      } else {
-        payload = [
-          "detected": false,
-          "cx": 0.5,
-          "cy": 0.5,
-          "width": 0.0,
-          "height": 0.0,
-          "dualActive": isDualActive,
-          "activeCamera": preferredCamera,
-          "sourceIsFront": isFront,
-        ]
+
+      var personDetected = false
+      var personCx = 0.5
+      var personCy = 0.5
+      var personWidth = 0.0
+      var personHeight = 0.0
+      if #available(iOS 13.0, *), let hReq = humanRequest {
+        let humans = hReq.results ?? []
+        if let largestHuman = humans.max(by: {
+          ($0.boundingBox.width * $0.boundingBox.height)
+            < ($1.boundingBox.width * $1.boundingBox.height)
+        }) {
+          let hBox = largestHuman.boundingBox
+          personDetected = true
+          personCx = Double(hBox.midX)
+          personCy = Double(1.0 - hBox.midY)
+          personWidth = Double(hBox.width)
+          personHeight = Double(hBox.height)
+        }
       }
+
+      // Vision は左下原点 (0..1) -> UI向けに Y 反転 (0=上, 1=下)
+      let payload: [String: Any] = [
+        "detected": largestFace != nil,
+        "cx": largestFace.map { Double($0.boundingBox.midX) } ?? 0.5,
+        "cy": largestFace.map { Double(1.0 - $0.boundingBox.midY) } ?? 0.5,
+        "width": largestFace.map { Double($0.boundingBox.width) } ?? 0.0,
+        "height": largestFace.map { Double($0.boundingBox.height) } ?? 0.0,
+        "personDetected": personDetected,
+        "personCx": personCx,
+        "personCy": personCy,
+        "personWidth": personWidth,
+        "personHeight": personHeight,
+        "dualActive": isDualActive,
+        "activeCamera": preferredCamera,
+        "sourceIsFront": isFront,
+      ]
       DispatchQueue.main.async { [weak self] in
         self?.eventSink?(payload)
       }

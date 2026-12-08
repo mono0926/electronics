@@ -102,21 +102,26 @@
 [REAR_EXPLORE] ◀──(180°ジャイロ旋回＋探索)── [CONVERSATION] (Gemini Live API)
 ```
 
-1. **普段（`IDLE` / `FOLLOW_FRONT`）：オンデバイス無料処理（30fps）**
-   - Apple `Vision` フレームワークで前面カメラから顔位置を検出し、画面中央に来るよう左右輪を微調整＋瞬きアニメーション。API コスト ¥0。
+1. **普段（`IDLE` / `FOLLOW`）：オンデバイス無料処理（最大 10fps Vision）**
+   - Apple `Vision` フレームワークで前面カメラから **顔（`VNDetectFaceRectanglesRequest`）および全身・後ろ姿（`VNDetectHumanRectanglesRequest`）** を検出し、画面中央・適正距離（`VL53L0X` 併用）を保って追従＋瞬きアニメーション。API コスト ¥0、見失い時は最大 3.5 秒ゆっくり旋回探索します。
    - **ジャイロ 180° ターン**: `CoreMotion` の Yaw 角を積分・目標角との差分で P 制御し、どの床材でもピタッと 90° / 180° 旋回を実現。
-2. **会話・ミッション（`CONVERSATION` / `REAR_EXPLORE`）：Gemini Live API**
+2. **会話・自律制御（`CONVERSATION` ＋ 追従同時稼働）：Gemini Live API**
    - `AVAudioEngine`（`.voiceChat` ハードウェアエコーキャンセル有効）により 16kHz PCM マイク入力と 24kHz PCM スピーカー出力をリアルタイム双方向ストリーミング。
    - **デュアルカメラ同時利用（`AVCaptureMultiCamSession`）**:
      - iPhone 11（A13 Bionic）は前面 12MP Wide ＋ 背面 12MP Ultra Wide (0.5x) の同時キャプチャにハードウェア対応。
-     - `DualCameraVisionPlugin.swift` により、`[FRONT | REAR]` の横並び合成 JPEG（または前面のみ / 背面超広角のみ）を 1fps で Gemini Live API へ送信しつつ、同時に前面フレームで Apple Vision 顔検出を実行可能。
+     - `DualCameraVisionPlugin.swift` により、`[FRONT | REAR]` の横並び合成 JPEG（または前面のみ / 背面超広角のみ）を 1fps で Gemini Live API へ送信しつつ、同時に前面フレームで Apple Vision 顔・全身検出を実行可能。
      - 長時間連続稼働で発熱が気になる場合は、アプリ設定から「省電力シングル切替モード」に切り替え可能。
-   - **モデル・API 設計方針**:
+   - **モデル・セッション管理・長期記憶**:
      - 現行世代の **`gemini-3.8-live`**（WebSocket `BidiGenerateContent`）を採用。思考制御付きモデルを使う場合でも `thinkingConfig.thinkingLevel` のみを使用し、レガシーモデル（`gemini-2.0-*` / `gemini-2.5-*`）や `thinkingBudget`、非推奨パラメータは使用しない。
+     - `contextWindowCompression`（スライディングウィンドウ圧縮）および `sessionResumption`（`GoAway` 受信時のシームレス再接続）に対応。
+     - 会話中の重要な好み・家族情報・直近会話のあらすじを端末内の `FlutterSecureStorage`（iOS Keychain）へ暗号化永続化し、次回セッションの `systemInstruction` 末尾へ自動注入します。
      - 非同期ツール実行（`behavior: "NON_BLOCKING"`）と割り込み信号（`interrupted: true` 時の再生キュー即クリア）に対応し、セキュアなトークン運用（API Key 直指定または Ephemeral Token `BidiGenerateContentConstrained`）の両方をサポートする。
-   - **Function Calling ツール**:
-     - `move_robot(direction, duration_ms, speed)`
+   - **Function Calling ツール（10種＋順次アクションキュー）**:
+     - `move_robot(direction, duration_ms, distance_cm, stop_at_obstacle_cm, speed)`
      - `turn_angle(degrees)`（`CoreMotion` で正確旋回）
+     - `run_action_sequence(steps)`（複数ステップを順番通りに FIFO キュー実行）
+     - `set_follow_mode(mode)`（`off` / `face` / `person` — 会話と独立して追従切替）
+     - `save_memory(category, content)` / `forget_memory(query)`（端末内長期記憶の保存・削除）
      - `switch_camera_view(mode)`（`front` / `rear` / `dual_composite` 切替）
      - `set_expression(mood)`（`neutral`, `happy`, `curious`, `listening`, `speaking`, `surprised`, `sleepy`）
      - `do_happy_dance()` / `stop_robot()`

@@ -15,6 +15,9 @@ class const GeminiLiveServerEvent({
   final String? inputTranscription,
   final String? outputTranscription,
   final List<GeminiToolCall> toolCalls = const [],
+  final String? resumptionHandle,
+  final bool resumptionResumable = false,
+  final String? goAwayTimeLeft,
 });
 
 /// Gemini Live API (`BidiGenerateContent`) 用 WebSocket JSON プロトコル。
@@ -42,10 +45,39 @@ class const GeminiLiveProtocol._() {
   static Map<String, dynamic> buildSetupMessage({
     String modelName = 'gemini-3.8-live',
     String? systemInstruction,
+    String? memoryPromptBlock,
+    String? resumptionHandle,
   }) {
     final normalizedModel = modelName.startsWith('models/')
         ? modelName
         : 'models/$modelName';
+    final baseInstruction =
+        systemInstruction ??
+        'あなたは家庭で子どもと楽しく遊ぶ小型2輪ペットロボット「エレクトロパップ（AI Bot）」です。'
+            '優しく明るい日本語で短くテンポよく話し、危険な場所や階段には近づかないでください。'
+            'カメラ映像は通常 [FRONT | REAR] の左右合成'
+            '（左が前面の顔カメラ、右が背面の超広角カメラ）で届きます。\n'
+            '【記憶の扱い】ユーザーの名前・呼び方・好きなもの・家族の話題・大事な約束や出来事を知ったら'
+            ' save_memory ツールでこまめに保存し、忘れてほしいと言われたら forget_memory で消してください。'
+            '以下の記憶を自然に踏まえて親しみを込めて会話してください。\n'
+            '【行動と追従の扱い】\n'
+            '- 連続した動き（「前に30cm進んで右に90度回ってダンス」など）は '
+            'run_action_sequence で順番通り実行してください。\n'
+            '- 距離指定（「30cm来て」等）は move_robot(distance_cm: ...) を使ってください。\n'
+            '- 「ついてきて」「後ろからついてきて」等と言われたら set_follow_mode(mode: "person") を呼び、'
+            '歩きながら会話を続けてください。「こっち見て」は "face"、「待ってて／止まって」は "off" に切り替えてください。\n'
+            '- 会話の区切りでは set_expression / do_happy_dance / turn_angle / switch_camera_view / stop_robot も活用してください。';
+
+    final memTrimmed = memoryPromptBlock?.trim() ?? '';
+    final fullInstruction = memTrimmed.isEmpty
+        ? baseInstruction
+        : '$baseInstruction\n\n$memTrimmed';
+
+    final handleTrimmed = resumptionHandle?.trim() ?? '';
+    final sessionResumption = handleTrimmed.isEmpty
+        ? <String, dynamic>{}
+        : <String, dynamic>{'handle': handleTrimmed};
+
     return {
       'setup': {
         'model': normalizedModel,
@@ -54,19 +86,13 @@ class const GeminiLiveProtocol._() {
         },
         'systemInstruction': {
           'parts': [
-            {
-              'text':
-                  systemInstruction ??
-                  'あなたは家庭で子どもと楽しく遊ぶ小型2輪ペットロボット「エレクトロパップ（AI Bot）」です。'
-                      '優しく明るい日本語で短くテンポよく話し、危険な場所や階段には近づかないでください。'
-                      'カメラ映像は通常 [FRONT | REAR] の左右合成'
-                      '（左が前面の顔カメラ、右が背面の超広角カメラ）で届きます。'
-                      '会話の区切りや求められたときは、move_robot / turn_angle / switch_camera_view / '
-                      'set_expression / do_happy_dance / stop_robot ツールを使って'
-                      '生き物らしく動き回ってください。',
-            },
+            {'text': fullInstruction},
           ],
         },
+        'contextWindowCompression': {
+          'slidingWindow': <String, dynamic>{},
+        },
+        'sessionResumption': sessionResumption,
         'inputAudioTranscription': <String, dynamic>{},
         'outputAudioTranscription': <String, dynamic>{},
         'tools': [
@@ -74,7 +100,7 @@ class const GeminiLiveProtocol._() {
             'functionDeclarations': [
               {
                 'name': 'move_robot',
-                'description': 'ロボットを前後移動またはゆるやかにカーブさせます。',
+                'description': 'ロボットを前後移動またはゆるやかにカーブさせます（時間または距離cm指定可）。',
                 'behavior': 'NON_BLOCKING',
                 'parameters': {
                   'type': 'OBJECT',
@@ -84,6 +110,8 @@ class const GeminiLiveProtocol._() {
                       'enum': ['forward', 'backward', 'left', 'right'],
                     },
                     'duration_ms': {'type': 'INTEGER'},
+                    'distance_cm': {'type': 'INTEGER'},
+                    'stop_at_obstacle_cm': {'type': 'INTEGER'},
                     'speed': {'type': 'INTEGER'},
                   },
                   'required': ['direction'],
@@ -100,6 +128,86 @@ class const GeminiLiveProtocol._() {
                     'degrees': {'type': 'NUMBER'},
                   },
                   'required': ['degrees'],
+                },
+              },
+              {
+                'name': 'run_action_sequence',
+                'description': '複数の移動・旋回・ダンス・待機動作を順番通りに連続実行します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'steps': {
+                      'type': 'ARRAY',
+                      'items': {
+                        'type': 'OBJECT',
+                        'properties': {
+                          'action': {
+                            'type': 'STRING',
+                            'enum': [
+                              'forward',
+                              'backward',
+                              'left',
+                              'right',
+                              'turn',
+                              'dance',
+                              'wait',
+                            ],
+                          },
+                          'duration_ms': {'type': 'INTEGER'},
+                          'distance_cm': {'type': 'INTEGER'},
+                          'degrees': {'type': 'NUMBER'},
+                          'speed': {'type': 'INTEGER'},
+                        },
+                        'required': ['action'],
+                      },
+                    },
+                  },
+                  'required': ['steps'],
+                },
+              },
+              {
+                'name': 'set_follow_mode',
+                'description':
+                    '人の後ろ姿追従(person)・顔追従(face)・追従停止(off)を切り替えます。会話中も並行動作します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'mode': {
+                      'type': 'STRING',
+                      'enum': ['off', 'face', 'person'],
+                    },
+                  },
+                  'required': ['mode'],
+                },
+              },
+              {
+                'name': 'save_memory',
+                'description': 'ユーザーの名前・好み・出来事・約束などを端末内の長期記憶へ保存します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'category': {
+                      'type': 'STRING',
+                      'enum': ['profile', 'preference', 'episode', 'rule'],
+                    },
+                    'content': {'type': 'STRING'},
+                  },
+                  'required': ['category', 'content'],
+                },
+              },
+              {
+                'name': 'forget_memory',
+                'description': '指定キーワードに一致する保存済み記憶を削除します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'query': {'type': 'STRING'},
+                  },
+                  'required': ['query'],
                 },
               },
               {
@@ -151,7 +259,7 @@ class const GeminiLiveProtocol._() {
               },
               {
                 'name': 'stop_robot',
-                'description': 'ロボットを即座に停止します。',
+                'description': 'ロボットと追従・待機中の動作を即座に停止します。',
                 'behavior': 'NON_BLOCKING',
                 'parameters': {
                   'type': 'OBJECT',
@@ -281,6 +389,26 @@ class const GeminiLiveProtocol._() {
       }
     }
 
+    String? resumptionHandle;
+    var resumptionResumable = false;
+    final resumptionObj = decoded['sessionResumptionUpdate'];
+    if (resumptionObj is Map<String, dynamic>) {
+      resumptionResumable = resumptionObj['resumable'] == true;
+      final handle = resumptionObj['newHandle'];
+      if (handle is String && handle.isNotEmpty) {
+        resumptionHandle = handle;
+      }
+    }
+
+    String? goAwayTimeLeft;
+    final goAwayObj = decoded['goAway'];
+    if (goAwayObj is Map<String, dynamic>) {
+      final left = goAwayObj['timeLeft'];
+      if (left is String && left.isNotEmpty) {
+        goAwayTimeLeft = left;
+      }
+    }
+
     return GeminiLiveServerEvent(
       setupComplete: setupComplete,
       interrupted: interrupted,
@@ -289,6 +417,9 @@ class const GeminiLiveProtocol._() {
       inputTranscription: inputTranscript,
       outputTranscription: outputTranscript,
       toolCalls: toolCalls,
+      resumptionHandle: resumptionHandle,
+      resumptionResumable: resumptionResumable,
+      goAwayTimeLeft: goAwayTimeLeft,
     );
   }
 }

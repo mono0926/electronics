@@ -26,23 +26,51 @@ void main() {
     });
 
     test(
-      'builds setup message with gemini-3.8-live and NON_BLOCKING tools',
+      'builds setup message with memory, compression, and 10 tools',
       () {
-        final setupMsg = GeminiLiveProtocol.buildSetupMessage();
+        final setupMsg = GeminiLiveProtocol.buildSetupMessage(
+          memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
+          resumptionHandle: 'resume_tok_999',
+        );
         final setup = setupMsg['setup'] as Map<String, dynamic>;
         expect(setup['model'], 'models/gemini-3.8-live');
 
         final genConfig = setup['generationConfig'] as Map<String, dynamic>;
         expect(genConfig['responseModalities'], ['AUDIO']);
 
+        final sysParts =
+            (setup['systemInstruction'] as Map<String, dynamic>)['parts']
+                as List<dynamic>;
+        final sysText =
+            (sysParts.first as Map<String, dynamic>)['text'] as String;
+        expect(sysText, contains('犬が大好き'));
+
+        expect(setup['contextWindowCompression'], isA<Map<String, dynamic>>());
+        expect(
+          (setup['sessionResumption'] as Map<String, dynamic>)['handle'],
+          'resume_tok_999',
+        );
+
         final tools = setup['tools'] as List<dynamic>;
         final decls =
             (tools.first as Map<String, dynamic>)['functionDeclarations']
                 as List<dynamic>;
-        expect(decls.length, 6);
+        expect(decls.length, 10);
+        final names = <String>[];
         for (final decl in decls) {
-          expect((decl as Map<String, dynamic>)['behavior'], 'NON_BLOCKING');
+          final m = decl as Map<String, dynamic>;
+          expect(m['behavior'], 'NON_BLOCKING');
+          names.add(m['name'] as String);
         }
+        expect(
+          names,
+          containsAll([
+            'run_action_sequence',
+            'set_follow_mode',
+            'save_memory',
+            'forget_memory',
+          ]),
+        );
       },
     );
 
@@ -75,6 +103,11 @@ void main() {
             },
           ],
         },
+        'sessionResumptionUpdate': {
+          'newHandle': 'new_handle_abc',
+          'resumable': true,
+        },
+        'goAway': {'timeLeft': '30s'},
       });
 
       final parsed = GeminiLiveProtocol.parseServerMessage(payload);
@@ -87,6 +120,9 @@ void main() {
       expect(parsed.toolCalls.length, 1);
       expect(parsed.toolCalls.first.name, 'turn_angle');
       expect(parsed.toolCalls.first.args['degrees'], 180);
+      expect(parsed.resumptionHandle, 'new_handle_abc');
+      expect(parsed.resumptionResumable, isTrue);
+      expect(parsed.goAwayTimeLeft, '30s');
     });
   });
 }

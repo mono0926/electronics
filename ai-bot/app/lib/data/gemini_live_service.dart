@@ -20,11 +20,20 @@ class GeminiLiveService() {
   bool _isConnected = false;
   bool get isConnected => _isConnected;
   Completer<bool>? _setupCompleter;
+  String? _latestResumptionHandle;
+
+  String? get latestResumptionHandle => _latestResumptionHandle;
+
+  void clearResumptionHandle() {
+    _latestResumptionHandle = null;
+  }
 
   Future<bool> connect({
     String apiKey = '',
     String ephemeralToken = '',
     String modelName = 'gemini-3.8-live',
+    String? memoryPromptBlock,
+    String? resumptionHandle,
   }) async {
     await disconnect();
     if (apiKey.trim().isEmpty && ephemeralToken.trim().isEmpty) {
@@ -58,6 +67,10 @@ class GeminiLiveService() {
           }
           try {
             final event = GeminiLiveProtocol.parseServerMessage(text);
+            if (event.resumptionResumable &&
+                (event.resumptionHandle?.isNotEmpty ?? false)) {
+              _latestResumptionHandle = event.resumptionHandle;
+            }
             if (event.setupComplete && !setupCompleter.isCompleted) {
               _isConnected = true;
               _connectionController.add(true);
@@ -84,7 +97,11 @@ class GeminiLiveService() {
         },
       );
 
-      final setup = GeminiLiveProtocol.buildSetupMessage(modelName: modelName);
+      final setup = GeminiLiveProtocol.buildSetupMessage(
+        modelName: modelName,
+        memoryPromptBlock: memoryPromptBlock,
+        resumptionHandle: resumptionHandle,
+      );
       channel.sink.add(jsonEncode(setup));
 
       final ready = await setupCompleter.future.timeout(

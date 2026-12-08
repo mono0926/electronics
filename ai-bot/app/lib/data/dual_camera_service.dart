@@ -25,6 +25,11 @@ class DualCameraService() {
               height: (event['height'] as num?)?.toDouble() ?? 0.0,
               dualCameraActive: event['dualActive'] == true,
               activeCamera: event['activeCamera'] as String? ?? 'front',
+              personDetected: event['personDetected'] == true,
+              personCenterX: (event['personCx'] as num?)?.toDouble() ?? 0.5,
+              personCenterY: (event['personCy'] as num?)?.toDouble() ?? 0.5,
+              personWidth: (event['personWidth'] as num?)?.toDouble() ?? 0.0,
+              personHeight: (event['personHeight'] as num?)?.toDouble() ?? 0.0,
               sourceIsFront: event['sourceIsFront'] as bool? ?? true,
               sessionInterrupted: event['interrupted'] == true,
             );

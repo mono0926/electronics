@@ -53,6 +53,75 @@ class const MotionController._() {
     );
   }
 
+  /// 全身・後ろ姿（フォールバックで顔）を追い、一定距離を保って追従する。
+  static MotorCommand computeFollowPerson(
+    FaceDetectionResult vision, {
+    required int maxSpeedPct,
+    int frontDistanceMm = 0xFFFF,
+    int rearDistanceMm = 0xFFFF,
+    int targetStopMm = 380,
+    int targetSlowMm = 650,
+    double lastKnownTargetX = 0.5,
+    bool searchWhenLost = false,
+  }) {
+    final hasPerson = vision.personDetected;
+    final hasTarget = hasPerson || vision.detected;
+
+    if (!hasTarget) {
+      if (!searchWhenLost) {
+        return MotorCommand.stop;
+      }
+      final spinSpeed = math.min(42, maxSpeedPct);
+      return lastKnownTargetX >= 0.5
+          ? MotorCommand(spinSpeed, -spinSpeed)
+          : MotorCommand(-spinSpeed, spinSpeed);
+    }
+
+    final targetX = hasPerson ? vision.personCenterX : vision.centerX;
+    final targetWidth = hasPerson ? vision.personWidth : vision.width;
+    final targetHeight = hasPerson ? vision.personHeight : vision.height;
+
+    final errorX = targetX - 0.5;
+    final turn = errorX.abs() < 0.07 ? 0.0 : errorX * 1.5;
+
+    var forward = 0.0;
+    if (frontDistanceMm < 190) {
+      if (rearDistanceMm > 280) {
+        forward = -0.25;
+      }
+    } else if (frontDistanceMm < 260) {
+      forward = 0.0;
+    } else if (frontDistanceMm < targetStopMm ||
+        targetWidth > 0.55 ||
+        targetHeight > 0.78) {
+      forward = 0.0;
+    } else if (frontDistanceMm < targetSlowMm || targetWidth > 0.36) {
+      forward = 0.40;
+    } else {
+      forward = 0.78;
+    }
+
+    final rawLeft = (forward + turn) * maxSpeedPct;
+    final rawRight = (forward - turn) * maxSpeedPct;
+    return MotorCommand(
+      rawLeft.round().clamp(-maxSpeedPct, maxSpeedPct),
+      rawRight.round().clamp(-maxSpeedPct, maxSpeedPct),
+    );
+  }
+
+  /// 移動距離 (cm) と速度 (%) から目安の駆動時間 (ms) を算出する。
+  static int estimateDurationMsForDistanceCm(
+    int distanceCm, {
+    required int speedPct,
+    double maxSpeedCmPerSec = 28.0,
+  }) {
+    final absDist = distanceCm.abs();
+    final safePct = speedPct.clamp(30, 100);
+    final cmPerSec = maxSpeedCmPerSec * (safePct / 100.0);
+    final ms = (absDist / cmPerSec * 1000.0).round();
+    return ms.clamp(200, 5000);
+  }
+
   /// 残り旋回角度 (degrees, +右/-左) からその場旋回のモーター指令を計算する。
   static MotorCommand computeTurnVelocity(
     double remainingDegrees, {
