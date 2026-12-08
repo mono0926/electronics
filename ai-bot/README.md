@@ -82,8 +82,11 @@ ai-bot/
 │   └── ai_bot/
 │       └── ai_bot.ino           ← ESP32 BLE + TB6612FNG + 前後 VL53L0X ファームウェア
 ├── models/
-│   ├── README.md                ← 採寸・STL書き出し・Bambu Lab P2S 印刷ガイド
-│   └── ai_bot_chassis.scad      ← パラメトリック 3D モデル (bottom / top / cradle)
+│   ├── README.md                ← 採寸・STEP書き出し・Bambu Lab P2S 印刷ガイド（実スライス統計付き）
+│   ├── ai_bot_chassis.py        ← build123d パラメトリック 3D モデル (4パーツ STEP 生成)
+│   ├── test_ai_bot_chassis.py   ← 自動幾何・干渉検証テスト (`unittest`)
+│   ├── history.md               ← 3Dモデル設計変更履歴
+│   └── *.step                   ← Bambu Studio / Fusion 直接読込用 STEP データ (4種)
 └── images/                      ← 完成イメージ画像・動作イメージ動画/GIF
 ```
 
@@ -94,7 +97,7 @@ ai-bot/
 - [**ビギナーズ・スタートガイド**](docs/getting_started_guide.md) 👈 **部品調達〜組み立て〜完成まで一気通貫！**
 - [**完全部品表 (BOM)**](hardware/bom.md) — 購入先リンク（秋月電子 / Amazon.co.jp）・発注チェックリスト・概算費用
 - [**配線図・ピンアサイン**](hardware/wiring.md) — ESP32 安全ピン選定・電源保護回路・ユニバーサル基板レイアウト・初回チェックリスト
-- [**3D プリントモデル＆造形ガイド**](models/README.md) — Bambu Lab P2S 推奨設定＆OpenSCAD パラメトリックデータ（[`ai_bot_chassis.scad`](models/ai_bot_chassis.scad)）
+- [**3D プリントモデル＆造形ガイド**](models/README.md) — Bambu Lab P2S 推奨設定＆`build123d` パラメトリックデータ（[`ai_bot_chassis.py`](models/ai_bot_chassis.py) / `.step`）
 - [**トラブルシューティング**](docs/troubleshooting.md) — Brownout・BLE切断・ToF・発熱・Gemini Live API の解決策
 - [**システム設計・アーキテクチャ**](docs/architecture.md) — BLE バイナリプロトコル・`AVCaptureMultiCamSession`・Gemini Live API 設計
 - [**ESP32 ファームウェア (`ai_bot.ino`)**](firmware/ai_bot/ai_bot.ino) — BLE 制御・500ms ウォッチドッグ・150mm ToF 衝突ガード・シリアルテスト対応
