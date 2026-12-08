@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
+import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// Gemini Live API との WebSocket 双方向セッションを管理するサービス。
@@ -34,7 +35,7 @@ class GeminiLiveService() {
     String modelName = 'gemini-3.8-live',
     String? memoryPromptBlock,
     String? resumptionHandle,
-    bool kawaiiMode = true,
+    FaceStyle faceStyle = FaceStyle.cat,
   }) async {
     await disconnect();
     if (apiKey.trim().isEmpty && ephemeralToken.trim().isEmpty) {
@@ -102,7 +103,7 @@ class GeminiLiveService() {
         modelName: modelName,
         memoryPromptBlock: memoryPromptBlock,
         resumptionHandle: resumptionHandle,
-        kawaiiMode: kawaiiMode,
+        faceStyle: faceStyle,
       );
       channel.sink.add(jsonEncode(setup));
 

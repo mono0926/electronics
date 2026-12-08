@@ -10,8 +10,8 @@ AI Bot — iPhone 11 × 2WD Round Chassis (build123d Parametric Model)
         +Y : ロボット前面（画面側 / Front VL53L0X / 前部1mm浮きスキッド）
         -Y : ロボット背面（背面超広角カメラ側 / Rear VL53L0X / タミヤ70144キャスター / 電源SW）
         +Z : 上方向
-    - 全5パーツ（オプションのゆめかわうさ耳含む）を Bambu Lab P2S（256×256mm ビルドプレート）で単一印刷でき、
-      下部シャーシ・上部カバー・底面スキッド・ゆめかわうさ耳はサポート不要で造形可能。
+    - 全4パーツを Bambu Lab P2S（256×256mm ビルドプレート）で単一印刷でき、
+      下部シャーシ・上部カバー・底面スキッドは Z=0 完全フラット配置によりサポート不要。
       上部カバーは天面を Z=0（テクスチャードPEIプレート密着側）へ事前反転済みで、
       外周M3固定穴にもブリッジ不要の45°セルフサポート座ぐりを採用。
     - OpenSCAD v1.0 からの全面刷新点:
@@ -34,7 +34,7 @@ AI Bot — iPhone 11 × 2WD Round Chassis (build123d Parametric Model)
     - トップ / ボトムシェル層数 (Top / Bottom shell layers): 各 5層（1.0mm）
     - インフィル (Sparse infill): 20% / ジャイロイド (Gyroid)（軽量・等方性強度）
     - サポート材 (Support):
-        ・bottom / top / hardware / kawaii_ears : 無効 (なし / サポート不要造形)
+        ・bottom / top / hardware : 無効 (なし / Z=0 完全フラット造形)
         ・cradle : ツリーサポート (自動 / tree(auto)) ※ 上部フック等の最小限部分のみ
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Bambu PETG HF）:
@@ -42,8 +42,7 @@ AI Bot — iPhone 11 × 2WD Round Chassis (build123d Parametric Model)
     - ai_bot_top.step: 印刷時間 約2時間20分（開始準備込 / 純造形 約2時間13分）、フィラメント使用量 90.28g（34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間24分（開始準備込 / 純造形 約2時間16分）、フィラメント使用量 54.33g（460層 / ツリーサポート有効）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.58g（75層 / サポートなし）
-    - ai_bot_kawaii_ears.step: 印刷時間 約1時間2分（開始準備込 / 純造形 約55分）、フィラメント使用量 15.08g（272層 / サポートなし）
-    - 5パーツ合計: 印刷時間 約10時間47分（開始準備込 / 純造形 約10時間10分）、フィラメント使用量 377.08g
+    - 4パーツ合計: 印刷時間 約9時間45分（開始準備込 / 純造形 約9時間15分）、フィラメント使用量 362.00g
 
 履歴とプロンプト経緯:
     - 詳細は同ディレクトリの history.md を参照。
@@ -608,115 +607,8 @@ def build_bottom_hardware():
     return part.part
 
 
-def build_kawaii_ears():
-    """クレードル上部にスナップ装着できる「ゆめかわ」うさ耳＆リボンアタッチメントを生成する。
-
-    設計方針:
-        - クレードル上部バー (幅46mm / Y=-9.8..+9.2 / Z=81.0..86.0) にツールレスで
-          上からカチッと差し込めるU字サドル構造（PETGクリアランス片側0.25mm）。
-        - 前面(+Y)脚は Z_mounted=78.5mm までで止め、iPhone 11 (Z_max=78.0mm) や画面に一切干渉しない。
-        - 前面リボン下部は45°テーパーで支えるため、Z=0 正立配置のままサポート材不要で造形可能。
-    """
-    saddle_w = 44.0
-    back_y_in = -10.05
-    front_y_in = 9.45
-    wall_y = 3.3
-    back_y_out = back_y_in - wall_y    # -13.35
-    front_y_out = front_y_in + wall_y  # +12.75
-    saddle_y_depth = front_y_out - back_y_out  # 26.1
-    saddle_y_mid = (back_y_out + front_y_out) / 2.0  # -0.3
-
-    clip_drop_h = 7.85   # Z_mounted = 78.5 .. 86.35 (クレードル天面との勘合部)
-    crown_h = 4.6        # Z_print = 7.85 .. 12.45 (天板厚)
-    saddle_total_h = clip_drop_h + crown_h  # 12.45
-
-    ear_len = 46.0
-    ear_w = 16.5
-    ear_t = 6.4
-    ear_tilt_deg = 14.0
-    ear_base_x = 14.5
-    ear_base_z = 9.5
-
-    with BuildPart() as part:
-        # 1. ヘッドバンドU字サドル本体（Z=0 接地面: 脚底面）
-        with BuildSketch(Plane.XY.offset(0.0)):
-            with Locations((0.0, saddle_y_mid)):
-                RectangleRounded(saddle_w, saddle_y_depth, radius=3.0)
-        extrude(amount=saddle_total_h)
-
-        # 外周底面 0.5mm 面取り（象の足防止）
-        bottom_edges = part.edges().filter_by(lambda e: abs(e.center().Z) < 0.05)
-        if bottom_edges:
-            chamfer(bottom_edges, length=0.5)
-
-        # クレードル上部バー挿入口（Z=0 .. clip_drop_h）を切り抜く
-        pocket_y_mid = (back_y_in + front_y_in) / 2.0
-        pocket_y_depth = front_y_in - back_y_in  # 19.5
-        with Locations((0.0, pocket_y_mid, -0.5)):
-            Box(
-                saddle_w + 2.0,
-                pocket_y_depth,
-                clip_drop_h + 0.5,
-                align=(Align.CENTER, Align.CENTER, Align.MIN),
-                mode=Mode.SUBTRACT,
-            )
-
-        # 2. うさ耳（左右対称・先端丸型・内側くぼみ付き）
-        for sx in (-1.0, 1.0):
-            ear_loc = Pos(sx * ear_base_x, 0.0, ear_base_z) * Rot(Y=sx * ear_tilt_deg)
-            with BuildPart(mode=Mode.PRIVATE) as ear:
-                with BuildSketch(Plane.XZ):
-                    with Locations((0.0, ear_len / 2.0)):
-                        SlotOverall(ear_len, ear_w, rotation=90.0)
-                extrude(amount=ear_t / 2.0, both=True)
-                # 前面(+Y)の内耳くぼみ
-                with BuildSketch(Plane.XZ.offset(-(ear_t / 2.0 + 0.5))):
-                    with Locations((0.0, ear_len / 2.0 + 1.0)):
-                        SlotOverall(ear_len - 13.0, ear_w - 7.5, rotation=90.0)
-                extrude(amount=2.1, both=False, mode=Mode.SUBTRACT)
-            add(ear.part.moved(ear_loc))
-
-        # 3. フロントリボン（45°下部テーパー付き・サポート不要）
-        bow_z = 9.0
-        bow_y = front_y_out - 0.6
-        with BuildPart(mode=Mode.PRIVATE) as bow:
-            # 45°サポートレス受け台（Z=4.8 .. 8.8）
-            with BuildSketch(Plane.YZ):
-                Polygon(
-                    (bow_y - 1.5, 4.8),
-                    (bow_y + 3.2, 8.8),
-                    (bow_y + 3.2, 11.4),
-                    (bow_y - 1.5, 11.4),
-                )
-            extrude(amount=9.0, both=True)
-            # 左右リボン羽根
-            for sx in (-1.0, 1.0):
-                with BuildSketch(Plane.XZ.offset(-(bow_y + 1.4))):
-                    with Locations((sx * 6.5, bow_z)):
-                        SlotOverall(11.0, 7.6, rotation=sx * 10.0)
-                extrude(amount=2.8, both=True)
-            # 中央結び目
-            with BuildSketch(Plane.XZ.offset(-(bow_y + 2.0))):
-                with Locations((0.0, bow_z)):
-                    RectangleRounded(5.2, 5.4, radius=1.8)
-            extrude(amount=2.6, both=True)
-        add(bow.part)
-
-        # 天面・耳外周の角を触り心地よく丸める
-        top_sharp_edges = part.edges().filter_by(
-            lambda e: e.center().Z > clip_drop_h + 1.5 and e.length > 10.0
-        )
-        if top_sharp_edges:
-            try:
-                fillet(top_sharp_edges, radius=1.0)
-            except Exception:
-                pass
-
-    return part.part
-
-
 def export_all_steps(out_dir: str | None = None) -> dict[str, str]:
-    """全5パーツを構築し、STEP ファイルとして保存する。"""
+    """4パーツすべてを構築し、STEP ファイルとして保存する。"""
     target_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     os.makedirs(target_dir, exist_ok=True)
 
@@ -725,7 +617,6 @@ def export_all_steps(out_dir: str | None = None) -> dict[str, str]:
         "ai_bot_top.step": build_top_cover(),
         "ai_bot_cradle.step": build_iphone_cradle(),
         "ai_bot_hardware.step": build_bottom_hardware(),
-        "ai_bot_kawaii_ears.step": build_kawaii_ears(),
     }
     exported = {}
     for filename, solid in parts.items():

@@ -2,7 +2,8 @@ import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 
 enum FaceStyle() {
-  kawaii,
+  cat,
+  oneesan,
   dog,
   kaomoji,
 }
@@ -102,7 +103,7 @@ class const RobotSettings({
   final double rightTrim = 1.0,
   final bool dualCameraEnabled = true,
   final bool demoMode = true,
-  final FaceStyle faceStyle = FaceStyle.kawaii,
+  final FaceStyle faceStyle = FaceStyle.cat,
 }) {
   bool get hasGeminiCredentials =>
       apiKey.trim().isNotEmpty || ephemeralToken.trim().isNotEmpty;

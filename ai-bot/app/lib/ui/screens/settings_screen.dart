@@ -91,18 +91,38 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
               ctrl.updateSettings(s.copyWith(dualCameraEnabled: v)),
             ),
           ),
-          ListTile(
-            title: const Text('顔デザイン'),
-            trailing: SegmentedButton<FaceStyle>(
-              segments: const [
-                ButtonSegment(value: FaceStyle.kawaii, label: Text('ゆめかわ')),
-                ButtonSegment(value: FaceStyle.dog, label: Text('犬')),
-                ButtonSegment(value: FaceStyle.kaomoji, label: Text('(´･‿･`)')),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'キャラクター・顔デザイン',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<FaceStyle>(
+                    segments: const [
+                      ButtonSegment(value: FaceStyle.cat, label: Text('ねこ')),
+                      ButtonSegment(
+                        value: FaceStyle.oneesan,
+                        label: Text('お姉さん'),
+                      ),
+                      ButtonSegment(value: FaceStyle.dog, label: Text('犬')),
+                      ButtonSegment(
+                        value: FaceStyle.kaomoji,
+                        label: Text('(´･‿･`)'),
+                      ),
+                    ],
+                    selected: {s.faceStyle},
+                    onSelectionChanged: (set) => unawaited(
+                      ctrl.updateSettings(s.copyWith(faceStyle: set.first)),
+                    ),
+                  ),
+                ),
               ],
-              selected: {s.faceStyle},
-              onSelectionChanged: (set) => unawaited(
-                ctrl.updateSettings(s.copyWith(faceStyle: set.first)),
-              ),
             ),
           ),
           const Divider(),

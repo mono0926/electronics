@@ -32,9 +32,10 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         dualCameraEnabled: values[_keyDualCam] != 'false',
         demoMode: values[_keyDemoMode] != 'false',
         faceStyle: switch (faceRaw) {
+          'oneesan' => FaceStyle.oneesan,
           'dog' => FaceStyle.dog,
           'kaomoji' => FaceStyle.kaomoji,
-          _ => FaceStyle.kawaii,
+          _ => FaceStyle.cat,
         },
       );
     } on Object catch (_) {

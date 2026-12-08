@@ -15,7 +15,6 @@
 | [`ai_bot_top.step`](ai_bot_top.step) | **上部カバー**：**天面を `Z=0` へ事前反転済み（PEI密着・サポート不要）**・45° セルフサポート M3 座ぐり×6・PETG クリアランス (`0.35mm`) 付き干渉逃がし嵌合リップ・クレードル固定穴×4・L字 Lightning 長穴・放熱スリット×5 |
 | [`ai_bot_cradle.step`](ai_bot_cradle.step) | **iPhone 11 クレードル**：画面側 18° 上向き固定（左＝ノッチ / 右＝Lightning）・**背面2眼カメラ完全露出**の狭幅センタークランプ (`56mm`)・45° 補強ガセット・45° 八角放熱窓・上部脱落防止フック |
 | [`ai_bot_hardware.step`](ai_bot_hardware.step) | **底面ハードウェア**：**前部 1mm 浮かせ転倒防止スキッド**（自動計算高さ `15.0mm`・フラット印刷）＋ 必要時の後部キャスタースペーサー（`CASTER_SPACER_H > 0.2mm` 時） |
-| [`ai_bot_kawaii_ears.step`](ai_bot_kawaii_ears.step) | **ゆめかわ「うさ耳＆リボン」トッパー（オプション）**：クレードル上部バーにツールレスでカチッと装着できるうさぎ耳＋フロントリボン（45°サポートレス形状・`Z=0` サポート不要・iPhone 11 無干渉） |
 
 > [!NOTE]
 > **自動接地合わせ計算**: `GROUND_DROP = WHEEL_DIA / 2 - TT_SHAFT_Z`（`32.5 - 16.5 = 16.0mm`）を基準に、後部キャスター（`CASTER_H = 16.0mm`）と左右駆動輪の床面が完全一致し、前部スキッド（`SKID_H = 15.0mm`）が正確に 1.0mm 浮く設計です。
@@ -38,11 +37,11 @@
 
 ## 🛠 2. STEP 再生成 ＆ 自動検証手順 (`build123d`)
 
-すでに最新の `.step` ファイル 5 種（必須 4 パーツ＋ゆめかわうさ耳トッパー 1 パーツ）を同梱しているため、パラメータを変更しない限りそのまま Bambu Studio へ読み込めます。  
+すでに最新の `.step` ファイル 4 種を同梱しているため、パラメータを変更しない限りそのまま Bambu Studio へ読み込めます。  
 パラメータを変更した場合は `cq-conda-env` 環境で STEP を再生成し、`unittest` で干渉ゼロを確認してください：
 
 ```bash
-# STEP ファイル全 5 パーツを再生成
+# STEP ファイル 4 パーツを再生成
 conda run -n cq-conda-env python ai-bot/models/ai_bot_chassis.py
 
 # 幾何・干渉ゼロ・Z=0 接地テストを実行 (5 tests)
@@ -62,7 +61,7 @@ PYTHONPATH=ai-bot/models conda run -n cq-conda-env python -m unittest ai-bot/mod
 | **ウォールループ数** | **4 層** | インサート圧入ボス・モーターマウント・クレードル支柱の剛性確保 |
 | **上下シェル層** | 各 **5 層** | — |
 | **インフィル** | **20%（ジャイロイド / Gyroid）** | 軽量かつ全方向バランス強度 |
-| **サポート材** | ・`bottom` / `top` / `hardware` / `kawaii_ears`：**なし**（サポート不要形状）<br>・`cradle`：**ツリーサポート（自動）** | `cradle` の上部フック等にのみ使用 |
+| **サポート材** | ・`bottom` / `top` / `hardware`：**なし**（完全フラット底面）<br>・`cradle`：**ツリーサポート（自動）** | `cradle` の上部フック等にのみ使用 |
 | **配置向き** | **STEP ファイルをそのまま読み込むだけ** | `top` も天面を下（`Z=0`）に事前反転済み（テクスチャード PEI で天面が綺麗） |
 
 ### 実測印刷統計（Bambu Studio `02.09.02.65` P2S 0.4mm / 0.20mm Standard / Bambu PETG HF 実スライス値）
@@ -73,8 +72,7 @@ PYTHONPATH=ai-bot/models conda run -n cq-conda-env python -m unittest ai-bot/mod
 | [`ai_bot_top.step`](ai_bot_top.step) | **約 2時間20分** | 約 2時間13分 | **90.28 g** (`29.32 m`) | 34 | なし |
 | [`ai_bot_cradle.step`](ai_bot_cradle.step) | **約 2時間24分** | 約 2時間16分 | **54.33 g** (`17.65 m`) | 460 | ツリー(自動) |
 | [`ai_bot_hardware.step`](ai_bot_hardware.step) | **約 21分** | 約 14分 | **3.58 g** (`1.16 m`) | 75 | なし |
-| [`ai_bot_kawaii_ears.step`](ai_bot_kawaii_ears.step) *(オプション)* | **約 1時間02分** | 約 55分 | **15.08 g** (`4.90 m`) | 272 | なし |
-| **基本 4パーツ計 / 全 5パーツ計** | **約 9時間45分 / 約 10時間47分** | 約 9時間15分 / 約 10時間10分 | **362.00 g / 377.08 g** | — | — |
+| **合計（4パーツ）** | **約 9時間45分** | **約 9時間15分** | **362.00 g** (`117.58 m`) | — | — |
 
 ---
 

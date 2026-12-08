@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
+import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -43,11 +44,26 @@ void main() {
                 as List<dynamic>;
         final sysText =
             (sysParts.first as Map<String, dynamic>)['text'] as String;
-        expect(sysText, contains('ぴょんちゃん'));
+        expect(sysText, contains('みぃちゃん'));
         expect(sysText, contains('犬が大好き'));
 
+        final oneesanSetup =
+            GeminiLiveProtocol.buildSetupMessage(
+                  faceStyle: FaceStyle.oneesan,
+                )['setup']
+                as Map<String, dynamic>;
+        final oneesanParts =
+            (oneesanSetup['systemInstruction'] as Map<String, dynamic>)['parts']
+                as List<dynamic>;
+        expect(
+          (oneesanParts.first as Map<String, dynamic>)['text'] as String,
+          contains('ここねお姉さん'),
+        );
+
         final standardSetup =
-            GeminiLiveProtocol.buildSetupMessage(kawaiiMode: false)['setup']
+            GeminiLiveProtocol.buildSetupMessage(
+                  faceStyle: FaceStyle.dog,
+                )['setup']
                 as Map<String, dynamic>;
         final stdParts =
             (standardSetup['systemInstruction']

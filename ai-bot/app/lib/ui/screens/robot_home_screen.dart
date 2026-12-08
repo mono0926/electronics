@@ -6,7 +6,8 @@ import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
-import 'package:ai_bot_app/ui/widgets/kawaii_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/kawaii_oneesan_face_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -65,7 +66,14 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
             onPanCancel: () => setState(() => _petFocalPoint = null),
             onLongPress: () => setState(() => _showOverlay = !_showOverlay),
             child: switch (ui.settings.faceStyle) {
-              FaceStyle.kawaii => KawaiiFaceView(
+              FaceStyle.cat => KawaiiCatFaceView(
+                mood: ui.mood,
+                gazeX: gazeX,
+                gazeY: gazeY,
+                isBeingPetted: ui.isBeingPetted,
+                petFocalPoint: _petFocalPoint,
+              ),
+              FaceStyle.oneesan => KawaiiOneesanFaceView(
                 mood: ui.mood,
                 gazeX: gazeX,
                 gazeY: gazeY,
@@ -196,7 +204,8 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                     tooltip: '顔デザイン切替',
                     onPressed: () => unawaited(ctrl.toggleFaceStyle()),
                     child: Icon(switch (ui.settings.faceStyle) {
-                      FaceStyle.kawaii => Icons.auto_awesome,
+                      FaceStyle.cat => Icons.auto_awesome,
+                      FaceStyle.oneesan => Icons.face_3,
                       FaceStyle.dog => Icons.pets,
                       FaceStyle.kaomoji => Icons.sentiment_satisfied_alt,
                     }),

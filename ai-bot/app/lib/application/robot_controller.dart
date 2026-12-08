@@ -445,22 +445,28 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> toggleFaceStyle() async {
     final next = switch (state.settings.faceStyle) {
-      FaceStyle.kawaii => FaceStyle.dog,
+      FaceStyle.cat => FaceStyle.oneesan,
+      FaceStyle.oneesan => FaceStyle.dog,
       FaceStyle.dog => FaceStyle.kaomoji,
-      FaceStyle.kaomoji => FaceStyle.kawaii,
+      FaceStyle.kaomoji => FaceStyle.cat,
     };
     await updateSettings(state.settings.copyWith(faceStyle: next));
   }
 
-  /// 画面をなでなでしたときの喜び反応（ハート＆うさ耳ふりふり＆会話中ならリアクション通知）。
+  /// 画面をなでなでしたときの喜び反応（ハート＆キャラクター別リアクション）。
   void onPetted() {
     final now = DateTime.now();
     _lastActivityAt = now;
     _petResetTimer?.cancel();
+    final banner = switch (state.settings.faceStyle) {
+      FaceStyle.cat => 'なでなでされてゴロゴロうれしいにゃん♪',
+      FaceStyle.oneesan => 'なでなでありがとう♪ とってもうれしいな！',
+      FaceStyle.dog || FaceStyle.kaomoji => 'なでなでされてうれしいワン♪',
+    };
     state = state.copyWith(
       isBeingPetted: true,
       mood: RobotMood.happy,
-      statusBanner: 'なでなでされてうれしいぴょん♪',
+      statusBanner: banner,
     );
     _petResetTimer = Timer(const Duration(milliseconds: 1600), () {
       if (!ref.mounted) {
@@ -479,9 +485,14 @@ class RobotController() extends Notifier<RobotUiState> {
         (_lastPetCueSentAt == null ||
             now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4))) {
       _lastPetCueSentAt = now;
-      _live.sendText(
-        '[イベント] 4歳のおともだちが画面をなでなでしてくれました！うれしそうに短くおへんじしてね。',
-      );
+      final cue = switch (state.settings.faceStyle) {
+        FaceStyle.cat => '[イベント] 4歳のおともだちが画面をなでなでしてくれました！子猫らしくうれしそうに短くおへんじしてね。',
+        FaceStyle.oneesan =>
+          '[イベント] 4歳のおともだちが画面をなでなでしてくれました！優しいお姉さんらしくうれしそうに短くおへんじしてね。',
+        FaceStyle.dog ||
+        FaceStyle.kaomoji => '[イベント] 画面をなでなでしてくれました！うれしそうに短くおへんじしてね。',
+      };
+      _live.sendText(cue);
     }
   }
 
@@ -698,7 +709,7 @@ class RobotController() extends Notifier<RobotUiState> {
       modelName: state.settings.modelName,
       memoryPromptBlock: _memorySnapshot.buildPromptMemoryBlock(),
       resumptionHandle: resumptionHandle,
-      kawaiiMode: state.settings.faceStyle == FaceStyle.kawaii,
+      faceStyle: state.settings.faceStyle,
     );
     if (!ok) {
       return;

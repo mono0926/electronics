@@ -30,7 +30,6 @@ from ai_bot_chassis import (
     build_bottom_chassis,
     build_bottom_hardware,
     build_iphone_cradle,
-    build_kawaii_ears,
     build_top_cover,
     export_all_steps,
 )
@@ -49,7 +48,6 @@ class TestAiBotChassis(unittest.TestCase):
             "top": build_top_cover(),
             "cradle": build_iphone_cradle(),
             "hardware": build_bottom_hardware(),
-            "kawaii_ears": build_kawaii_ears(),
         }
 
     def test_01_ground_coplanarity_math(self) -> None:
@@ -126,13 +124,6 @@ class TestAiBotChassis(unittest.TestCase):
         ).moved(Pos(*CRADLE_TILT_ORIGIN) * Rot(X=IPHONE_TILT_DEG) * Pos(0.0, 0.0, 2.2))
         self.assertLess(_intersect_vol(cradle, iphone_mock), 1.0, "iPhone 11 mock collides with cradle")
 
-        # 6. ゆめかわうさ耳パーツ装着姿勢でクレードル・iPhone 11 と無干渉
-        kawaii_assembled = self.parts["kawaii_ears"].moved(
-            Pos(*CRADLE_TILT_ORIGIN) * Rot(X=IPHONE_TILT_DEG) * Pos(0.0, 0.0, 78.5)
-        )
-        self.assertLess(_intersect_vol(cradle, kawaii_assembled), 1.0, "Kawaii ears collide with cradle")
-        self.assertLess(_intersect_vol(iphone_mock, kawaii_assembled), 1.0, "Kawaii ears collide with iPhone 11")
-
     def test_05_step_files_exported(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             exported = export_all_steps(tmpdir)
@@ -141,7 +132,6 @@ class TestAiBotChassis(unittest.TestCase):
                 "ai_bot_top.step",
                 "ai_bot_cradle.step",
                 "ai_bot_hardware.step",
-                "ai_bot_kawaii_ears.step",
             }
             self.assertEqual(set(exported.keys()), expected)
             for fname, path in exported.items():
