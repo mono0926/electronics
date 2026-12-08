@@ -25,25 +25,25 @@ TOP_H            = 4.0;   // 上部カバー板厚
 WALL_T           = 2.8;   // 外周壁厚
 FLOOR_T          = 3.0;   // 底板厚
 
-// モバイルバッテリー収納ポケット (底面中央・やや後寄り低重心配置)
-BATTERY_L        = 105.0; // 長さ (+1〜2mm 余裕推奨)
-BATTERY_W        = 68.0;  // 幅 (+1〜2mm 余裕推奨)
-BATTERY_H        = 16.0;  // 厚み
-BATTERY_OFFSET_Y = -4.0;  // 重心を車軸よりわずかに後部キャスター寄りへ
+// モバイルバッテリー収納ポケット (Anker Power Bank A1257: 114x71x16mm + 余裕)
+BATTERY_L        = 116.0; // 長さ
+BATTERY_W        = 73.0;  // 幅
+BATTERY_H        = 16.5;  // 厚み
+BATTERY_OFFSET_Y = 0.0;   // 中央低重心配置
 
-// TT ギヤードモーター + タイヤ (左右対称・Y方向に縦置き配置)
-TT_L             = 65.0;  // モーター長手方向 (Y軸)
-TT_T             = 19.0;  // モーター厚み / 車軸方向 (X軸)
-TT_H             = 22.5;  // モーター高さ (Z軸)
+// TT ギヤードモーター + タイヤ (MERCURY MOTOR TTY1120D-06100 / TIR-65BTT)
+TT_L             = 70.5;  // モーター長手方向 (Y軸: 69.72mm + 余裕)
+TT_T             = 19.5;  // モーター厚み / 車軸方向 (X軸: 18.75mm + 余裕)
+TT_H             = 23.0;  // モーター高さ (Z軸: 22.4mm + 余裕)
 TT_SHAFT_Z       = 16.5;  // 底面 Z=0 からモーター車軸中心までの高さ
 WHEEL_DIA        = 65.0;  // タイヤ外径
-WHEEL_W          = 26.0;  // タイヤ幅
+WHEEL_W          = 25.0;  // タイヤ幅
 
-// ボールキャスター (後部) & 前部スキッド (床から 1mm 浮かせ転倒防止)
+// タミヤ ボールキャスター ITEM 70144 (20x20mm 4穴, 16mm組立) & 前部スキッド (1mm浮かせ)
 CASTER_H         = 16.0;  // ボールキャスター総高さ
-CASTER_DIA       = 22.0;  // ボールキャスター台座径
-CASTER_OFFSET_Y  = -66.0; // 後方オフセット (Y負方向=背面側)
-SKID_OFFSET_Y    = 68.0;  // 前方オフセット (Y正方向=前面/画面側)
+CASTER_DIA       = 26.0;  // ボールキャスター台座外径目安 (20x20mm角穴対応)
+CASTER_OFFSET_Y  = -73.0; // 後方オフセット (Y負方向=背面側, -83..-63)
+SKID_OFFSET_Y    = 74.0;  // 前方オフセット (Y正方向=前面/画面側)
 
 // iPhone 11 無印 (150.9 x 75.7 x 8.3 mm + クリアランス)
 IPHONE_W         = 152.2; // 横幅
@@ -51,15 +51,15 @@ IPHONE_H         = 77.0;  // 高さ
 IPHONE_T         = 9.2;   // 厚み
 IPHONE_TILT_DEG  = 18.0;  // 画面の上向き傾斜角 (+X右ねじ回転で画面+Yが上を向く)
 
-// ToF センサー (VL53L0X) 窓サイズ
+// ToF センサー (GY-VL53L0XV2) 窓サイズ
 TOF_WIN_W        = 14.0;
 TOF_WIN_H        = 10.0;
 TOF_WIN_Z        = 26.0;
 
-// M3 ネジ / ヒートセットインサート
+// M3 ネジ / ヒートセットインサート (外径 5.0mm x 長さ 4.0mm 用)
 M3_CLEAR_D       = 3.4;   // M3 貫通穴
-M3_INSERT_D      = 4.2;   // M3 ヒートセットインサート下穴 (外径4.5〜4.6mm用)
-M3_INSERT_DEPTH  = 6.0;
+M3_INSERT_D      = 4.6;   // M3 ヒートセットインサート下穴 (外径5.0mm用)
+M3_INSERT_DEPTH  = 5.0;
 M3_HEAD_D        = 6.0;
 
 $fn = 72;
@@ -89,8 +89,7 @@ assert((BATTERY_W / 2 + 3.0) < (WHEEL_INNER_X - TT_T),
 LID_BOLT_ANGLES  = [35, 90, 145, 215, 270, 325];
 LID_BOLT_R       = RADIUS - 11.0;
 CRADLE_BOLT_POS  = [[-22, -14], [22, -14], [-22, 14], [22, 14]];
-PCB_BOSS_POS     = [[-26, 58], [26, 58], [-26, -64], [26, -64]];
-PCB_STANDOFF_H   = BATTERY_H + 5.0; // バッテリー上面 + 5mm クリアランス
+PCB_SHELF_Z      = FLOOR_T + BATTERY_H + 3.0; // バッテリー直上に 95x72mm 基板を載せる棚高さ (22.5mm)
 
 // ----------------------------------------------------------------------------
 // 補助モジュール
@@ -148,14 +147,14 @@ module bottom_chassis() {
             tof_cutout(1);
             tof_cutout(-1);
 
-            // 背面電源ロッカースイッチ穴 (背面左寄り -X)
+            // 背面電源ロッカースイッチ穴 (ミヤマ DS-850K-S-ON-K: 取付穴 13x19mm)
             translate([-28, -(RADIUS - WALL_T / 2), 26])
                 rotate([90, 0, 0])
-                cube([14.0, 19.5, WALL_T + 6.0], center = true);
+                cube([13.4, 19.4, WALL_T + 6.0], center = true);
 
-            // 底面: 後部ボールキャスター取り付け M3 貫通穴 (2箇所)
-            for (dx = [-10, 10]) {
-                translate([dx, CASTER_OFFSET_Y, -0.5])
+            // 底面: タミヤ ボールキャスター 70144 用 M3 貫通穴 (20x20mm 4箇所)
+            for (dx = [-10, 10], dy = [-10, 10]) {
+                translate([dx, CASTER_OFFSET_Y + dy, -0.5])
                     cylinder(d = M3_CLEAR_D, h = FLOOR_T + 1.0);
             }
 
@@ -199,25 +198,32 @@ module bottom_chassis() {
             }
         }
 
-        // モバイルバッテリー保持用 4隅 L字コーナーポスト (前後開放で USB 配線可)
-        post_w = 14.0;
+        // モバイルバッテリー保持 L字ポスト ＋ 95x72mm ユニバーサル基板棚受け (サポート不要45°造形)
+        post_w = 16.0;
         post_t = 3.0;
         post_h = 11.0;
+        shelf_len = 8.0;
+        shelf_in = 3.0;
         for (sx = [-1, 1], sy = [-1, 1]) {
             cx = sx * (BATTERY_W / 2);
             cy = BATTERY_OFFSET_Y + sy * (BATTERY_L / 2);
-            // X側壁
-            translate([cx + sx * post_t / 2, cy - sy * (post_w / 2 - post_t), FLOOR_T + post_h / 2])
-                cube([post_t, post_w, post_h], center = true);
-            // Y側コーナー爪
+            // X側コーナー壁 (上端は 95x72mm 基板の位置決め兼用)
+            translate([cx + sx * post_t / 2, cy - sy * (post_w / 2 - post_t), FLOOR_T + (PCB_SHELF_Z - FLOOR_T + 3.0) / 2])
+                cube([post_t, post_w, PCB_SHELF_Z - FLOOR_T + 3.0], center = true);
+            // Y側コーナー爪 (下部バッテリー保持用)
             translate([cx - sx * (post_w / 2 - post_t), cy + sy * post_t / 2, FLOOR_T + post_h / 2])
                 cube([post_w, post_t, post_h], center = true);
-        }
 
-        // ユニバーサル基板 (95x72mm等) 固定用 M3 スタンドオフボス (4箇所)
-        for (p = PCB_BOSS_POS) {
-            translate([p[0], p[1], FLOOR_T])
-                m3_boss(PCB_STANDOFF_H, d = 8.5);
+            // 95x72mm (|X|<=36, |Y|<=47.5) 基板受け 45° 面取り棚 (Z = PCB_SHELF_Z - 3.0 .. PCB_SHELF_Z)
+            hull() {
+                translate([cx + sx * 0.5, cy - sy * 12.0, PCB_SHELF_Z - 3.0])
+                    cube([1.0, shelf_len, 0.2], center = true);
+                translate([cx - sx * (shelf_in / 2), cy - sy * 12.0, PCB_SHELF_Z - 0.5])
+                    cube([shelf_in, shelf_len, 1.0], center = true);
+            }
+            // Y方向 位置決めストッパー突起 (|Y|=48..51mm)
+            translate([cx - sx * 1.5, sy * 49.5, PCB_SHELF_Z + 1.5])
+                cube([3.0, 3.0, 3.0], center = true);
         }
 
         // 前後 VL53L0X 基板保持ガイドレール
@@ -366,9 +372,12 @@ module front_skid() {
 
 module caster_spacer() {
     difference() {
-        cylinder(d = CASTER_DIA + 4.0, h = CASTER_SPACER_H);
-        for (dx = [-10, 10])
-            translate([dx, 0, -0.5])
+        hull() {
+            for (dx = [-10, 10], dy = [-10, 10])
+                translate([dx, dy, 0]) cylinder(d = 8.0, h = CASTER_SPACER_H);
+        }
+        for (dx = [-10, 10], dy = [-10, 10])
+            translate([dx, dy, -0.5])
                 cylinder(d = M3_CLEAR_D, h = CASTER_SPACER_H + 1.0);
     }
 }
