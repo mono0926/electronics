@@ -17,6 +17,7 @@ trigger: always_on
 - 以前PICを弄ったりアセンブラ書いたことがある
 - 機械情報工学科を専攻済み
 - 3Dプリンターの扱いになれている
+- **3D プリント部品の設計標準**: 筐体・ブラケット等の 3D モデル作成時は、`~/Git/3d-modeling/.agent/rules/3d-modeling.md` を読み込んで `build123d` + `.step` + `bambu_studio_slicer` 実計測を適用すること。
 
 ## 部品入手
 
