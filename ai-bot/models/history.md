@@ -7,6 +7,14 @@
 
 ## 履歴
 
+### v2.1.0 (2026-12-10)
+- **iPhone 12 Pro 専用クレードル (`ai_bot_cradle_iphone12pro.step`) を追加**:
+  - 下部シャーシ・上部カバー・底面スキッド（M3 インサートピッチ `CRADLE_BOLT_POS` 等）は 100% 共通利用し、`IPHONE_PROFILES` によるプロファイル切替で iPhone 11 と iPhone 12 Pro（`148.0 × 72.8 × 8.3 mm` クリアランス）の両クレードルを同時出力する構成へ拡張。
+  - **背面3眼＋LiDAR バンプ完全回避**: 背面支柱幅を `52mm` へ最適化し、`X = +38..+71mm` のカメラ・LiDAR モジュールから十分な離隔を確保。
+  - **サイド／マナー／音量ボタン干渉ゼロ化**: 上部スナップフック（`hook_w = 34mm`, `hook_x = -6.0mm`）で上辺サイドボタンを完全回避し、下受けトレイ（`tray_w = 114mm`, `tray_bottom_z = -1.6mm`）に `1.6mm` 深さのボタン逃げ溝（`X = +6..+50mm`）を設け、45° 補強ガセットとの交差部も含めてクリアランスを確保（溝下の肉厚 `2.0mm` / 10 層を維持）。
+  - `test_ai_bot_chassis.py` に本体・背面3眼+LiDARバンプ・サイドボタン・音量ボタンの干渉検証および 5 STEP 出力検証を追加（5/5 PASS）。
+  - Bambu Studio `02.09.02.65`（P2S / `0.4mm` ノズル / `0.20mm Standard` / `Bambu PETG HF` / 4ウォール / 20%ジャイロイド / ツリーサポート）実測スライス値：印刷時間 **約 2時間17分（純造形 2時間10分）・`49.25g`（`16.00m` / 439層）**。
+
 ### v2.0.0 (2026-12-08)
 - **`build123d` Python CAD へ全面刷新 ＆ STEP 出力対応**:
   - OpenSCAD (`ai_bot_chassis.scad`) から `build123d` (`ai_bot_chassis.py`) へ移行し、Bambu Studio / Autodesk Fusion へ劣化なく直接読み込める B-Rep `.step`（`ai_bot_bottom.step`, `ai_bot_top.step`, `ai_bot_cradle.step`, `ai_bot_hardware.step`）を自動出力する構成へアップデート。

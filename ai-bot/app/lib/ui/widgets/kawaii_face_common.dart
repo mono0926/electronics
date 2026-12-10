@@ -47,14 +47,24 @@ class _KawaiiAnimatedFaceCanvasState()
   @override
   Widget build(BuildContext context) {
     return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          return CustomPaint(
-            painter: widget.painterBuilder(_controller.value),
-            child: const SizedBox.expand(),
-          );
-        },
+      child: ClipRect(
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final angle = _controller.value * 2 * math.pi;
+            // OLED 焼き付き防止用の微小ドリフト（±2.5px、1.02倍で端の隙間露出を防止）
+            return Transform.scale(
+              scale: 1.02,
+              child: Transform.translate(
+                offset: Offset(math.sin(angle) * 2.5, math.cos(angle) * 2.0),
+                child: CustomPaint(
+                  painter: widget.painterBuilder(_controller.value),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

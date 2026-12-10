@@ -13,6 +13,7 @@ import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -97,6 +98,7 @@ class RobotController() extends Notifier<RobotUiState> {
   Timer? _idleTimer;
   DateTime _lastActivityAt = DateTime.now();
   DateTime? _lastPetCueSentAt;
+  DateTime? _lastHapticAt;
   static const _idleSleepTimeout = Duration(seconds: 35);
 
   BotMemorySnapshot _memorySnapshot = BotMemorySnapshot.empty;
@@ -119,6 +121,13 @@ class RobotController() extends Notifier<RobotUiState> {
   GeminiLiveService get _live => ref.read(geminiLiveServiceProvider);
   SettingsRepository get _settingsRepo => ref.read(settingsRepositoryProvider);
   MemoryRepository get _memoryRepo => ref.read(memoryRepositoryProvider);
+
+  int get _effectiveRearDistanceMm => MotionController.fuseRearDistanceMm(
+    tofRearMm: state.telemetry.rearMm,
+    lidarRearMinMm: state.face.hasRearLidarDepth
+        ? state.face.rearDepthMinMm
+        : 0xFFFF,
+  );
 
   Future<void> _initialize() async {
     final loadedSettings = await _settingsRepo.load();
@@ -209,6 +218,7 @@ class RobotController() extends Notifier<RobotUiState> {
         face: state.face.copyWith(
           dualCameraActive: started.dualActive,
           activeCamera: started.activeCamera,
+          lidarActive: started.lidarActive,
         ),
       );
       _idleTimer?.cancel();
@@ -295,7 +305,7 @@ class RobotController() extends Notifier<RobotUiState> {
       face,
       maxSpeedPct: state.settings.maxSpeedPercent,
       frontDistanceMm: state.telemetry.frontMm,
-      rearDistanceMm: state.telemetry.rearMm,
+      rearDistanceMm: _effectiveRearDistanceMm,
       lastKnownTargetX: _lastTargetCenterX,
       searchWhenLost: canSearch,
     );
@@ -374,6 +384,7 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> emergencyStop() async {
+    unawaited(HapticFeedback.heavyImpact());
     _cancelQueuedActions();
     await sendMotor(0, 0, emergencyStop: true);
     state = state.copyWith(
@@ -444,6 +455,7 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> toggleFaceStyle() async {
+    unawaited(HapticFeedback.selectionClick());
     final next = switch (state.settings.faceStyle) {
       FaceStyle.cat => FaceStyle.oneesan,
       FaceStyle.oneesan => FaceStyle.dog,
@@ -457,6 +469,11 @@ class RobotController() extends Notifier<RobotUiState> {
   void onPetted() {
     final now = DateTime.now();
     _lastActivityAt = now;
+    if (_lastHapticAt == null ||
+        now.difference(_lastHapticAt!) >= const Duration(milliseconds: 400)) {
+      _lastHapticAt = now;
+      unawaited(HapticFeedback.lightImpact());
+    }
     _petResetTimer?.cancel();
     final banner = switch (state.settings.faceStyle) {
       FaceStyle.cat => 'なでなでされてゴロゴロうれしいにゃん♪',
@@ -657,7 +674,7 @@ class RobotController() extends Notifier<RobotUiState> {
       final stopMm = drive.stopAtObstacleMm;
       if (stopMm != null) {
         final dist = drive.checkRear
-            ? state.telemetry.rearMm
+            ? _effectiveRearDistanceMm
             : state.telemetry.frontMm;
         if (dist <= stopMm) {
           break;
@@ -861,6 +878,8 @@ class RobotController() extends Notifier<RobotUiState> {
           'queued': true,
           'moved': dir,
           'duration_ms': action.durationMs,
+          if (state.face.hasRearLidarDepth)
+            'rear_lidar_mm': state.face.rearDepthMinMm,
         };
       case 'turn_angle':
         final deg = ((call.args['degrees'] as num?)?.toDouble() ?? 180.0).clamp(

@@ -93,6 +93,18 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
             },
           ),
 
+          // おひるねモード時の OLED 保護自動減光ベール
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                key: const Key('oled_sleep_dimmer'),
+                opacity: ui.mood == RobotMood.sleepy ? 0.56 : 0.0,
+                duration: const Duration(milliseconds: 600),
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+
           // 上部ステータスバー（控えめ表示）
           Positioned(
             top: 10,
@@ -135,13 +147,21 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                   ),
                   const SizedBox(width: 8),
                   _StatusPill(
-                    icon: ui.face.dualCameraActive
-                        ? Icons.cameraswitch
-                        : Icons.camera_alt_outlined,
-                    label: ui.face.dualCameraActive ? '前後2眼' : '単眼',
-                    color: ui.face.dualCameraActive
-                        ? Colors.indigo
-                        : Colors.black54,
+                    icon: ui.face.hasRearLidarDepth
+                        ? Icons.view_in_ar
+                        : (ui.face.dualCameraActive
+                              ? Icons.cameraswitch
+                              : Icons.camera_alt_outlined),
+                    label: ui.face.hasRearLidarDepth
+                        ? (ui.face.dualCameraActive
+                              ? '2眼・LiDAR ${ui.face.rearLidarDisplay}'
+                              : 'LiDAR ${ui.face.rearLidarDisplay}')
+                        : (ui.face.dualCameraActive ? '前後2眼' : '単眼'),
+                    color: ui.face.hasRearLidarDepth
+                        ? Colors.deepPurple
+                        : (ui.face.dualCameraActive
+                              ? Colors.indigo
+                              : Colors.black54),
                   ),
                   const Spacer(),
                   if (ui.followMode != FollowMode.off) ...[

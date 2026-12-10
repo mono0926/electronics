@@ -1,3 +1,4 @@
+import 'package:ai_bot_app/application/robot_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/main.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
@@ -82,4 +83,28 @@ void main() {
       expect(find.byType(KawaiiCatFaceView), findsOneWidget);
     },
   );
+
+  testWidgets('oled_sleep_dimmer activates when mood transitions to sleepy', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const ProviderScope(child: AiBotApp()));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final initialDimmer = tester.widget<AnimatedOpacity>(
+      find.byKey(const Key('oled_sleep_dimmer')),
+    );
+    expect(initialDimmer.opacity, 0.0);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(KawaiiCatFaceView)),
+    );
+    container.read(robotControllerProvider.notifier).setMood(RobotMood.sleepy);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    final sleepyDimmer = tester.widget<AnimatedOpacity>(
+      find.byKey(const Key('oled_sleep_dimmer')),
+    );
+    expect(sleepyDimmer.opacity, greaterThan(0.0));
+  });
 }

@@ -46,7 +46,8 @@ class TestAiBotChassis(unittest.TestCase):
         cls.parts = {
             "bottom": build_bottom_chassis(),
             "top": build_top_cover(),
-            "cradle": build_iphone_cradle(),
+            "cradle": build_iphone_cradle("iphone11"),
+            "cradle_12pro": build_iphone_cradle("iphone12pro"),
             "hardware": build_bottom_hardware(),
         }
 
@@ -84,6 +85,9 @@ class TestAiBotChassis(unittest.TestCase):
 
         bb_cradle = self.parts["cradle"].bounding_box()
         self.assertLessEqual(bb_cradle.size.X, 100.5, "Cradle width unexpectedly exceeds tray 100mm")
+
+        bb_cradle_12pro = self.parts["cradle_12pro"].bounding_box()
+        self.assertLessEqual(bb_cradle_12pro.size.X, 114.5, "12 Pro cradle width exceeds tray 114mm")
 
     def test_04_no_internal_collisions(self) -> None:
         bottom = self.parts["bottom"]
@@ -124,6 +128,48 @@ class TestAiBotChassis(unittest.TestCase):
         ).moved(Pos(*CRADLE_TILT_ORIGIN) * Rot(X=IPHONE_TILT_DEG) * Pos(0.0, 0.0, 2.2))
         self.assertLess(_intersect_vol(cradle, iphone_mock), 1.0, "iPhone 11 mock collides with cradle")
 
+        # 6. iPhone 12 Pro 本体・背面3眼+LiDARバンプ・サイドボタン・音量ボタンが無干渉で収まる
+        cradle_12pro = self.parts["cradle_12pro"]
+        tilt_12pro = Pos(*CRADLE_TILT_ORIGIN) * Rot(X=IPHONE_TILT_DEG)
+        iphone_12pro_mock = Box(
+            146.7, 7.4, 71.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+        ).moved(tilt_12pro * Pos(0.0, 0.0, 2.1))
+        self.assertLess(
+            _intersect_vol(cradle_12pro, iphone_12pro_mock),
+            1.0,
+            "iPhone 12 Pro mock collides with cradle",
+        )
+
+        # 背面3眼+LiDARカメラバンプ (X=+38..+71mm, Y=-Y側へ3.2mm突出, 上端付近)
+        cam_bump_mock = Box(
+            33.0, 3.2, 35.0, align=(Align.CENTER, Align.MAX, Align.MAX)
+        ).moved(tilt_12pro * Pos(54.5, -7.4 / 2.0, 2.1 + 71.5 - 2.0))
+        self.assertLess(
+            _intersect_vol(cradle_12pro, cam_bump_mock),
+            0.1,
+            "iPhone 12 Pro camera bump collides with cradle",
+        )
+
+        # 上辺サイドボタン (X=+15.3..+31.3mm, 上辺から+1.0mm突出)
+        side_btn_mock = Box(
+            16.0, 3.0, 1.0, align=(Align.CENTER, Align.CENTER, Align.MIN)
+        ).moved(tilt_12pro * Pos(23.3, 0.0, 2.1 + 71.5))
+        self.assertLess(
+            _intersect_vol(cradle_12pro, side_btn_mock),
+            0.1,
+            "iPhone 12 Pro side button collides with top hook",
+        )
+
+        # 下辺マナー/音量ボタン帯 (X=+9..+48mm, 下辺から-1.0mm突出)
+        vol_btn_mock = Box(
+            39.0, 3.0, 1.0, align=(Align.CENTER, Align.CENTER, Align.MAX)
+        ).moved(tilt_12pro * Pos(28.5, 0.0, 2.1))
+        self.assertLess(
+            _intersect_vol(cradle_12pro, vol_btn_mock),
+            0.1,
+            "iPhone 12 Pro volume/mute buttons collide with tray",
+        )
+
     def test_05_step_files_exported(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             exported = export_all_steps(tmpdir)
@@ -131,6 +177,7 @@ class TestAiBotChassis(unittest.TestCase):
                 "ai_bot_bottom.step",
                 "ai_bot_top.step",
                 "ai_bot_cradle.step",
+                "ai_bot_cradle_iphone12pro.step",
                 "ai_bot_hardware.step",
             }
             self.assertEqual(set(exported.keys()), expected)

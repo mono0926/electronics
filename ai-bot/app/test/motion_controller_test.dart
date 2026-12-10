@@ -190,5 +190,43 @@ void main() {
         5000,
       );
     });
+
+    test('fuseRearDistanceMm chooses safer minimum across ToF and LiDAR', () {
+      expect(
+        MotionController.fuseRearDistanceMm(
+          tofRearMm: 420,
+          lidarRearMinMm: 280,
+        ),
+        280,
+      );
+      expect(
+        MotionController.fuseRearDistanceMm(
+          tofRearMm: 250,
+          lidarRearMinMm: 600,
+        ),
+        250,
+      );
+      expect(
+        MotionController.fuseRearDistanceMm(
+          tofRearMm: 0xFFFF,
+          lidarRearMinMm: 350,
+        ),
+        350,
+      );
+      expect(
+        MotionController.fuseRearDistanceMm(
+          tofRearMm: 400,
+          lidarRearMinMm: 0xFFFF,
+        ),
+        400,
+      );
+      expect(
+        MotionController.fuseRearDistanceMm(
+          tofRearMm: 0xFFFF,
+          lidarRearMinMm: 5500,
+        ),
+        0xFFFF,
+      );
+    });
   });
 }

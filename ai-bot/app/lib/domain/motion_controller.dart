@@ -158,6 +158,25 @@ class const MotionController._() {
   static double computeScreenGazeX(double cameraCenterX) =>
       (1.0 - cameraCenterX).clamp(0.0, 1.0);
 
+  /// 背面 ToF (mm) と iPhone 12 Pro 背面 LiDAR 最小距離 (mm) を安全側で統合する。
+  static int fuseRearDistanceMm({
+    required int tofRearMm,
+    required int lidarRearMinMm,
+  }) {
+    final validTof = tofRearMm > 0 && tofRearMm < 0xFFFF;
+    final validLidar = lidarRearMinMm > 0 && lidarRearMinMm < 5000;
+    if (validTof && validLidar) {
+      return math.min(tofRearMm, lidarRearMinMm);
+    }
+    if (validTof) {
+      return tofRearMm;
+    }
+    if (validLidar) {
+      return lidarRearMinMm;
+    }
+    return 0xFFFF;
+  }
+
   /// 左右トリム係数と速度上限を適用する。
   static MotorCommand applyLimitsAndTrim(
     MotorCommand command, {

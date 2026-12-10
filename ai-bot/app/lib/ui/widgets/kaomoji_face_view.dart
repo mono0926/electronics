@@ -55,7 +55,7 @@ class _KaomojiFaceViewState()
         return DecoratedBox(
           decoration: const BoxDecoration(
             gradient: RadialGradient(
-              colors: [Color(0xFF1F2B3E), Color(0xFF121824)],
+              colors: [Color(0xFF162030), Color(0xFF000000)],
               radius: 1,
             ),
           ),

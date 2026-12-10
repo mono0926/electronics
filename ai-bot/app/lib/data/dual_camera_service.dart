@@ -32,6 +32,15 @@ class DualCameraService() {
               personHeight: (event['personHeight'] as num?)?.toDouble() ?? 0.0,
               sourceIsFront: event['sourceIsFront'] as bool? ?? true,
               sessionInterrupted: event['interrupted'] == true,
+              lidarActive: event['lidarActive'] == true,
+              rearDepthMinMm:
+                  (event['rearDepthMinMm'] as num?)?.toInt() ?? 0xFFFF,
+              rearDepthLeftMm:
+                  (event['rearDepthLeftMm'] as num?)?.toInt() ?? 0xFFFF,
+              rearDepthCenterMm:
+                  (event['rearDepthCenterMm'] as num?)?.toInt() ?? 0xFFFF,
+              rearDepthRightMm:
+                  (event['rearDepthRightMm'] as num?)?.toInt() ?? 0xFFFF,
             );
           }
           return FaceDetectionResult.none;
@@ -55,7 +64,20 @@ class DualCameraService() {
     }
   }
 
-  Future<({bool dualActive, String activeCamera})> start({
+  Future<bool> isLiDARSupported() async {
+    try {
+      final supported = await _methodChannel.invokeMethod<bool>(
+        'isLiDARSupported',
+      );
+      return supported ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<({bool dualActive, String activeCamera, bool lidarActive})> start({
     required bool dualCamera,
     String preferredCamera = 'front',
   }) async {
@@ -70,11 +92,20 @@ class DualCameraService() {
       return (
         dualActive: result?['dualActive'] == true,
         activeCamera: result?['activeCamera'] as String? ?? preferredCamera,
+        lidarActive: result?['lidarActive'] == true,
       );
     } on MissingPluginException {
-      return (dualActive: false, activeCamera: preferredCamera);
+      return (
+        dualActive: false,
+        activeCamera: preferredCamera,
+        lidarActive: false,
+      );
     } on PlatformException {
-      return (dualActive: false, activeCamera: preferredCamera);
+      return (
+        dualActive: false,
+        activeCamera: preferredCamera,
+        lidarActive: false,
+      );
     }
   }
 
@@ -93,8 +124,8 @@ class DualCameraService() {
 
   Future<Uint8List?> captureJpeg({
     required CameraCaptureMode mode,
-    int maxWidth = 640,
-    double quality = 0.65,
+    int maxWidth = 768,
+    double quality = 0.70,
   }) async {
     final modeArg = switch (mode) {
       CameraCaptureMode.dualComposite => 'composite',

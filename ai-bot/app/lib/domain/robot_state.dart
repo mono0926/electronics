@@ -60,6 +60,11 @@ class const FaceDetectionResult({
   final double personHeight = 0.0,
   final bool sourceIsFront = true,
   final bool sessionInterrupted = false,
+  final bool lidarActive = false,
+  final int rearDepthMinMm = 0xFFFF,
+  final int rearDepthLeftMm = 0xFFFF,
+  final int rearDepthCenterMm = 0xFFFF,
+  final int rearDepthRightMm = 0xFFFF,
 }) {
   static const none = FaceDetectionResult(
     detected: false,
@@ -71,10 +76,19 @@ class const FaceDetectionResult({
     activeCamera: 'front',
   );
 
+  bool get hasRearLidarDepth =>
+      lidarActive && rearDepthMinMm > 0 && rearDepthMinMm < 5000;
+
+  String get rearLidarDisplay =>
+      hasRearLidarDepth ? '${(rearDepthMinMm / 10).round()}cm' : '--';
+
   FaceDetectionResult copyWith({
     bool? dualCameraActive,
     String? activeCamera,
+    bool? lidarActive,
   }) {
+    final nextLidar = lidarActive ?? this.lidarActive;
+    final resetDepth = lidarActive == false;
     return FaceDetectionResult(
       detected: detected,
       centerX: centerX,
@@ -90,6 +104,11 @@ class const FaceDetectionResult({
       personHeight: personHeight,
       sourceIsFront: sourceIsFront,
       sessionInterrupted: sessionInterrupted,
+      lidarActive: nextLidar,
+      rearDepthMinMm: resetDepth ? 0xFFFF : rearDepthMinMm,
+      rearDepthLeftMm: resetDepth ? 0xFFFF : rearDepthLeftMm,
+      rearDepthCenterMm: resetDepth ? 0xFFFF : rearDepthCenterMm,
+      rearDepthRightMm: resetDepth ? 0xFFFF : rearDepthRightMm,
     );
   }
 }
