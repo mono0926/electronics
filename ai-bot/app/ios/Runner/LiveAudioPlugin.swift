@@ -2,16 +2,189 @@ import AVFoundation
 import Flutter
 import UIKit
 
+private final class TapAudioConverter {
+  let outputFormat: AVAudioFormat
+  private var converter: AVAudioConverter?
+  private var converterInputFormat: AVAudioFormat?
+  private var monoFormat: AVAudioFormat?
+  private let activeLock = NSLock()
+  private var _isActive = true
+
+  init(outputFormat: AVAudioFormat) {
+    self.outputFormat = outputFormat
+  }
+
+  var isActive: Bool {
+    activeLock.lock()
+    defer { activeLock.unlock() }
+    return _isActive
+  }
+
+  func invalidate() {
+    activeLock.lock()
+    _isActive = false
+    activeLock.unlock()
+  }
+
+  func convertToPcm16k(_ buffer: AVAudioPCMBuffer) -> Data? {
+    guard isActive, buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return nil }
+
+    let sourceBuffer: AVAudioPCMBuffer
+    if buffer.format.channelCount > 1,
+      let srcFloat = buffer.floatChannelData?[0]
+    {
+      if monoFormat == nil || monoFormat?.sampleRate != buffer.format.sampleRate {
+        monoFormat = AVAudioFormat(
+          commonFormat: .pcmFormatFloat32,
+          sampleRate: buffer.format.sampleRate,
+          channels: 1,
+          interleaved: false
+        )
+      }
+      if let monoFmt = monoFormat,
+        let monoBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: buffer.frameLength),
+        let dstFloat = monoBuf.floatChannelData?[0]
+      {
+        let frames = Int(buffer.frameLength)
+        monoBuf.frameLength = buffer.frameLength
+        if buffer.format.isInterleaved {
+          let stride = Int(buffer.format.channelCount)
+          for i in 0..<frames {
+            dstFloat[i] = srcFloat[i * stride]
+          }
+        } else {
+          memcpy(dstFloat, srcFloat, frames * MemoryLayout<Float>.size)
+        }
+        sourceBuffer = monoBuf
+      } else {
+        sourceBuffer = buffer
+      }
+    } else {
+      sourceBuffer = buffer
+    }
+
+    if converter == nil || converterInputFormat != sourceBuffer.format {
+      converter = AVAudioConverter(from: sourceBuffer.format, to: outputFormat)
+      converterInputFormat = sourceBuffer.format
+    }
+    guard let conv = converter else { return nil }
+
+    let ratio = outputFormat.sampleRate / sourceBuffer.format.sampleRate
+    let outFrameCapacity = AVAudioFrameCount(ceil(Double(sourceBuffer.frameLength) * ratio)) + 64
+    guard let outBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outFrameCapacity)
+    else { return nil }
+
+    var inputProvided = false
+    var convError: NSError?
+    conv.convert(to: outBuffer, error: &convError) { _, outStatus in
+      if inputProvided {
+        outStatus.pointee = .noDataNow
+        return nil
+      }
+      inputProvided = true
+      outStatus.pointee = .haveData
+      return sourceBuffer
+    }
+
+    guard isActive, convError == nil, outBuffer.frameLength > 0,
+      let channelData = outBuffer.int16ChannelData
+    else { return nil }
+
+    let byteCount = Int(outBuffer.frameLength) * MemoryLayout<Int16>.size
+    return Data(bytes: channelData[0], count: byteCount)
+  }
+}
+
 final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private let audioQueue = DispatchQueue(label: "ai_bot.audio.engine")
   private var audioEngine: AVAudioEngine?
   private var playerNode: AVAudioPlayerNode?
   private var playFormat: AVAudioFormat?
-  private var converter: AVAudioConverter?
-  private var targetInputFormat: AVAudioFormat?
+  private var activeTapConverter: TapAudioConverter?
+  private var configChangeObserver: NSObjectProtocol?
+  private var sessionObservers: [NSObjectProtocol] = []
 
-  private var isCapturing = false
+  private let captureStateLock = NSLock()
+  private var _isCapturing = false
+  private var isCapturing: Bool {
+    get {
+      captureStateLock.lock()
+      defer { captureStateLock.unlock() }
+      return _isCapturing
+    }
+    set {
+      captureStateLock.lock()
+      _isCapturing = newValue
+      captureStateLock.unlock()
+    }
+  }
+
   private var eventSink: FlutterEventSink?
+
+  override init() {
+    super.init()
+    let nc = NotificationCenter.default
+    sessionObservers.append(
+      nc.addObserver(
+        forName: AVAudioSession.interruptionNotification,
+        object: AVAudioSession.sharedInstance(),
+        queue: nil
+      ) { [weak self] note in
+        guard let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+          let type = AVAudioSession.InterruptionType(rawValue: typeValue),
+          type == .ended
+        else { return }
+        self?.audioQueue.async {
+          guard let self = self, self.isCapturing, self.audioEngine?.isRunning != true else {
+            return
+          }
+          self.teardownEngineLocked()
+          do {
+            try self.ensureEngineStarted()
+          } catch {
+            NSLog(
+              "[LiveAudioPlugin] Failed to restart after interruption: %@",
+              error.localizedDescription
+            )
+          }
+        }
+      }
+    )
+    sessionObservers.append(
+      nc.addObserver(
+        forName: AVAudioSession.routeChangeNotification,
+        object: AVAudioSession.sharedInstance(),
+        queue: nil
+      ) { [weak self] _ in
+        self?.audioQueue.async {
+          guard let self = self, self.isCapturing, self.audioEngine?.isRunning != true else {
+            return
+          }
+          self.teardownEngineLocked()
+          do {
+            try self.ensureEngineStarted()
+          } catch {
+            NSLog(
+              "[LiveAudioPlugin] Failed to restart after route change: %@",
+              error.localizedDescription
+            )
+          }
+        }
+      }
+    )
+  }
+
+  deinit {
+    let nc = NotificationCenter.default
+    if let obs = configChangeObserver {
+      nc.removeObserver(obs)
+      configChangeObserver = nil
+    }
+    for obs in sessionObservers {
+      nc.removeObserver(obs)
+    }
+    sessionObservers.removeAll()
+  }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = LiveAudioPlugin()
@@ -59,95 +232,131 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
+  private func teardownEngineLocked() {
+    if let obs = configChangeObserver {
+      NotificationCenter.default.removeObserver(obs)
+      configChangeObserver = nil
+    }
+    activeTapConverter?.invalidate()
+    activeTapConverter = nil
+    playerNode?.stop()
+    if let engine = audioEngine {
+      engine.inputNode.removeTap(onBus: 0)
+      engine.stop()
+    }
+    audioEngine = nil
+    playerNode = nil
+    playFormat = nil
+  }
+
   private func ensureEngineStarted() throws {
     if let engine = audioEngine, engine.isRunning {
       return
     }
+    teardownEngineLocked()
 
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(
       .playAndRecord,
-      mode: .voiceChat,
-      options: [.defaultToSpeaker, .allowBluetoothA2DP, .allowBluetooth]
+      mode: .videoChat,
+      options: [.defaultToSpeaker, .allowBluetoothHFP]
     )
-    try session.setPreferredSampleRate(16000)
+    try session.setPreferredSampleRate(48000)
+    try session.setPreferredIOBufferDuration(0.02)
     try session.setActive(true)
-    try? session.overrideOutputAudioPort(.speaker)
 
     let engine = AVAudioEngine()
-    let player = AVAudioPlayerNode()
-    let playbackFmt = AVAudioFormat(
-      commonFormat: .pcmFormatFloat32,
-      sampleRate: 24000,
-      channels: 1,
-      interleaved: false
-    )!
-
-    engine.attach(player)
-    engine.connect(player, to: engine.mainMixerNode, format: playbackFmt)
-
-    let inputNode = engine.inputNode
-    let hwFormat = inputNode.outputFormat(forBus: 0)
-    guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 else {
-      throw NSError(
-        domain: "LiveAudioPlugin",
-        code: -1,
-        userInfo: [
-          NSLocalizedDescriptionKey:
-            "マイク入力フォーマットが無効です（マイク権限を確認してください）",
-        ]
-      )
-    }
     let outFmt = AVAudioFormat(
       commonFormat: .pcmFormatInt16,
       sampleRate: 16000,
       channels: 1,
       interleaved: true
     )!
+    let tapConverter = TapAudioConverter(outputFormat: outFmt)
+    var tapInstalled = false
 
-    converter = AVAudioConverter(from: hwFormat, to: outFmt)
-    targetInputFormat = outFmt
+    do {
+      let inputNode = engine.inputNode
+      try inputNode.setVoiceProcessingEnabled(true)
+      inputNode.isVoiceProcessingBypassed = false
+      inputNode.isVoiceProcessingAGCEnabled = true
 
-    inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) {
-      [weak self] buffer, _ in
-      self?.processMicBuffer(buffer)
-    }
+      let player = AVAudioPlayerNode()
+      let playbackFmt = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: 24000,
+        channels: 1,
+        interleaved: false
+      )!
 
-    try engine.start()
-    player.play()
+      engine.attach(player)
+      engine.connect(player, to: engine.mainMixerNode, format: playbackFmt)
+      _ = engine.outputNode
 
-    audioEngine = engine
-    playerNode = player
-    playFormat = playbackFmt
-  }
-
-  private func processMicBuffer(_ buffer: AVAudioPCMBuffer) {
-    guard isCapturing, let conv = converter, let outFmt = targetInputFormat else { return }
-    let ratio = outFmt.sampleRate / max(buffer.format.sampleRate, 1.0)
-    let outFrameCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 64)
-    guard let outBuffer = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: outFrameCapacity)
-    else { return }
-
-    var inputProvided = false
-    var convError: NSError?
-    conv.convert(to: outBuffer, error: &convError) { _, outStatus in
-      if inputProvided {
-        outStatus.pointee = .noDataNow
-        return nil
+      let hwFormat = inputNode.outputFormat(forBus: 0)
+      guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 else {
+        throw NSError(
+          domain: "LiveAudioPlugin",
+          code: -1,
+          userInfo: [
+            NSLocalizedDescriptionKey:
+              "マイク入力フォーマットが無効です（マイク権限を確認してください）",
+          ]
+        )
       }
-      inputProvided = true
-      outStatus.pointee = .haveData
-      return buffer
-    }
 
-    guard convError == nil, outBuffer.frameLength > 0,
-      let channelData = outBuffer.int16ChannelData
-    else { return }
+      inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) {
+        [weak self, tapConverter] buffer, _ in
+        guard let self = self, self.isCapturing,
+          let pcmData = tapConverter.convertToPcm16k(buffer)
+        else { return }
+        DispatchQueue.main.async { [weak self] in
+          self?.eventSink?(FlutterStandardTypedData(bytes: pcmData))
+        }
+      }
+      tapInstalled = true
 
-    let byteCount = Int(outBuffer.frameLength) * MemoryLayout<Int16>.size
-    let pcmData = Data(bytes: channelData[0], count: byteCount)
-    DispatchQueue.main.async { [weak self] in
-      self?.eventSink?(FlutterStandardTypedData(bytes: pcmData))
+      engine.prepare()
+      try engine.start()
+      player.play()
+
+      audioEngine = engine
+      playerNode = player
+      playFormat = playbackFmt
+      activeTapConverter = tapConverter
+
+      configChangeObserver = NotificationCenter.default.addObserver(
+        forName: .AVAudioEngineConfigurationChange,
+        object: engine,
+        queue: nil
+      ) { [weak self, weak engine] _ in
+        self?.audioQueue.async {
+          guard let self = self,
+            let observedEngine = engine,
+            self.audioEngine === observedEngine,
+            self.isCapturing
+          else { return }
+          if !observedEngine.isRunning {
+            self.teardownEngineLocked()
+            do {
+              try self.ensureEngineStarted()
+            } catch {
+              NSLog(
+                "[LiveAudioPlugin] Failed to restart after config change: %@",
+                error.localizedDescription
+              )
+            }
+          }
+        }
+      }
+    } catch {
+      tapConverter.invalidate()
+      if tapInstalled {
+        engine.inputNode.removeTap(onBus: 0)
+      }
+      engine.stop()
+      teardownEngineLocked()
+      throw error
     }
   }
 
@@ -159,6 +368,12 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         self.isCapturing = true
         DispatchQueue.main.async { result(true) }
       } catch {
+        if !self.isCapturing {
+          try? AVAudioSession.sharedInstance().setActive(
+            false,
+            options: .notifyOthersOnDeactivation
+          )
+        }
         DispatchQueue.main.async {
           result(
             FlutterError(
@@ -176,13 +391,11 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     audioQueue.async { [weak self] in
       guard let self = self else { return }
       self.isCapturing = false
-      self.playerNode?.stop()
-      if let engine = self.audioEngine {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-      }
-      self.audioEngine = nil
-      self.playerNode = nil
+      self.teardownEngineLocked()
+      try? AVAudioSession.sharedInstance().setActive(
+        false,
+        options: .notifyOthersOnDeactivation
+      )
       DispatchQueue.main.async { result(nil) }
     }
   }
@@ -196,7 +409,9 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         DispatchQueue.main.async { result(nil) }
         return
       }
-      guard let player = self.playerNode, let fmt = self.playFormat else {
+      guard let engine = self.audioEngine, engine.isRunning,
+        let player = self.playerNode, let fmt = self.playFormat
+      else {
         DispatchQueue.main.async { result(nil) }
         return
       }
@@ -228,12 +443,14 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   private func clearPlayback(result: @escaping FlutterResult) {
     audioQueue.async { [weak self] in
-      guard let player = self?.playerNode else {
+      guard let engine = self?.audioEngine, let player = self?.playerNode else {
         DispatchQueue.main.async { result(nil) }
         return
       }
       player.stop()
-      player.play()
+      if engine.isRunning {
+        player.play()
+      }
       DispatchQueue.main.async { result(nil) }
     }
   }

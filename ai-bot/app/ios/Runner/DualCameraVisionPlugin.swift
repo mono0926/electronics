@@ -264,6 +264,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     rearDevice: AVCaptureDevice
   ) -> Bool {
     let session = AVCaptureMultiCamSession()
+    session.automaticallyConfiguresApplicationAudioSession = false
     session.beginConfiguration()
 
     configureMultiCamFormat(device: frontDevice)
@@ -339,6 +340,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     }
 
     let session = AVCaptureSession()
+    session.automaticallyConfiguresApplicationAudioSession = false
     session.beginConfiguration()
     if session.canSetSessionPreset(.vga640x480) {
       session.sessionPreset = .vga640x480
