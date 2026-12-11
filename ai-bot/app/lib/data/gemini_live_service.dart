@@ -35,7 +35,7 @@ class GeminiLiveService() {
     String modelName = 'gemini-3.8-live',
     String? memoryPromptBlock,
     String? resumptionHandle,
-    FaceStyle faceStyle = FaceStyle.cat,
+    FaceStyle faceStyle = FaceStyle.catRive,
   }) async {
     await disconnect();
     if (apiKey.trim().isEmpty && ephemeralToken.trim().isEmpty) {

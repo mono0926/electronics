@@ -75,6 +75,7 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<FaceDetectionResult>? _visionSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
   StreamSubscription<Uint8List>? _micSub;
+  StreamSubscription<double>? _outputLevelSub;
   StreamSubscription<GeminiLiveServerEvent>? _liveEventSub;
   StreamSubscription<bool>? _liveConnSub;
   StreamSubscription<String>? _liveErrSub;
@@ -152,6 +153,13 @@ class RobotController() extends Notifier<RobotUiState> {
       state = state.copyWith(telemetry: telem);
     });
     _visionSub = _camera.visionStream.listen(_onFaceUpdated);
+    _outputLevelSub = _audio.outputLevelStream.listen((rawLevel) {
+      final level = rawLevel.clamp(0.0, 1.0);
+      if (level == 0.0 && state.speechLevel == 0.0) {
+        return;
+      }
+      state = state.copyWith(speechLevel: level);
+    });
     _liveEventSub = _live.events.listen(_onLiveEvent);
     _liveConnSub = _live.connectionStream.listen((connected) {
       if (_isReconnectingLive && !connected) {
@@ -172,6 +180,7 @@ class RobotController() extends Notifier<RobotUiState> {
       if (!connected) {
         _videoFrameTimer?.cancel();
         unawaited(_audio.stopCapture());
+        state = state.copyWith(speechLevel: 0);
       }
     });
     _liveErrSub = _live.errorStream.listen((err) {
@@ -456,13 +465,14 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> toggleFaceStyle() async {
     unawaited(HapticFeedback.selectionClick());
-    final next = switch (state.settings.faceStyle) {
-      FaceStyle.cat => FaceStyle.oneesan,
-      FaceStyle.oneesan => FaceStyle.dog,
-      FaceStyle.dog => FaceStyle.kaomoji,
-      FaceStyle.kaomoji => FaceStyle.cat,
-    };
+    const styles = FaceStyle.values;
+    final idx = styles.indexOf(state.settings.faceStyle);
+    final next = styles[(idx + 1) % styles.length];
     await updateSettings(state.settings.copyWith(faceStyle: next));
+    if (!ref.mounted) {
+      return;
+    }
+    state = state.copyWith(statusBanner: 'キャラ切替: ${next.displayLabel}');
   }
 
   /// 画面をなでなでしたときの喜び反応（ハート＆キャラクター別リアクション）。
@@ -476,9 +486,11 @@ class RobotController() extends Notifier<RobotUiState> {
     }
     _petResetTimer?.cancel();
     final banner = switch (state.settings.faceStyle) {
-      FaceStyle.cat => 'なでなでされてゴロゴロうれしいにゃん♪',
-      FaceStyle.oneesan => 'なでなでありがとう♪ とってもうれしいな！',
-      FaceStyle.dog || FaceStyle.kaomoji => 'なでなでされてうれしいワン♪',
+      FaceStyle.catRive || FaceStyle.catIllust => 'なでなでされてゴロゴロうれしいにゃん♪',
+      FaceStyle.oneesanIllust => 'なでなでありがとう♪ とってもうれしいな！',
+      FaceStyle.dogRive ||
+      FaceStyle.dogIllust ||
+      FaceStyle.kaomojiRive => 'なでなでされてうれしいワン♪',
     };
     state = state.copyWith(
       isBeingPetted: true,
@@ -503,11 +515,14 @@ class RobotController() extends Notifier<RobotUiState> {
             now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4))) {
       _lastPetCueSentAt = now;
       final cue = switch (state.settings.faceStyle) {
-        FaceStyle.cat => '[イベント] 4歳のおともだちが画面をなでなでしてくれました！子猫らしくうれしそうに短くおへんじしてね。',
-        FaceStyle.oneesan =>
+        FaceStyle.catRive || FaceStyle.catIllust =>
+          '[イベント] 4歳のおともだちが画面をなでなでしてくれました！子猫らしくうれしそうに短くおへんじしてね。',
+        FaceStyle.oneesanIllust =>
           '[イベント] 4歳のおともだちが画面をなでなでしてくれました！優しいお姉さんらしくうれしそうに短くおへんじしてね。',
-        FaceStyle.dog ||
-        FaceStyle.kaomoji => '[イベント] 画面をなでなでしてくれました！うれしそうに短くおへんじしてね。',
+        FaceStyle.dogRive ||
+        FaceStyle.dogIllust ||
+        FaceStyle.kaomojiRive =>
+          '[イベント] 画面をなでなでしてくれました！うれしそうに短くおへんじしてね。',
       };
       _live.sendText(cue);
     }
@@ -758,13 +773,17 @@ class RobotController() extends Notifier<RobotUiState> {
     _micSub = null;
     await _audio.stopCapture();
     await _live.disconnect();
+    if (!ref.mounted) {
+      return;
+    }
+    state = state.copyWith(speechLevel: 0);
   }
 
   void _onLiveEvent(GeminiLiveServerEvent event) {
     if (event.interrupted) {
       unawaited(_audio.clearPlayback());
       unawaited(_flushPendingTranscripts());
-      state = state.copyWith(mood: RobotMood.listening);
+      state = state.copyWith(mood: RobotMood.listening, speechLevel: 0);
     }
 
     for (final chunk in event.audioChunks) {
@@ -1026,6 +1045,7 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_visionSub?.cancel());
     unawaited(_gyroSub?.cancel());
     unawaited(_micSub?.cancel());
+    unawaited(_outputLevelSub?.cancel());
     unawaited(_liveEventSub?.cancel());
     unawaited(_liveConnSub?.cancel());
     unawaited(_liveErrSub?.cancel());

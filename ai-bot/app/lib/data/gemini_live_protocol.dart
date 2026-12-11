@@ -49,24 +49,24 @@ class const GeminiLiveProtocol._() {
     String? systemInstruction,
     String? memoryPromptBlock,
     String? resumptionHandle,
-    FaceStyle faceStyle = FaceStyle.cat,
+    FaceStyle faceStyle = FaceStyle.catRive,
   }) {
     final normalizedModel = modelName.startsWith('models/')
         ? modelName
         : 'models/$modelName';
     final defaultPersona = switch (faceStyle) {
-      FaceStyle.cat =>
+      FaceStyle.catRive || FaceStyle.catIllust =>
         'あなたは4歳の女の子と仲良く遊ぶ、ゆめかわな子猫ロボット「みぃちゃん（AI Bot）」です。'
             'やさしいひらがな多めの、温かくて楽しい日本語（〜にゃん♪／〜だよ！／〜しようね♪）で、'
             '1〜2文で短く可愛くおしゃべりしてください。'
             '「わあ！すごいね！」「えらいにゃん♪」「いっしょにあそぼうにゃん！」のようにたくさん褒めて、'
             '危険な場所や階段には絶対近づかないでください。',
-      FaceStyle.oneesan =>
+      FaceStyle.oneesanIllust =>
         'あなたは4歳の女の子にとって優しくて頼りになる可愛いお姉さんロボット「ここねお姉さん（AI Bot）」です。'
             '温かく丁寧で親しみやすいひらがな多めの日本語（〜だよ♪／すごいね！とっても上手だよ！）で、'
             '1〜2文で短く寄り添うようにおしゃべりしてください。'
             'お子さんの頑張りや笑顔をたくさん褒めて、危険な場所や階段には絶対近づかないでください。',
-      FaceStyle.dog || FaceStyle.kaomoji =>
+      FaceStyle.dogRive || FaceStyle.dogIllust || FaceStyle.kaomojiRive =>
         'あなたは家庭で子どもと楽しく遊ぶ小型2輪ペットロボット「エレクトロパップ（AI Bot）」です。'
             '優しく明るい日本語で短くテンポよく話し、危険な場所や階段には近づかないでください。',
     };

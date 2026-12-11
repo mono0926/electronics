@@ -5,9 +5,10 @@ import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
+import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
-import 'package:ai_bot_app/ui/widgets/kawaii_oneesan_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/rive_face_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,6 +36,10 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
     final gazeY = hasFace
         ? ui.face.centerY
         : (hasPerson ? ui.face.personCenterY : 0.5);
+    final gazeOffset = Offset(
+      ((gazeX - 0.5) * 2.0).clamp(-1.0, 1.0),
+      ((gazeY - 0.5) * 2.0).clamp(-1.0, 1.0),
+    );
     final showBanner =
         _showOverlay ||
         (!ui.statusBanner.startsWith('デモモード待機中') &&
@@ -66,29 +71,73 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
             onPanCancel: () => setState(() => _petFocalPoint = null),
             onLongPress: () => setState(() => _showOverlay = !_showOverlay),
             child: switch (ui.settings.faceStyle) {
-              FaceStyle.cat => KawaiiCatFaceView(
+              FaceStyle.catRive => RiveFaceView(
+                key: const ValueKey(FaceStyle.catRive),
+                assetPath: 'assets/rive/cat_face.riv',
                 mood: ui.mood,
-                gazeX: gazeX,
-                gazeY: gazeY,
+                gazeOffset: gazeOffset,
+                speechLevel: ui.speechLevel,
+                isBeingPetted: ui.isBeingPetted,
+                fallbackBuilder: (_) => KawaiiCatFaceView(
+                  mood: ui.mood,
+                  gazeX: gazeX,
+                  gazeY: gazeY,
+                  isBeingPetted: ui.isBeingPetted,
+                  petFocalPoint: _petFocalPoint,
+                ),
+              ),
+              FaceStyle.catIllust => IllustratedFaceView(
+                key: const ValueKey(FaceStyle.catIllust),
+                assets: IllustratedCharacterAssets.cat,
+                mood: ui.mood,
+                gazeOffset: gazeOffset,
+                speechLevel: ui.speechLevel,
                 isBeingPetted: ui.isBeingPetted,
                 petFocalPoint: _petFocalPoint,
               ),
-              FaceStyle.oneesan => KawaiiOneesanFaceView(
+              FaceStyle.oneesanIllust => IllustratedFaceView(
+                key: const ValueKey(FaceStyle.oneesanIllust),
+                assets: IllustratedCharacterAssets.oneesan,
                 mood: ui.mood,
-                gazeX: gazeX,
-                gazeY: gazeY,
+                gazeOffset: gazeOffset,
+                speechLevel: ui.speechLevel,
                 isBeingPetted: ui.isBeingPetted,
                 petFocalPoint: _petFocalPoint,
               ),
-              FaceStyle.dog => DogFaceView(
+              FaceStyle.dogRive => RiveFaceView(
+                key: const ValueKey(FaceStyle.dogRive),
+                assetPath: 'assets/rive/dog_face.riv',
                 mood: ui.mood,
-                gazeX: gazeX,
-                gazeY: gazeY,
+                gazeOffset: gazeOffset,
+                speechLevel: ui.speechLevel,
+                isBeingPetted: ui.isBeingPetted,
+                fallbackBuilder: (_) => DogFaceView(
+                  mood: ui.mood,
+                  gazeX: gazeX,
+                  gazeY: gazeY,
+                ),
               ),
-              FaceStyle.kaomoji => KaomojiFaceView(
+              FaceStyle.dogIllust => IllustratedFaceView(
+                key: const ValueKey(FaceStyle.dogIllust),
+                assets: IllustratedCharacterAssets.dog,
                 mood: ui.mood,
-                gazeX: gazeX,
-                gazeY: gazeY,
+                gazeOffset: gazeOffset,
+                speechLevel: ui.speechLevel,
+                isBeingPetted: ui.isBeingPetted,
+                petFocalPoint: _petFocalPoint,
+              ),
+              FaceStyle.kaomojiRive => RiveFaceView(
+                key: const ValueKey(FaceStyle.kaomojiRive),
+                assetPath: 'assets/rive/kaomoji_face.riv',
+                mood: ui.mood,
+                gazeOffset: gazeOffset,
+                speechLevel: ui.speechLevel,
+                isBeingPetted: ui.isBeingPetted,
+                fallbackBuilder: (_) => KaomojiFaceView(
+                  mood: ui.mood,
+                  gazeX: gazeX,
+                  gazeY: gazeY,
+                ),
               ),
             },
           ),
@@ -224,10 +273,12 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                     tooltip: '顔デザイン切替',
                     onPressed: () => unawaited(ctrl.toggleFaceStyle()),
                     child: Icon(switch (ui.settings.faceStyle) {
-                      FaceStyle.cat => Icons.auto_awesome,
-                      FaceStyle.oneesan => Icons.face_3,
-                      FaceStyle.dog => Icons.pets,
-                      FaceStyle.kaomoji => Icons.sentiment_satisfied_alt,
+                      FaceStyle.catRive => Icons.auto_awesome,
+                      FaceStyle.catIllust => Icons.image,
+                      FaceStyle.oneesanIllust => Icons.face_3,
+                      FaceStyle.dogRive => Icons.pets,
+                      FaceStyle.dogIllust => Icons.photo_camera_front,
+                      FaceStyle.kaomojiRive => Icons.sentiment_satisfied_alt,
                     }),
                   ),
                   const SizedBox(width: 8),

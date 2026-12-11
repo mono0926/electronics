@@ -103,23 +103,19 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
-                  child: SegmentedButton<FaceStyle>(
-                    segments: const [
-                      ButtonSegment(value: FaceStyle.cat, label: Text('ねこ')),
-                      ButtonSegment(
-                        value: FaceStyle.oneesan,
-                        label: Text('お姉さん'),
-                      ),
-                      ButtonSegment(value: FaceStyle.dog, label: Text('犬')),
-                      ButtonSegment(
-                        value: FaceStyle.kaomoji,
-                        label: Text('(´･‿･`)'),
-                      ),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final style in FaceStyle.values)
+                        ChoiceChip(
+                          label: Text(style.displayLabel),
+                          selected: s.faceStyle == style,
+                          onSelected: (_) => unawaited(
+                            ctrl.updateSettings(s.copyWith(faceStyle: style)),
+                          ),
+                        ),
                     ],
-                    selected: {s.faceStyle},
-                    onSelectionChanged: (set) => unawaited(
-                      ctrl.updateSettings(s.copyWith(faceStyle: set.first)),
-                    ),
                   ),
                 ),
               ],

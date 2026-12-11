@@ -7,8 +7,10 @@ import 'package:flutter/services.dart';
 class LiveAudioService() {
   static const _methodChannel = MethodChannel('ai_bot/audio');
   static const _inputChannel = EventChannel('ai_bot/audio_input');
+  static const _outputLevelChannel = EventChannel('ai_bot/audio_output_level');
 
   Stream<Uint8List>? _micStream;
+  Stream<double>? _outputLevelStream;
 
   Stream<Uint8List> get micStream {
     _micStream ??= _inputChannel
@@ -21,6 +23,16 @@ class LiveAudioService() {
         })
         .where((bytes) => bytes.isNotEmpty);
     return _micStream!;
+  }
+
+  Stream<double> get outputLevelStream {
+    _outputLevelStream ??= _outputLevelChannel
+        .receiveBroadcastStream()
+        .map((event) => (event as num?)?.toDouble().clamp(0.0, 1.0) ?? 0.0)
+        .handleError((Object _) {
+          // 非対応プラットフォーム / テスト環境時は無視
+        });
+    return _outputLevelStream!;
   }
 
   Future<bool> startCapture() async {

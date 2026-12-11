@@ -95,12 +95,123 @@ private final class TapAudioConverter {
   }
 }
 
+private final class TapLevelMonitor {
+  private let lock = NSLock()
+  private var _isActive = true
+  private var epoch: UInt64
+  private var lastSentTime: CFAbsoluteTime = 0
+  private var lastSentLevel: Double = 0
+
+  init(epoch: UInt64) {
+    self.epoch = epoch
+  }
+
+  func invalidate() {
+    lock.lock()
+    _isActive = false
+    lastSentLevel = 0
+    lock.unlock()
+  }
+
+  func reset(epoch nextEpoch: UInt64) {
+    lock.lock()
+    epoch = nextEpoch
+    lastSentLevel = 0
+    lastSentTime = 0
+    lock.unlock()
+  }
+
+  func computeLevelIfDue(_ buffer: AVAudioPCMBuffer) -> (Double, UInt64)? {
+    lock.lock()
+    let active = _isActive
+    lock.unlock()
+    guard active, buffer.frameLength > 0, let ptr = buffer.floatChannelData?[0] else {
+      return nil
+    }
+
+    let frames = Int(buffer.frameLength)
+    var sumSq: Float = 0
+    for i in 0..<frames {
+      let sample = ptr[i]
+      sumSq += sample * sample
+    }
+    let rms = sqrt(sumSq / Float(frames))
+    let normalized = rms < 0.012 ? 0.0 : min(1.0, Double(rms) * 5.0)
+
+    let now = CFAbsoluteTimeGetCurrent()
+    lock.lock()
+    defer { lock.unlock() }
+    guard _isActive else { return nil }
+    let becameSilent = normalized == 0.0 && lastSentLevel > 0.0
+    if becameSilent || (now - lastSentTime >= 0.033 && abs(normalized - lastSentLevel) >= 0.02) {
+      lastSentTime = now
+      lastSentLevel = normalized
+      return (normalized, epoch)
+    }
+    return nil
+  }
+}
+
+private final class OutputLevelStreamHandler: NSObject, FlutterStreamHandler {
+  private let lock = NSLock()
+  private var sink: FlutterEventSink?
+  private var epoch: UInt64 = 0
+
+  func currentEpoch() -> UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
+    return epoch
+  }
+
+  @discardableResult
+  func advanceEpochAndReset() -> UInt64 {
+    let nextEpoch: UInt64
+    lock.lock()
+    epoch &+= 1
+    nextEpoch = epoch
+    lock.unlock()
+    send(0.0, epoch: nextEpoch)
+    return nextEpoch
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
+    -> FlutterError?
+  {
+    lock.lock()
+    sink = events
+    lock.unlock()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    lock.lock()
+    sink = nil
+    lock.unlock()
+    return nil
+  }
+
+  func send(_ level: Double, epoch expectedEpoch: UInt64) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.lock.lock()
+      let matches = self.epoch == expectedEpoch
+      let currentSink = self.sink
+      self.lock.unlock()
+      if matches {
+        currentSink?(level)
+      }
+    }
+  }
+}
+
 final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private let audioQueue = DispatchQueue(label: "ai_bot.audio.engine")
   private var audioEngine: AVAudioEngine?
   private var playerNode: AVAudioPlayerNode?
   private var playFormat: AVAudioFormat?
   private var activeTapConverter: TapAudioConverter?
+  private var activeLevelMonitor: TapLevelMonitor?
+  private let outputLevelHandler = OutputLevelStreamHandler()
   private var configChangeObserver: NSObjectProtocol?
   private var sessionObservers: [NSObjectProtocol] = []
 
@@ -199,6 +310,12 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       binaryMessenger: registrar.messenger()
     )
     eventChannel.setStreamHandler(instance)
+
+    let outputLevelChannel = FlutterEventChannel(
+      name: "ai_bot/audio_output_level",
+      binaryMessenger: registrar.messenger()
+    )
+    outputLevelChannel.setStreamHandler(instance.outputLevelHandler)
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
@@ -239,6 +356,9 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
     activeTapConverter?.invalidate()
     activeTapConverter = nil
+    activeLevelMonitor?.invalidate()
+    activeLevelMonitor = nil
+    playerNode?.removeTap(onBus: 0)
     playerNode?.stop()
     if let engine = audioEngine {
       engine.inputNode.removeTap(onBus: 0)
@@ -247,6 +367,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     audioEngine = nil
     playerNode = nil
     playFormat = nil
+    outputLevelHandler.advanceEpochAndReset()
   }
 
   private func ensureEngineStarted() throws {
@@ -273,7 +394,10 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       interleaved: true
     )!
     let tapConverter = TapAudioConverter(outputFormat: outFmt)
+    let levelMonitor = TapLevelMonitor(epoch: outputLevelHandler.currentEpoch())
     var tapInstalled = false
+    var playerTapInstalled = false
+    var createdPlayer: AVAudioPlayerNode?
 
     do {
       let inputNode = engine.inputNode
@@ -282,6 +406,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       inputNode.isVoiceProcessingAGCEnabled = true
 
       let player = AVAudioPlayerNode()
+      createdPlayer = player
       let playbackFmt = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
         sampleRate: 24000,
@@ -316,6 +441,15 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       }
       tapInstalled = true
 
+      player.installTap(onBus: 0, bufferSize: 1024, format: nil) {
+        [weak self, levelMonitor] buffer, _ in
+        guard let self = self,
+          let (level, epoch) = levelMonitor.computeLevelIfDue(buffer)
+        else { return }
+        self.outputLevelHandler.send(level, epoch: epoch)
+      }
+      playerTapInstalled = true
+
       engine.prepare()
       try engine.start()
       player.play()
@@ -324,6 +458,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       playerNode = player
       playFormat = playbackFmt
       activeTapConverter = tapConverter
+      activeLevelMonitor = levelMonitor
 
       configChangeObserver = NotificationCenter.default.addObserver(
         forName: .AVAudioEngineConfigurationChange,
@@ -351,6 +486,10 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       }
     } catch {
       tapConverter.invalidate()
+      levelMonitor.invalidate()
+      if playerTapInstalled {
+        createdPlayer?.removeTap(onBus: 0)
+      }
       if tapInstalled {
         engine.inputNode.removeTap(onBus: 0)
       }
@@ -443,11 +582,13 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   private func clearPlayback(result: @escaping FlutterResult) {
     audioQueue.async { [weak self] in
-      guard let engine = self?.audioEngine, let player = self?.playerNode else {
+      guard let self = self, let engine = self.audioEngine, let player = self.playerNode else {
         DispatchQueue.main.async { result(nil) }
         return
       }
       player.stop()
+      let nextEpoch = self.outputLevelHandler.advanceEpochAndReset()
+      self.activeLevelMonitor?.reset(epoch: nextEpoch)
       if engine.isRunning {
         player.play()
       }

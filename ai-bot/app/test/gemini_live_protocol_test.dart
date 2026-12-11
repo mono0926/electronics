@@ -49,7 +49,7 @@ void main() {
 
         final oneesanSetup =
             GeminiLiveProtocol.buildSetupMessage(
-                  faceStyle: FaceStyle.oneesan,
+                  faceStyle: FaceStyle.oneesanIllust,
                 )['setup']
                 as Map<String, dynamic>;
         final oneesanParts =
@@ -62,7 +62,7 @@ void main() {
 
         final standardSetup =
             GeminiLiveProtocol.buildSetupMessage(
-                  faceStyle: FaceStyle.dog,
+                  faceStyle: FaceStyle.dogRive,
                 )['setup']
                 as Map<String, dynamic>;
         final stdParts =

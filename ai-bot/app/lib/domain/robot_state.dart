@@ -2,10 +2,32 @@ import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 
 enum FaceStyle() {
-  cat,
-  oneesan,
-  dog,
-  kaomoji,
+  catRive,
+  catIllust,
+  oneesanIllust,
+  dogRive,
+  dogIllust,
+  kaomojiRive;
+
+  String get displayLabel => switch (this) {
+    FaceStyle.catRive => 'ねこ (Rive)',
+    FaceStyle.catIllust => 'ねこ (イラスト)',
+    FaceStyle.oneesanIllust => 'お姉さん (イラスト)',
+    FaceStyle.dogRive => '犬 (Rive)',
+    FaceStyle.dogIllust => '犬 (イラスト)',
+    FaceStyle.kaomojiRive => '顔文字 (Rive)',
+  };
+
+  bool get isRive => switch (this) {
+    FaceStyle.catRive || FaceStyle.dogRive || FaceStyle.kaomojiRive => true,
+    FaceStyle.catIllust || FaceStyle.oneesanIllust || FaceStyle.dogIllust =>
+      false,
+  };
+
+  bool get isCat => this == FaceStyle.catRive || this == FaceStyle.catIllust;
+  bool get isOneesan => this == FaceStyle.oneesanIllust;
+  bool get isDog => this == FaceStyle.dogRive || this == FaceStyle.dogIllust;
+  bool get isKaomoji => this == FaceStyle.kaomojiRive;
 }
 
 enum RobotMood() {
@@ -122,7 +144,7 @@ class const RobotSettings({
   final double rightTrim = 1.0,
   final bool dualCameraEnabled = true,
   final bool demoMode = true,
-  final FaceStyle faceStyle = FaceStyle.cat,
+  final FaceStyle faceStyle = FaceStyle.catRive,
 }) {
   bool get hasGeminiCredentials =>
       apiKey.trim().isNotEmpty || ephemeralToken.trim().isNotEmpty;
@@ -168,6 +190,7 @@ class const RobotUiState({
   required final bool isSearchingTarget,
   required final int queuedActionCount,
   required final bool isBeingPetted,
+  final double speechLevel = 0.0,
   required final List<MemoryFact> memories,
   required final String userTranscript,
   required final String aiTranscript,
@@ -211,6 +234,7 @@ class const RobotUiState({
     bool? isSearchingTarget,
     int? queuedActionCount,
     bool? isBeingPetted,
+    double? speechLevel,
     List<MemoryFact>? memories,
     String? userTranscript,
     String? aiTranscript,
@@ -232,6 +256,7 @@ class const RobotUiState({
       isSearchingTarget: isSearchingTarget ?? this.isSearchingTarget,
       queuedActionCount: queuedActionCount ?? this.queuedActionCount,
       isBeingPetted: isBeingPetted ?? this.isBeingPetted,
+      speechLevel: speechLevel ?? this.speechLevel,
       memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
       aiTranscript: aiTranscript ?? this.aiTranscript,
