@@ -1,7 +1,12 @@
 # AI Bot (iPhone 11 / iPhone 12 Pro × ESP32 2WD 自律 AI ペットロボット) 🤖🐱🎀✨
 
-![完成イメージ：ゆめかわ猫モード](images/concept_kawaii_cat.jpg)
-_※画像は AI 生成による完成イメージです_
+## 🎬 製品紹介プロモーション動画 (Product Showcase)
+
+![AI Bot 製品紹介プロモーション動画](images/ai_bot_promo.gif)
+
+> 🐱 **なでなで＆ハッピーダンス → 🎭 キャラクター切替 → 🔄 180° ジャイロ旋回 → 🛡️ ToF 障害物手前ストップ**  
+> 🔊 [**▶ フル版 720p MP4（BGM・効果音付き / 25秒）を見る**](images/ai_bot_promo.mp4)  
+> _※AI 生成による製品紹介プロモーションイメージです_
 
 余っている **iPhone 11（無印）** または **iPhone 12 Pro** を「頭脳・目・耳・口・顔（ディスプレイ）」としてそのまま搭載し、足回りだけを安価な **ESP32 ＋ 2WD 差動駆動シャーシ** で作る、子どもが安全に楽しく遊べる小型自律 AI ペットロボットです。下部シャーシ・上部カバー・電子回路は共通のまま、クレードルのみ端末別 STEP を選ぶ構成で、ソフトウェア側では iPhone 12 Pro の **LiDAR 深度・A14 (15Hz Vision)・Super Retina XDR OLED・Taptic Engine** も自動活用します（非 LiDAR 端末でも自動フォールバック）。
 
@@ -91,7 +96,7 @@ ai-bot/
 │   ├── test_ai_bot_chassis.py   ← 自動幾何・干渉検証テスト (`unittest`)
 │   ├── history.md               ← 3Dモデル設計変更履歴
 │   └── *.step                   ← Bambu Studio / Fusion 直接読込用 STEP データ (5種)
-└── images/                      ← 完成イメージ画像・動作イメージ動画/GIF
+└── images/                      ← 製品紹介プロモーション動画・完成イメージ画像・動作イメージ動画/GIF
 ```
 
 ---
