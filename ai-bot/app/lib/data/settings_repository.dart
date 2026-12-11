@@ -33,6 +33,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         demoMode: values[_keyDemoMode] != 'false',
         faceStyle: switch (faceRaw) {
           'catIllust' => FaceStyle.catIllust,
+          'oneesanRive' => FaceStyle.oneesanRive,
           'oneesan' || 'oneesanIllust' => FaceStyle.oneesanIllust,
           'dog' || 'dogRive' => FaceStyle.dogRive,
           'dogIllust' => FaceStyle.dogIllust,

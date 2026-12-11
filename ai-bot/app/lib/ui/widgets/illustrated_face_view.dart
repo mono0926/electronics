@@ -57,14 +57,36 @@ class _IllustratedFaceViewState()
     with SingleTickerProviderStateMixin {
   late final AnimationController _animController;
   IllustratedCharacterAssets? _precachedAssets;
+  double _lastAnimValue = 0;
+  double _smoothGazeX = 0;
+  double _smoothGazeY = 0;
 
   @override
   void initState() {
     super.initState();
-    _animController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 10800),
-    )..repeat();
+    _smoothGazeX = widget.gazeOffset.dx.clamp(-1.0, 1.0);
+    _smoothGazeY = widget.gazeOffset.dy.clamp(-1.0, 1.0);
+    _animController =
+        AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 10800),
+          )
+          ..addListener(_onTick)
+          ..repeat();
+  }
+
+  void _onTick() {
+    final current = _animController.value;
+    final deltaVal = current >= _lastAnimValue
+        ? current - _lastAnimValue
+        : (1.0 - _lastAnimValue) + current;
+    _lastAnimValue = current;
+    final dt = (deltaVal * 10.8).clamp(0.0, 0.05);
+    final alpha = 1.0 - math.exp(-dt * 10.0);
+    final targetX = widget.gazeOffset.dx.clamp(-1.0, 1.0);
+    final targetY = widget.gazeOffset.dy.clamp(-1.0, 1.0);
+    _smoothGazeX += (targetX - _smoothGazeX) * alpha;
+    _smoothGazeY += (targetY - _smoothGazeY) * alpha;
   }
 
   @override
@@ -150,11 +172,14 @@ class _IllustratedFaceViewState()
             final phase = t * 2 * math.pi;
             final elapsedSec = t * 10.8;
 
-            final breathY = math.sin(phase * 2.0) * 4.0;
+            final breathWave = math.sin(phase * 2.0);
+            final breathY = breathWave * 4.0;
+            final squashX = 1.0 + breathWave * 0.006;
+            final squashY = 1.0 - breathWave * 0.008;
             final oledDriftX = math.sin(phase) * 3.0;
             final oledDriftY = math.cos(phase) * 2.0;
-            final gazeDx = widget.gazeOffset.dx.clamp(-1.0, 1.0) * 14.0;
-            final gazeDy = widget.gazeOffset.dy.clamp(-1.0, 1.0) * 9.0;
+            final gazeDx = _smoothGazeX * 14.0;
+            final gazeDy = _smoothGazeY * 9.0;
 
             final speakOpacity = _computeSpeakOpacity(phase);
             final blinkOpacity = _computeBlinkOpacity(elapsedSec);
@@ -163,34 +188,49 @@ class _IllustratedFaceViewState()
             final petScale = widget.isBeingPetted
                 ? 1.09 + 0.015 * math.sin(phase * 8.0)
                 : 1.08 + speakOpacity * 0.012;
+            final tiltAngle = switch (widget.mood) {
+              RobotMood.curious => 0.055 + math.sin(phase * 1.5) * 0.015,
+              RobotMood.sleepy => -0.04 + math.sin(phase) * 0.015,
+              _ => widget.isBeingPetted ? math.sin(phase * 6.0) * 0.03 : 0.0,
+            };
+            final perspective = Matrix4.identity()
+              ..setEntry(3, 2, 0.0011)
+              ..rotateY(_smoothGazeX * 0.09)
+              ..rotateX(-_smoothGazeY * 0.07)
+              ..rotateZ(tiltAngle);
 
             return Stack(
               fit: StackFit.expand,
               children: [
-                Transform.translate(
-                  offset: Offset(
-                    gazeDx + oledDriftX,
-                    gazeDy + breathY + oledDriftY,
-                  ),
-                  child: Transform.scale(
-                    scale: petScale,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _LayerImage(path: widget.assets.neutralPath),
-                        _LayerImage(
-                          path: widget.assets.speakingPath,
-                          opacity: speakOpacity,
-                        ),
-                        _LayerImage(
-                          path: widget.assets.blinkPath,
-                          opacity: blinkOpacity,
-                        ),
-                        _LayerImage(
-                          path: widget.assets.sleepyPath,
-                          opacity: sleepyOpacity,
-                        ),
-                      ],
+                Transform(
+                  alignment: Alignment.center,
+                  transform: perspective,
+                  child: Transform.translate(
+                    offset: Offset(
+                      gazeDx + oledDriftX,
+                      gazeDy + breathY + oledDriftY,
+                    ),
+                    child: Transform.scale(
+                      scaleX: petScale * squashX,
+                      scaleY: petScale * squashY,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _LayerImage(path: widget.assets.neutralPath),
+                          _LayerImage(
+                            path: widget.assets.speakingPath,
+                            opacity: speakOpacity,
+                          ),
+                          _LayerImage(
+                            path: widget.assets.blinkPath,
+                            opacity: blinkOpacity,
+                          ),
+                          _LayerImage(
+                            path: widget.assets.sleepyPath,
+                            opacity: sleepyOpacity,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -200,6 +240,9 @@ class _IllustratedFaceViewState()
                       painter: _IllustratedEffectsPainter(
                         t: t,
                         phase: phase,
+                        gazeX: _smoothGazeX,
+                        gazeY: _smoothGazeY,
+                        bokehTint: widget.assets.backdropColor,
                         mood: widget.mood,
                         isBeingPetted: widget.isBeingPetted,
                         petFocalPoint: widget.petFocalPoint,
@@ -237,12 +280,23 @@ class const _LayerImage({
 class const _IllustratedEffectsPainter({
   required final double t,
   required final double phase,
+  required final double gazeX,
+  required final double gazeY,
+  required final Color bokehTint,
   required final RobotMood mood,
   required final bool isBeingPetted,
   final Offset? petFocalPoint,
 }) extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
+    drawKawaiiForegroundBokeh(
+      canvas,
+      size,
+      phase: phase,
+      gazeX: gazeX,
+      gazeY: gazeY,
+      tint: bokehTint,
+    );
     final headCenter = Offset(size.width * 0.5, size.height * 0.5);
     final headRadius = size.shortestSide * 0.34;
     drawKawaiiMoodEffects(
@@ -261,6 +315,8 @@ class const _IllustratedEffectsPainter({
   @override
   bool shouldRepaint(covariant _IllustratedEffectsPainter oldDelegate) =>
       oldDelegate.t != t ||
+      oldDelegate.gazeX != gazeX ||
+      oldDelegate.gazeY != gazeY ||
       oldDelegate.mood != mood ||
       oldDelegate.isBeingPetted != isBeingPetted ||
       oldDelegate.petFocalPoint != petFocalPoint;

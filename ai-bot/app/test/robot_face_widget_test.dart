@@ -13,6 +13,7 @@ import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
 import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/oneesan_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/rive_face_view.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -142,12 +143,50 @@ void main() {
     expect(await layerOpacity('speaking.png'), 0.0);
   });
 
-  test('SettingsRepository persists and reloads all 6 FaceStyles', () async {
+  test('SettingsRepository persists and reloads all 7 FaceStyles', () async {
     final repo = SettingsRepository();
     for (final style in FaceStyle.values) {
       await repo.save(RobotSettings(faceStyle: style));
       final loaded = await repo.load();
       expect(loaded.faceStyle, style);
+    }
+  });
+
+  testWidgets('OneesanFaceView and DogFaceView render 7 moods and petting', (
+    tester,
+  ) async {
+    for (final mood in RobotMood.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OneesanFaceView(
+              mood: mood,
+              gazeX: 0.7,
+              gazeY: 0.3,
+              speechLevel: mood == RobotMood.speaking ? 0.8 : 0.0,
+              isBeingPetted: mood == RobotMood.happy,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(OneesanFaceView), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DogFaceView(
+              mood: mood,
+              gazeX: 0.3,
+              gazeY: 0.7,
+              speechLevel: mood == RobotMood.speaking ? 0.6 : 0.0,
+              isBeingPetted: mood == RobotMood.happy,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(DogFaceView), findsOneWidget);
     }
   });
 
@@ -263,7 +302,29 @@ void main() {
       expect(fakeLive.connectedStyles, [FaceStyle.catRive]);
       expect(fakeLive.clearResumptionCount, 0);
 
-      // catIllust -> oneesanIllust は再開ハンドル破棄＆新キャラ名で再接続
+      // catIllust -> oneesanRive は再開ハンドル破棄＆新キャラ名で再接続
+      await ctrl.updateSettings(
+        container
+            .read(robotControllerProvider)
+            .settings
+            .copyWith(
+              faceStyle: FaceStyle.oneesanRive,
+            ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeLive.clearResumptionCount, 1);
+      expect(fakeLive.connectedStyles, [
+        FaceStyle.catRive,
+        FaceStyle.oneesanRive,
+      ]);
+      expect(fakeLive.capturedResumptionHandles, ['handle_initial', null]);
+      expect(fakeLive.capturedMemoryBlocks.last, contains('ここねお姉さん: こんにちは'));
+      expect(
+        container.read(robotControllerProvider).statusBanner,
+        contains('Achernar'),
+      );
+
+      // oneesanRive -> oneesanIllust は同一ペルソナのため再接続しない
       await ctrl.updateSettings(
         container
             .read(robotControllerProvider)
@@ -276,14 +337,8 @@ void main() {
       expect(fakeLive.clearResumptionCount, 1);
       expect(fakeLive.connectedStyles, [
         FaceStyle.catRive,
-        FaceStyle.oneesanIllust,
+        FaceStyle.oneesanRive,
       ]);
-      expect(fakeLive.capturedResumptionHandles, ['handle_initial', null]);
-      expect(fakeLive.capturedMemoryBlocks.last, contains('ここねお姉さん: こんにちは'));
-      expect(
-        container.read(robotControllerProvider).statusBanner,
-        contains('Achernar'),
-      );
 
       // 再接続失敗時は録音・タイマー停止し、エラーバナーを保持する
       fakeLive.nextConnectResult = false;
@@ -373,7 +428,7 @@ void main() {
   });
 
   testWidgets(
-    'AiBotApp starts in catRive and cycles cleanly through all 6 styles',
+    'AiBotApp starts in catRive and cycles cleanly through all 7 styles',
     (tester) async {
       await tester.pumpWidget(const ProviderScope(child: AiBotApp()));
       await tester.pump(const Duration(milliseconds: 100));
@@ -394,7 +449,13 @@ void main() {
       expect(find.byKey(const ValueKey(FaceStyle.catIllust)), findsOneWidget);
       expect(find.byType(IllustratedFaceView), findsOneWidget);
 
-      // 3. oneesanIllust + petting check
+      // 3. oneesanRive
+      await tester.tap(find.byTooltip('顔デザイン切替'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey(FaceStyle.oneesanRive)), findsOneWidget);
+      expect(find.byType(OneesanFaceView), findsOneWidget);
+
+      // 4. oneesanIllust + petting check
       await tester.tap(find.byTooltip('顔デザイン切替'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(
@@ -411,19 +472,19 @@ void main() {
       expect(find.textContaining('なでなでありがとう'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 1700));
 
-      // 4. dogRive
+      // 5. dogRive
       await tester.tap(find.byTooltip('顔デザイン切替'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey(FaceStyle.dogRive)), findsOneWidget);
       expect(find.byType(DogFaceView), findsOneWidget);
 
-      // 5. dogIllust
+      // 6. dogIllust
       await tester.tap(find.byTooltip('顔デザイン切替'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey(FaceStyle.dogIllust)), findsOneWidget);
       expect(find.byType(IllustratedFaceView), findsOneWidget);
 
-      // 6. kaomojiRive + kaomoji petting banner
+      // 7. kaomojiRive + kaomoji petting banner
       await tester.tap(find.byTooltip('顔デザイン切替'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey(FaceStyle.kaomojiRive)), findsOneWidget);

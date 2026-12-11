@@ -9,6 +9,7 @@ class const KawaiiCatFaceView({
   required final RobotMood mood,
   final double gazeX = 0.5,
   final double gazeY = 0.5,
+  final double speechLevel = 0,
   final bool isBeingPetted = false,
   final Offset? petFocalPoint,
   super.key,
@@ -21,6 +22,7 @@ class const KawaiiCatFaceView({
         mood: mood,
         gazeX: gazeX,
         gazeY: gazeY,
+        speechLevel: speechLevel,
         isBeingPetted: isBeingPetted,
         petFocalPoint: petFocalPoint,
       ),
@@ -33,6 +35,7 @@ class _KawaiiCatFacePainter({
   required final RobotMood mood,
   required final double gazeX,
   required final double gazeY,
+  required final double speechLevel,
   required final bool isBeingPetted,
   required final Offset? petFocalPoint,
 }) extends CustomPainter {
@@ -51,17 +54,24 @@ class _KawaiiCatFacePainter({
     );
 
     final isHappy = mood == RobotMood.happy || isBeingPetted;
-    final isSpeaking = mood == RobotMood.speaking;
+    final isSpeaking = mood == RobotMood.speaking || speechLevel > 0.01;
     final isSleepy = mood == RobotMood.sleepy;
+    final gx = (gazeX.clamp(0.0, 1.0) - 0.5) * 2.0;
+    final gy = (gazeY.clamp(0.0, 1.0) - 0.5) * 2.0;
     final bobSpeed = isHappy ? 3.0 : (isSleepy ? 0.6 : 1.0);
     final bobAmp = isHappy ? minDim * 0.022 : minDim * 0.011;
     final headBob = math.sin(phase * bobSpeed) * bobAmp;
     final wiggleRad = isBeingPetted
         ? math.sin(phase * 5.0) * 0.045
-        : (isHappy ? math.sin(phase * 3.0) * 0.022 : 0.0);
+        : (mood == RobotMood.curious
+              ? 0.09 + math.sin(phase * 1.4) * 0.02
+              : (isHappy ? math.sin(phase * 3.0) * 0.022 : gx * 0.035));
 
     final headRadius = minDim * 0.36;
-    final headCenter = Offset(cx, cy + minDim * 0.055 + headBob);
+    final headCenter = Offset(
+      cx + gx * headRadius * 0.06,
+      cy + minDim * 0.055 + headBob + gy * headRadius * 0.04,
+    );
 
     canvas
       ..save()
@@ -148,12 +158,11 @@ class _KawaiiCatFacePainter({
       t,
       isSleepy: isSleepy,
     );
-    final gx = (gazeX.clamp(0.0, 1.0) - 0.5) * 2.0;
-    final gy = (gazeY.clamp(0.0, 1.0) - 0.5) * 2.0;
+    final faceShift = Offset(gx * headRadius * 0.03, gy * headRadius * 0.02);
     for (final sx in const [-1.0, 1.0]) {
       _drawStarryCatEye(
         canvas,
-        center: Offset(sx * headRadius * 0.42, -headRadius * 0.02),
+        center: faceShift + Offset(sx * headRadius * 0.42, -headRadius * 0.02),
         r: headRadius * 0.21,
         blinkOpen: blinkOpen,
         gx: gx,
@@ -168,6 +177,7 @@ class _KawaiiCatFacePainter({
     _drawCatNoseAndMouth(
       canvas,
       headRadius: headRadius,
+      faceShift: faceShift,
       isHappy: isHappy,
       isSpeaking: isSpeaking,
       isSleepy: isSleepy,
@@ -176,6 +186,14 @@ class _KawaiiCatFacePainter({
 
     canvas.restore();
 
+    drawKawaiiForegroundBokeh(
+      canvas,
+      size,
+      phase: phase,
+      gazeX: gx,
+      gazeY: gy,
+      tint: const Color(0xFFFFD0E8),
+    );
     drawKawaiiMoodEffects(
       canvas,
       size: size,
@@ -375,6 +393,7 @@ class _KawaiiCatFacePainter({
   void _drawCatNoseAndMouth(
     Canvas canvas, {
     required double headRadius,
+    required Offset faceShift,
     required bool isHappy,
     required bool isSpeaking,
     required bool isSleepy,
@@ -382,6 +401,9 @@ class _KawaiiCatFacePainter({
   }) {
     final nw = headRadius * 0.085;
     final ny = headRadius * 0.16;
+    canvas
+      ..save()
+      ..translate(faceShift.dx * 1.25, faceShift.dy * 1.25);
     final nosePath = Path()
       ..moveTo(-nw, ny - nw * 0.4)
       ..lineTo(nw, ny - nw * 0.4)
@@ -397,25 +419,30 @@ class _KawaiiCatFacePainter({
 
     final mouthTopY = headRadius * 0.22;
     if (isSpeaking) {
-      final openH =
-          headRadius * (0.14 + 0.08 * (0.5 + 0.5 * math.sin(phase * 6.0)));
+      final level = speechLevel > 0.01
+          ? speechLevel.clamp(0.0, 1.0)
+          : 0.5 + 0.5 * math.sin(phase * 6.0);
+      final openH = headRadius * (0.10 + 0.14 * level);
       final mouthRect = Rect.fromCenter(
         center: Offset(0, mouthTopY + headRadius * 0.12),
-        width: headRadius * 0.24,
+        width: headRadius * (0.20 + 0.06 * level),
         height: openH,
       );
       canvas
         ..drawOval(mouthRect, Paint()..color = const Color(0xFFFF6D9D))
-        ..drawOval(mouthRect, stroke);
+        ..drawOval(mouthRect, stroke)
+        ..restore();
       return;
     }
 
     if (isSleepy) {
-      canvas.drawCircle(
-        Offset(0, mouthTopY + headRadius * 0.12),
-        headRadius * 0.055,
-        stroke,
-      );
+      canvas
+        ..drawCircle(
+          Offset(0, mouthTopY + headRadius * 0.12),
+          headRadius * 0.055,
+          stroke,
+        )
+        ..restore();
       return;
     }
 
@@ -445,6 +472,7 @@ class _KawaiiCatFacePainter({
       );
       canvas.drawOval(tongueRect, Paint()..color = const Color(0xFFFF7AA8));
     }
+    canvas.restore();
   }
 
   @override
@@ -453,6 +481,7 @@ class _KawaiiCatFacePainter({
         mood != oldDelegate.mood ||
         gazeX != oldDelegate.gazeX ||
         gazeY != oldDelegate.gazeY ||
+        speechLevel != oldDelegate.speechLevel ||
         isBeingPetted != oldDelegate.isBeingPetted ||
         petFocalPoint != oldDelegate.petFocalPoint;
   }

@@ -36,7 +36,7 @@ _※画像は AI 生成による完成イメージです_
 ```
 
 1. **普段のふれあい・会話（画面＝前）**:
-   - 画面いっぱいのキャラクターは Rive ベクターと高精細イラスト差分の **6 スタイル**（**ねこ Rive / ねこ イラスト**「みぃちゃん」、**お姉さん イラスト**「ここねお姉さん」、**犬 Rive / 犬 イラスト**、**顔文字 Rive** `(　´･‿･｀)`）をワンタップ＆設定画面から比較・切替でき、Gemini 出力音声 RMS に連動してリアルタイムに口パク・視線追従・なでなでハート反応・おひるね表示を行います。
+   - 画面いっぱいのキャラクターは 2.5D 多層パララックス・4段リップシンク・全 7 感情対応の Rive ベクターと高精細イラスト差分の **7 スタイル**（**ねこ Rive / ねこ イラスト**「みぃちゃん」、**お姉さん Rive / お姉さん イラスト**「ここねお姉さん」、**犬 Rive / 犬 イラスト**「エレクトロパップ」、**顔文字 Rive** `(　´･‿･｀)`）をワンタップ＆設定画面から比較・切替でき、60/120Hz スプリング補間（マイクロサッケード・高速立ち上がりリップシンク）でリアルタイムに口パク・視線追従・なでなでハート反応・おひるね表示を行います。
 2. **探索・空間スキャン（背面＝高性能リアアイ）**:
    - 広い部屋の見渡しや ARKit SLAM を使った探索をしたい時だけ、内蔵ジャイロ（`CoreMotion`）制御で **クルッと 180° ターン** して背面 12MP 超広角カメラ（0.5x / 120°）を前に向けて走り、目的を達成したらまたクルッと振り返って報告します。
 3. **15〜20° の両得傾斜角**:
@@ -72,8 +72,8 @@ _※画像は AI 生成による完成イメージです_
 ```text
 ai-bot/
 ├── README.md                    ← このファイル
-├── app/                         ← iPhone 11 / 12 Pro 用 Flutter (iOS) アプリ（Rive / イラスト 6 顔表現 + CoreHaptics + サーマル制御 + ARKit LiDAR SLAM/A* + 2x望遠 + ビジョンモニター + Gemini Live API + BLE）
-├── rive/                        ← Rive CLI (RML) 顔アニメーションソース (`kaomoji_face`, `cat_face`, `dog_face`)
+├── app/                         ← iPhone 11 / 12 Pro 用 Flutter (iOS) アプリ（2.5D 多層 Rive / イラスト 7 顔表現 + CoreHaptics + サーマル制御 + ARKit LiDAR SLAM/A* + 2x望遠 + ビジョンモニター + Gemini Live API + BLE）
+├── rive/                        ← Rive CLI (RML) 顔アニメーションソース (`cat_face`, `oneesan_face`, `dog_face`, `kaomoji_face`)
 ├── docs/
 │   ├── getting_started_guide.md ← 部品調達〜完成までのステップバイステップガイド 👈 まずはこちら！
 │   ├── architecture.md          ← システム全体・BLEプロトコル・Flutter/Gemini・筐体設計書
@@ -104,7 +104,7 @@ ai-bot/
 - [**トラブルシューティング**](docs/troubleshooting.md) — Brownout・BLE切断・ToF・発熱・Gemini Live API の解決策
 - [**システム設計・アーキテクチャ**](docs/architecture.md) — BLE バイナリプロトコル・`AVCaptureMultiCamSession`・Gemini Live API 設計
 - [**ESP32 ファームウェア (`ai_bot.ino`)**](firmware/ai_bot/ai_bot.ino) — BLE 制御・500ms ウォッチドッグ・150mm ToF 衝突ガード・シリアルテスト対応
-- [**iPhone 11 / 12 Pro 用 Flutter アプリ (`app/`)**](app/README.md) — Rive / イラスト 6 顔表現・RMS リップシンク・Gemini 3.8 Live・デモモード搭載
+- [**iPhone 11 / 12 Pro 用 Flutter アプリ (`app/`)**](app/README.md) — 2.5D 多層 Rive / イラスト 7 顔表現・RMS リップシンク・Gemini 3.8 Live・デモモード搭載
 
 ---
 

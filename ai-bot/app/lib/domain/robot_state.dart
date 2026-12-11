@@ -7,6 +7,7 @@ import 'package:ai_bot_app/domain/thermal_policy.dart';
 enum FaceStyle() {
   catRive,
   catIllust,
+  oneesanRive,
   oneesanIllust,
   dogRive,
   dogIllust,
@@ -15,6 +16,7 @@ enum FaceStyle() {
   String get displayLabel => switch (this) {
     FaceStyle.catRive => 'ねこ (Rive)',
     FaceStyle.catIllust => 'ねこ (イラスト)',
+    FaceStyle.oneesanRive => 'お姉さん (Rive)',
     FaceStyle.oneesanIllust => 'お姉さん (イラスト)',
     FaceStyle.dogRive => '犬 (Rive)',
     FaceStyle.dogIllust => '犬 (イラスト)',
@@ -22,19 +24,24 @@ enum FaceStyle() {
   };
 
   bool get isRive => switch (this) {
-    FaceStyle.catRive || FaceStyle.dogRive || FaceStyle.kaomojiRive => true,
+    FaceStyle.catRive ||
+    FaceStyle.oneesanRive ||
+    FaceStyle.dogRive ||
+    FaceStyle.kaomojiRive => true,
     FaceStyle.catIllust ||
     FaceStyle.oneesanIllust ||
     FaceStyle.dogIllust => false,
   };
 
   bool get isCat => this == FaceStyle.catRive || this == FaceStyle.catIllust;
-  bool get isOneesan => this == FaceStyle.oneesanIllust;
+  bool get isOneesan =>
+      this == FaceStyle.oneesanRive || this == FaceStyle.oneesanIllust;
   bool get isDog => this == FaceStyle.dogRive || this == FaceStyle.dogIllust;
   bool get isKaomoji => this == FaceStyle.kaomojiRive;
 
   CharacterProfile get profile => switch (this) {
     FaceStyle.catRive || FaceStyle.catIllust => CharacterProfile.cat,
+    FaceStyle.oneesanRive ||
     FaceStyle.oneesanIllust => CharacterProfile.oneesan,
     FaceStyle.dogRive || FaceStyle.dogIllust => CharacterProfile.dog,
     FaceStyle.kaomojiRive => CharacterProfile.kaomoji,

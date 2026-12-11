@@ -59,6 +59,7 @@ void main() {
         final expectedByStyle = <FaceStyle, (String voice, String keyword)>{
           FaceStyle.catRive: ('Leda', 'みぃちゃん'),
           FaceStyle.catIllust: ('Leda', '〜にゃん'),
+          FaceStyle.oneesanRive: ('Achernar', 'ここねお姉さん'),
           FaceStyle.oneesanIllust: ('Achernar', 'ここねお姉さん'),
           FaceStyle.dogRive: ('Puck', 'エレクトロパップ'),
           FaceStyle.dogIllust: ('Puck', '〜だワン'),

@@ -10,6 +10,7 @@ import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
 import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/oneesan_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/rive_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/spatial_map_overlay.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -85,6 +86,7 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                   mood: ui.mood,
                   gazeX: gazeX,
                   gazeY: gazeY,
+                  speechLevel: ui.speechLevel,
                   isBeingPetted: ui.isBeingPetted,
                   petFocalPoint: _petFocalPoint,
                 ),
@@ -97,6 +99,22 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                 speechLevel: ui.speechLevel,
                 isBeingPetted: ui.isBeingPetted,
                 petFocalPoint: _petFocalPoint,
+              ),
+              FaceStyle.oneesanRive => RiveFaceView(
+                key: const ValueKey(FaceStyle.oneesanRive),
+                assetPath: 'assets/rive/oneesan_face.riv',
+                mood: ui.mood,
+                gazeOffset: gazeOffset,
+                speechLevel: ui.speechLevel,
+                isBeingPetted: ui.isBeingPetted,
+                fallbackBuilder: (_) => OneesanFaceView(
+                  mood: ui.mood,
+                  gazeX: gazeX,
+                  gazeY: gazeY,
+                  speechLevel: ui.speechLevel,
+                  isBeingPetted: ui.isBeingPetted,
+                  petFocalPoint: _petFocalPoint,
+                ),
               ),
               FaceStyle.oneesanIllust => IllustratedFaceView(
                 key: const ValueKey(FaceStyle.oneesanIllust),
@@ -118,6 +136,9 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                   mood: ui.mood,
                   gazeX: gazeX,
                   gazeY: gazeY,
+                  speechLevel: ui.speechLevel,
+                  isBeingPetted: ui.isBeingPetted,
+                  petFocalPoint: _petFocalPoint,
                 ),
               ),
               FaceStyle.dogIllust => IllustratedFaceView(
@@ -140,6 +161,8 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                   mood: ui.mood,
                   gazeX: gazeX,
                   gazeY: gazeY,
+                  speechLevel: ui.speechLevel,
+                  isBeingPetted: ui.isBeingPetted,
                 ),
               ),
             },
@@ -335,6 +358,7 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                     child: Icon(switch (ui.settings.faceStyle) {
                       FaceStyle.catRive => Icons.auto_awesome,
                       FaceStyle.catIllust => Icons.image,
+                      FaceStyle.oneesanRive => Icons.face_retouching_natural,
                       FaceStyle.oneesanIllust => Icons.face_3,
                       FaceStyle.dogRive => Icons.pets,
                       FaceStyle.dogIllust => Icons.photo_camera_front,

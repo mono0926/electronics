@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rive/rive.dart' as rive;
 
 /// Rive `.riv` アセットと統一 `BotFace` ViewModel を使って表情を描画するビュー。
 ///
-/// テスト環境やネイティブ未初期化時など読み込み不能時は [fallbackBuilder] へ切り替える。
+/// 60/120Hz のフレームレート非依存スプリング補間（視線・マイクロサッケード・
+/// 高速立ち上がりリップシンク）を備え、テスト環境等では [fallbackBuilder] へ切り替える。
 class const RiveFaceView({
   super.key,
   required final String assetPath,
@@ -24,7 +26,8 @@ class const RiveFaceView({
 class _RiveFaceViewState()
     extends State<RiveFaceView>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _demoSpeakController;
+  final math.Random _rng = math.Random(42);
+  late final Ticker _ticker;
   rive.File? _file;
   rive.RiveWidgetController? _controller;
   rive.ViewModelInstance? _vmi;
@@ -36,19 +39,35 @@ class _RiveFaceViewState()
 
   int _loadGeneration = 0;
   bool _loadFailed = false;
+  Duration _lastElapsed = Duration.zero;
+  double _elapsedSec = 0;
+  double _nextSaccadeSec = 2.4;
+  double _saccadeX = 0;
+  double _saccadeY = 0;
+  double _smoothGazeX = 0;
+  double _smoothGazeY = 0;
+  double _smoothMouthOpen = 0;
 
   @override
   void initState() {
     super.initState();
-    _demoSpeakController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 520),
-    )..addListener(_syncMouthOpen);
-    _syncDemoSpeakAnimation();
+    _ticker = createTicker(_onTick);
     if (rive.RiveNative.isInitialized) {
       unawaited(_loadRiveFile(widget.assetPath));
     } else {
       _loadFailed = true;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    if (tickerEnabled && !_ticker.isActive) {
+      _lastElapsed = Duration.zero;
+      _ticker.start();
+    } else if (!tickerEnabled && _ticker.isActive) {
+      _ticker.stop();
     }
   }
 
@@ -62,9 +81,8 @@ class _RiveFaceViewState()
         setState(() => _loadFailed = true);
       }
     } else {
-      _syncAllProperties();
+      _syncDiscreteProperties();
     }
-    _syncDemoSpeakAnimation();
   }
 
   Future<void> _loadRiveFile(String assetPath) async {
@@ -112,7 +130,9 @@ class _RiveFaceViewState()
       _moodProp = vmi.number('mood');
       _isPettedProp = vmi.boolean('isPetted');
 
-      _syncAllProperties();
+      _seedInitialContinuousState();
+      _syncDiscreteProperties();
+      _pushContinuousProperties();
       setState(() => _loadFailed = false);
     } on Object catch (_) {
       vmi?.dispose();
@@ -125,50 +145,88 @@ class _RiveFaceViewState()
     }
   }
 
-  void _syncDemoSpeakAnimation() {
-    final needsDemoWave =
-        widget.mood == RobotMood.speaking && widget.speechLevel <= 0.01;
-    if (needsDemoWave) {
-      if (!_demoSpeakController.isAnimating) {
-        _demoSpeakController.repeat();
-      }
-    } else if (_demoSpeakController.isAnimating) {
-      _demoSpeakController.stop();
-    }
+  void _seedInitialContinuousState() {
+    final targetGaze = _computeTargetGaze();
+    _smoothGazeX = targetGaze.dx;
+    _smoothGazeY = targetGaze.dy;
+    _smoothMouthOpen = _computeTargetMouthOpen();
   }
 
-  void _syncAllProperties() {
-    _gazeXProp?.value = widget.gazeOffset.dx.clamp(-1.0, 1.0);
-    _gazeYProp?.value = widget.gazeOffset.dy.clamp(-1.0, 1.0);
+  void _onTick(Duration elapsed) {
+    final rawDt = _lastElapsed == Duration.zero
+        ? 1 / 60
+        : (elapsed - _lastElapsed).inMicroseconds / 1000000.0;
+    _lastElapsed = elapsed;
+    final dt = rawDt.clamp(0.0, 0.05);
+    _elapsedSec += dt;
+
+    if (widget.gazeOffset.distance <= 0.01 &&
+        widget.mood != RobotMood.sleepy &&
+        _elapsedSec >= _nextSaccadeSec) {
+      _nextSaccadeSec = _elapsedSec + 2.2 + _rng.nextDouble() * 1.8;
+      _saccadeX = (_rng.nextDouble() * 2 - 1) * 0.14;
+      _saccadeY = (_rng.nextDouble() * 2 - 1) * 0.08;
+    }
+
+    final targetGaze = _computeTargetGaze();
+    final gazeAlpha = 1.0 - math.exp(-dt * 14.0);
+    _smoothGazeX += (targetGaze.dx - _smoothGazeX) * gazeAlpha;
+    _smoothGazeY += (targetGaze.dy - _smoothGazeY) * gazeAlpha;
+
+    final targetMouth = _computeTargetMouthOpen();
+    final mouthRate = targetMouth > _smoothMouthOpen ? 32.0 : 11.0;
+    final mouthAlpha = 1.0 - math.exp(-dt * mouthRate);
+    _smoothMouthOpen += (targetMouth - _smoothMouthOpen) * mouthAlpha;
+
+    _pushContinuousProperties();
+  }
+
+  Offset _computeTargetGaze() {
+    if (widget.gazeOffset.distance > 0.01) {
+      return Offset(
+        widget.gazeOffset.dx.clamp(-1.0, 1.0),
+        widget.gazeOffset.dy.clamp(-1.0, 1.0),
+      );
+    }
+    if (widget.mood == RobotMood.sleepy) {
+      return const Offset(0, 0.18);
+    }
+    return Offset(_saccadeX, _saccadeY);
+  }
+
+  double _computeTargetMouthOpen() {
+    if (widget.speechLevel > 0.01) {
+      return widget.speechLevel.clamp(0.0, 1.0) * 100.0;
+    }
+    if (widget.mood == RobotMood.speaking) {
+      final syllable =
+          0.5 +
+          0.35 * math.sin(_elapsedSec * 12.6) +
+          0.15 * math.sin(_elapsedSec * 23.1);
+      return 22.0 + 58.0 * syllable.clamp(0.0, 1.0);
+    }
+    return 0;
+  }
+
+  void _syncDiscreteProperties() {
     _moodProp?.value = _moodCode(widget.mood);
     _isPettedProp?.value = widget.isBeingPetted;
-    _syncMouthOpen();
   }
 
-  void _syncMouthOpen() {
-    final prop = _mouthOpenProp;
-    if (prop == null) {
-      return;
-    }
-    if (widget.speechLevel > 0.01) {
-      prop.value = widget.speechLevel.clamp(0.0, 1.0) * 100.0;
-    } else if (widget.mood == RobotMood.speaking) {
-      final angle = _demoSpeakController.value * 2 * math.pi;
-      final wave = 0.5 + 0.5 * math.sin(angle);
-      prop.value = 25.0 + 53.0 * wave;
-    } else {
-      prop.value = 0.0;
-    }
+  void _pushContinuousProperties() {
+    _gazeXProp?.value = _smoothGazeX.clamp(-1.0, 1.0);
+    _gazeYProp?.value = _smoothGazeY.clamp(-1.0, 1.0);
+    _mouthOpenProp?.value = _smoothMouthOpen.clamp(0.0, 100.0);
   }
 
   double _moodCode(RobotMood mood) => switch (mood) {
-    RobotMood.neutral => 0.0,
-    RobotMood.happy => 1.0,
-    RobotMood.curious => 2.0,
-    RobotMood.listening => 3.0,
-    RobotMood.speaking => 4.0,
-    RobotMood.surprised => 5.0,
-    RobotMood.sleepy => 6.0,
+    RobotMood.neutral => 0,
+    RobotMood.happy => 1,
+    RobotMood.curious => 2,
+    RobotMood.listening => 3,
+    RobotMood.speaking => 4,
+    RobotMood.surprised => 5,
+    RobotMood.sleepy => 6,
   };
 
   void _disposeRiveResources() {
@@ -193,7 +251,7 @@ class _RiveFaceViewState()
   @override
   void dispose() {
     _loadGeneration++;
-    _demoSpeakController.dispose();
+    _ticker.dispose();
     _disposeRiveResources();
     super.dispose();
   }

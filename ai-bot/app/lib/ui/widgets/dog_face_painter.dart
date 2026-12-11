@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/ui/widgets/kawaii_face_common.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 添付犬イラストの世界観を 60fps アニメーションで描画する犬フェイスウィジェット。
@@ -8,224 +9,304 @@ class const DogFaceView({
   required final RobotMood mood,
   required final double gazeX,
   required final double gazeY,
+  final double speechLevel = 0,
+  final bool isBeingPetted = false,
+  final Offset? petFocalPoint,
   super.key,
-}) extends StatefulWidget {
-  @override
-  State<DogFaceView> createState() => _DogFaceViewState();
-}
-
-class _DogFaceViewState()
-    extends State<DogFaceView>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3600),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
+}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = _controller.value;
-        // 3.6秒周期の自然な瞬き (0.88..0.95 で閉じる)
-        var blink = 0.0;
-        if (widget.mood == RobotMood.sleepy) {
-          blink = 0.85;
-        } else if (t > 0.88 && t < 0.96) {
-          final p = (t - 0.88) / 0.08;
-          blink = math.sin(p * math.pi);
-        }
-
-        final talkWave = widget.mood == RobotMood.speaking
-            ? (math.sin(t * math.pi * 16) + 1) * 0.5
-            : 0.0;
-
-        final headBob =
-            math.sin(t * math.pi * 2) *
-            (widget.mood == RobotMood.happy ? 8.0 : 3.0);
-
-        return CustomPaint(
-          painter: _DogFacePainter(
-            mood: widget.mood,
-            gazeX: widget.gazeX,
-            gazeY: widget.gazeY,
-            blink: blink,
-            talkWave: talkWave,
-            headBob: headBob,
-          ),
-          child: const SizedBox.expand(),
-        );
-      },
+    return KawaiiAnimatedFaceCanvas(
+      painterBuilder: (t) => _DogFacePainter(
+        t: t,
+        mood: mood,
+        gazeX: gazeX,
+        gazeY: gazeY,
+        speechLevel: speechLevel,
+        isBeingPetted: isBeingPetted,
+        petFocalPoint: petFocalPoint,
+      ),
     );
   }
 }
 
 class _DogFacePainter({
+  required final double t,
   required final RobotMood mood,
   required final double gazeX,
   required final double gazeY,
-  required final double blink,
-  required final double talkWave,
-  required final double headBob,
+  required final double speechLevel,
+  required final bool isBeingPetted,
+  required final Offset? petFocalPoint,
 }) extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    // 水彩風の柔らかなターコイズ〜ミント背景
-    final bgPaint = Paint()
-      ..shader = const RadialGradient(
-        center: Alignment(0.1, -0.15),
-        radius: 1.1,
-        colors: [
-          Color(0xFFC5EFE6),
-          Color(0xFF7FD5CC),
-          Color(0xFF4BB6AE),
-        ],
-      ).createShader(rect);
-    canvas
-      ..drawRect(rect, bgPaint)
-      // やわらかい水彩にじみ円
-      ..drawCircle(
-        Offset(size.width * 0.18, size.height * 0.25),
-        size.height * 0.35,
-        Paint()..color = const Color(0x28FFFDF0),
-      )
-      ..drawCircle(
-        Offset(size.width * 0.84, size.height * 0.72),
-        size.height * 0.38,
-        Paint()..color = const Color(0x222A8E89),
-      );
+    final minDim = math.min(size.width, size.height);
+    final phase = t * 2 * math.pi;
 
-    final cx = size.width * 0.5;
-    final cy = size.height * 0.52 + headBob;
+    drawKawaiiSparkleBackground(
+      canvas,
+      size,
+      minDim,
+      phase,
+      gradientColors: const [
+        Color(0xFFE7F8EF),
+        Color(0xFFFFFAED),
+        Color(0xFFEBF4FF),
+      ],
+    );
+
+    final isHappy = mood == RobotMood.happy || isBeingPetted;
+    final isSleepy = mood == RobotMood.sleepy;
+    final isSpeaking = mood == RobotMood.speaking || speechLevel > 0.01;
+    final gx = (gazeX.clamp(0.0, 1.0) - 0.5) * 2.0;
+    final gy = (gazeY.clamp(0.0, 1.0) - 0.5) * 2.0;
+    final headBob =
+        math.sin(phase) * (isHappy ? minDim * 0.022 : minDim * 0.010);
+    final headTilt = switch (mood) {
+      RobotMood.curious => 0.09 + math.sin(phase * 1.4) * 0.02,
+      RobotMood.sleepy => -0.04 + math.sin(phase) * 0.015,
+      _ => isBeingPetted ? math.sin(phase * 5.0) * 0.04 : gx * 0.035,
+    };
+
     final unit = math.min(size.width * 0.56, size.height * 0.88);
+    final headCenter = Offset(
+      size.width * 0.5 + gx * unit * 0.045,
+      size.height * 0.50 + headBob + gy * unit * 0.03,
+    );
 
-    // 赤い首輪チラ見せ (LOVE 風アクセント)
-    final collarRect = Rect.fromCenter(
-      center: Offset(cx, cy + unit * 0.44),
-      width: unit * 0.52,
-      height: unit * 0.14,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(collarRect, Radius.circular(unit * 0.07)),
-      Paint()..color = const Color(0xFFC62828),
-    );
+    canvas
+      ..save()
+      ..translate(headCenter.dx, headCenter.dy)
+      ..rotate(headTilt);
+
+    // しっぽ・首輪・鈴（逆視差）
+    _drawTailAndCollar(canvas, unit, gx, gy, phase, isHappy);
 
     // 垂れ耳 (左右)
-    final earPaint = Paint()..color = const Color(0xFFEDD5AA);
+    final earPaint = Paint()..color = const Color(0xFFCE894B);
+    final earStroke = Paint()
+      ..color = const Color(0xFF6E3D1C)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
     final earTilt = mood == RobotMood.curious || mood == RobotMood.listening
-        ? 0.08
-        : 0.0;
-    _drawEar(
-      canvas,
-      cx - unit * 0.36,
-      cy - unit * 0.08,
-      unit,
-      -1,
-      earTilt,
-      earPaint,
-    );
-    _drawEar(
-      canvas,
-      cx + unit * 0.36,
-      cy - unit * 0.08,
-      unit,
-      1,
-      -earTilt,
-      earPaint,
-    );
-
-    // 顔ベース (優しいクリーム色)
-    final facePath = Path()
-      ..addOval(
-        Rect.fromCenter(
-          center: Offset(cx, cy - unit * 0.04),
-          width: unit * 0.74,
-          height: unit * 0.78,
-        ),
+        ? 0.09
+        : (isHappy ? math.sin(phase * 4.0) * 0.06 : 0.0);
+    for (final sx in const [-1.0, 1.0]) {
+      _drawEar(
+        canvas,
+        sx * unit * 0.36 - gx * unit * 0.02,
+        -unit * 0.08 - gy * unit * 0.01,
+        unit,
+        sx.toInt(),
+        -sx * earTilt,
+        earPaint,
+        earStroke,
       );
-    canvas
-      ..drawPath(facePath, Paint()..color = const Color(0xFFFFFCEB))
-      ..drawPath(
-        facePath,
-        Paint()
-          ..color = const Color(0x33BFA882)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0,
-      )
-      // マズル (丸みのある鼻周り)
-      ..drawOval(
-        Rect.fromCenter(
-          center: Offset(cx, cy + unit * 0.16),
-          width: unit * 0.44,
-          height: unit * 0.36,
-        ),
-        Paint()..color = const Color(0xFFFFFCEB),
-      );
-
-    // ほっぺ
-    if (mood == RobotMood.happy || mood == RobotMood.speaking) {
-      final blush = Paint()..color = const Color(0x45FF8A80);
-      canvas
-        ..drawOval(
-          Rect.fromCenter(
-            center: Offset(cx - unit * 0.22, cy + unit * 0.08),
-            width: unit * 0.11,
-            height: unit * 0.06,
-          ),
-          blush,
-        )
-        ..drawOval(
-          Rect.fromCenter(
-            center: Offset(cx + unit * 0.22, cy + unit * 0.08),
-            width: unit * 0.11,
-            height: unit * 0.06,
-          ),
-          blush,
-        );
     }
 
-    // 瞳 (顔位置追従)
-    final lookDx = (gazeX - 0.5).clamp(-0.5, 0.5) * unit * 0.06;
-    final lookDy = (gazeY - 0.5).clamp(-0.5, 0.5) * unit * 0.04;
-    _drawEye(canvas, cx - unit * 0.16, cy - unit * 0.08, unit, lookDx, lookDy);
-    _drawEye(canvas, cx + unit * 0.16, cy - unit * 0.08, unit, lookDx, lookDy);
+    // 顔ベース
+    final faceRect = Rect.fromCenter(
+      center: Offset(0, -unit * 0.04),
+      width: unit * 0.74,
+      height: unit * 0.72,
+    );
+    canvas
+      ..drawOval(
+        faceRect.shift(Offset(0, unit * 0.04)),
+        Paint()
+          ..color = const Color(0x44C8A070)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14),
+      )
+      ..drawOval(
+        faceRect,
+        Paint()
+          ..shader = const RadialGradient(
+            center: Alignment(0, -0.25),
+            radius: 0.9,
+            colors: [
+              Color(0xFFFFFAED),
+              Color(0xFFFFE7C3),
+              Color(0xFFF3C48A),
+            ],
+          ).createShader(faceRect),
+      )
+      ..drawOval(
+        faceRect,
+        Paint()
+          ..color = const Color(0xFF6E3D1C)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5,
+      );
 
-    // 鼻 (つやつや黒丸＋ハイライト)
-    final noseCenter = Offset(cx, cy + unit * 0.11);
+    // ほっぺ＆キャラメルまろ眉
+    final featureShift = Offset(gx * unit * 0.022, gy * unit * 0.015);
+    _drawBrowsAndBlush(canvas, unit, featureShift, isHappy, isSpeaking);
+
+    // 瞳
+    final blinkOpen = kawaiiBlinkOpenness(t, isSleepy: isSleepy);
+    for (final sx in const [-1.0, 1.0]) {
+      _drawEye(
+        canvas,
+        featureShift.dx + sx * unit * 0.16,
+        featureShift.dy - unit * 0.08,
+        unit,
+        gx * unit * 0.03,
+        gy * unit * 0.02,
+        blinkOpen,
+        isHappy,
+        isSleepy,
+        phase,
+      );
+    }
+
+    // マズル・鼻・口（最前景パララックス）
+    final muzzleShift = Offset(gx * unit * 0.036, gy * unit * 0.022);
+    canvas
+      ..save()
+      ..translate(muzzleShift.dx, muzzleShift.dy)
+      ..drawOval(
+        Rect.fromCenter(
+          center: Offset(0, unit * 0.12),
+          width: unit * 0.30,
+          height: unit * 0.22,
+        ),
+        Paint()..color = const Color(0xEEFFFDF7),
+      );
+    final noseCenter = Offset(0, unit * 0.07);
     canvas
       ..drawOval(
         Rect.fromCenter(
           center: noseCenter,
-          width: unit * 0.15,
-          height: unit * 0.105,
+          width: unit * 0.13,
+          height: unit * 0.09,
         ),
-        Paint()..color = const Color(0xFF1D1A16),
+        Paint()..color = const Color(0xFF2B140A),
       )
       ..drawOval(
         Rect.fromCenter(
-          center: noseCenter + Offset(-unit * 0.03, -unit * 0.022),
-          width: unit * 0.036,
-          height: unit * 0.022,
+          center: noseCenter + Offset(-unit * 0.024, -unit * 0.018),
+          width: unit * 0.034,
+          height: unit * 0.020,
         ),
         Paint()..color = Colors.white,
       );
+    _drawMouth(canvas, 0, unit * 0.115, unit, isHappy, isSpeaking, phase);
+    canvas
+      ..restore()
+      ..restore();
 
-    // 口 (ω ＋ 笑顔 / 発話アニメーション)
-    _drawMouth(canvas, cx, cy + unit * 0.165, unit);
+    drawKawaiiForegroundBokeh(
+      canvas,
+      size,
+      phase: phase,
+      gazeX: gx,
+      gazeY: gy,
+      tint: const Color(0xFFBDE8D8),
+    );
+    drawKawaiiMoodEffects(
+      canvas,
+      size: size,
+      t: t,
+      phase: phase,
+      headCenter: headCenter,
+      headRadius: unit * 0.36,
+      mood: mood,
+      isBeingPetted: isBeingPetted,
+      petFocalPoint: petFocalPoint,
+    );
+  }
+
+  void _drawTailAndCollar(
+    Canvas canvas,
+    double unit,
+    double gx,
+    double gy,
+    double phase,
+    bool isHappy,
+  ) {
+    final wag = math.sin(phase * (isHappy ? 5.0 : 1.5)) * 0.22;
+    canvas
+      ..save()
+      ..translate(
+        unit * 0.24 - gx * unit * 0.03,
+        unit * 0.42 - gy * unit * 0.02,
+      )
+      ..rotate(0.45 + wag);
+    final tailRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, -unit * 0.14, unit * 0.09, unit * 0.22),
+      Radius.circular(unit * 0.045),
+    );
+    canvas
+      ..drawRRect(tailRect, Paint()..color = const Color(0xFFF3C48A))
+      ..restore();
+
+    final collarRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(-gx * unit * 0.015, unit * 0.34 - gy * unit * 0.01),
+        width: unit * 0.44,
+        height: unit * 0.11,
+      ),
+      Radius.circular(unit * 0.055),
+    );
+    final bellCenter = Offset(
+      -gx * unit * 0.015,
+      unit * 0.39 - gy * unit * 0.01,
+    );
+    canvas
+      ..drawRRect(collarRect, Paint()..color = const Color(0xFFE63956))
+      ..drawCircle(
+        bellCenter,
+        unit * 0.05,
+        Paint()..color = const Color(0xFFFFD54A),
+      )
+      ..drawCircle(
+        bellCenter,
+        unit * 0.05,
+        Paint()
+          ..color = const Color(0xFF9C6914)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+  }
+
+  void _drawBrowsAndBlush(
+    Canvas canvas,
+    double unit,
+    Offset shift,
+    bool isHappy,
+    bool isSpeaking,
+  ) {
+    for (final sx in const [-1.0, 1.0]) {
+      canvas
+        ..save()
+        ..translate(shift.dx + sx * unit * 0.16, shift.dy - unit * 0.19)
+        ..rotate(-sx * 0.16)
+        ..drawOval(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: unit * 0.09,
+            height: unit * 0.048,
+          ),
+          Paint()..color = const Color(0xFFC98A4B),
+        )
+        ..restore();
+    }
+
+    final blushAlpha = isHappy ? 0.65 : (isSpeaking ? 0.55 : 0.38);
+    final blush = Paint()
+      ..color = const Color(0xFFFF7A8A).withValues(alpha: blushAlpha)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
+    for (final sx in const [-1.0, 1.0]) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: shift + Offset(sx * unit * 0.23, unit * 0.07),
+          width: unit * 0.14,
+          height: unit * 0.08,
+        ),
+        blush,
+      );
+    }
   }
 
   void _drawEar(
@@ -236,21 +317,23 @@ class _DogFacePainter({
     int side,
     double extraRot,
     Paint paint,
+    Paint stroke,
   ) {
     canvas
       ..save()
       ..translate(x, y)
-      ..rotate(side * -0.18 + extraRot);
-    final rect = Rect.fromCenter(
-      center: Offset(side * unit * 0.04, unit * 0.14),
-      width: unit * 0.24,
-      height: unit * 0.52,
+      ..rotate(side * -0.22 + extraRot);
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(side * unit * 0.04, unit * 0.14),
+        width: unit * 0.22,
+        height: unit * 0.44,
+      ),
+      Radius.circular(unit * 0.11),
     );
     canvas
-      ..drawRRect(
-        RRect.fromRectAndRadius(rect, Radius.circular(unit * 0.12)),
-        paint,
-      )
+      ..drawRRect(rrect, paint)
+      ..drawRRect(rrect, stroke)
       ..restore();
   }
 
@@ -261,129 +344,146 @@ class _DogFacePainter({
     double unit,
     double lookDx,
     double lookDy,
+    double blinkOpen,
+    bool isHappy,
+    bool isSleepy,
+    double phase,
   ) {
-    final eyeR = unit * 0.072;
-    if (mood == RobotMood.happy && blink < 0.2) {
-      // にっこりアーチ目
-      final arcPaint = Paint()
-        ..color = const Color(0xFF4E2A0E)
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = unit * 0.024;
+    final eyeR = unit * 0.078;
+    if (isHappy && blinkOpen > 0.4) {
       final path = Path()
-        ..moveTo(x - eyeR, y + eyeR * 0.15)
-        ..quadraticBezierTo(x, y - eyeR * 0.9, x + eyeR, y + eyeR * 0.15);
-      canvas.drawPath(path, arcPaint);
-      return;
-    }
-
-    if (blink > 0.65) {
-      final linePaint = Paint()
-        ..color = const Color(0xFF4E2A0E)
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = unit * 0.022;
-      canvas.drawLine(
-        Offset(x - eyeR, y),
-        Offset(x + eyeR, y),
-        linePaint,
+        ..moveTo(x - eyeR, y + eyeR * 0.16)
+        ..quadraticBezierTo(x, y - eyeR * 0.85, x + eyeR, y + eyeR * 0.16);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = const Color(0xFF4E2A0E)
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = unit * 0.022,
       );
       return;
     }
 
-    final scaleY = (1.0 - blink * 0.85).clamp(0.15, 1.0);
-    canvas
-      ..save()
-      ..translate(x, y)
-      ..scale(1, scaleY)
-      // 細い上まぶた線
-      ..drawArc(
-        Rect.fromCenter(
-          center: const Offset(0, -2),
-          width: eyeR * 2.3,
-          height: eyeR * 2.1,
-        ),
-        math.pi * 1.15,
-        math.pi * 0.7,
-        false,
+    if (blinkOpen < 0.25) {
+      final path = Path()
+        ..moveTo(x - eyeR, y)
+        ..quadraticBezierTo(
+          x,
+          y + (isSleepy ? eyeR * 0.35 : eyeR * 0.12),
+          x + eyeR,
+          y,
+        );
+      canvas.drawPath(
+        path,
         Paint()
-          ..color = const Color(0xFF6B4C32)
+          ..color = const Color(0xFF4E2A0E)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0,
-      )
-      // 茶色い虹彩
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = unit * 0.020,
+      );
+      return;
+    }
+
+    final irisCenter = Offset(x + lookDx, y + lookDy);
+    canvas
       ..drawCircle(
-        Offset(lookDx, lookDy),
+        irisCenter,
         eyeR,
-        Paint()..color = const Color(0xFF6A380E),
+        Paint()
+          ..shader = const RadialGradient(
+            center: Alignment(0, -0.3),
+            radius: 0.9,
+            colors: [Color(0xFF30180D), Color(0xFF7A431D), Color(0xFFE09F56)],
+          ).createShader(Rect.fromCircle(center: irisCenter, radius: eyeR)),
       )
-      // 黒目
       ..drawCircle(
-        Offset(lookDx, lookDy),
-        eyeR * 0.56,
-        Paint()..color = const Color(0xFF14110E),
-      )
-      // きらきらハイライト
-      ..drawCircle(
-        Offset(lookDx - eyeR * 0.24, lookDy - eyeR * 0.26),
-        eyeR * 0.22,
+        irisCenter + Offset(-eyeR * 0.28, -eyeR * 0.30),
+        eyeR * 0.28,
         Paint()..color = Colors.white,
-      )
-      ..restore();
+      );
+    drawKawaiiStar(
+      canvas,
+      center: irisCenter + Offset(eyeR * 0.28, -eyeR * 0.18),
+      radius: eyeR * (0.18 + 0.03 * math.sin(phase * 2.5)),
+      color: const Color(0xFFFFF2A6),
+    );
   }
 
-  void _drawMouth(Canvas canvas, double cx, double mouthTopY, double unit) {
+  void _drawMouth(
+    Canvas canvas,
+    double cx,
+    double mouthTopY,
+    double unit,
+    bool isHappy,
+    bool isSpeaking,
+    double phase,
+  ) {
     final linePaint = Paint()
-      ..color = const Color(0xFF4A3B2C)
+      ..color = const Color(0xFF6E3C20)
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = unit * 0.014;
+      ..strokeWidth = unit * 0.015;
+
+    final openRatio = switch (mood) {
+      RobotMood.speaking =>
+        speechLevel > 0.01
+            ? speechLevel.clamp(0.0, 1.0)
+            : 0.35 + ((math.sin(phase * 7.0) + 1.0) * 0.5) * 0.65,
+      RobotMood.happy => 0.72,
+      RobotMood.surprised => 0.9,
+      _ => isSpeaking ? speechLevel.clamp(0.0, 1.0) : 0.0,
+    };
+
+    if (openRatio > 0.08) {
+      final mouthRect = Rect.fromCenter(
+        center: Offset(cx, mouthTopY + unit * 0.085),
+        width: unit * 0.13,
+        height: unit * 0.105 * openRatio,
+      );
+      canvas
+        ..drawOval(mouthRect, Paint()..color = const Color(0xFFB84056))
+        ..drawOval(
+          Rect.fromCenter(
+            center: Offset(cx, mouthTopY + unit * 0.105),
+            width: unit * 0.085,
+            height: unit * 0.06 * openRatio,
+          ),
+          Paint()..color = const Color(0xFFFF8DA3),
+        )
+        ..drawOval(mouthRect, linePaint);
+      return;
+    }
 
     canvas.drawLine(
       Offset(cx, mouthTopY),
-      Offset(cx, mouthTopY + unit * 0.055),
+      Offset(cx, mouthTopY + unit * 0.045),
       linePaint,
     );
-
     final mouthPath = Path()
-      ..moveTo(cx - unit * 0.13, mouthTopY + unit * 0.05)
+      ..moveTo(cx - unit * 0.12, mouthTopY + unit * 0.045)
       ..quadraticBezierTo(
         cx - unit * 0.06,
-        mouthTopY + unit * 0.11,
+        mouthTopY + unit * 0.10,
         cx,
-        mouthTopY + unit * 0.055,
+        mouthTopY + unit * 0.048,
       )
       ..quadraticBezierTo(
         cx + unit * 0.06,
-        mouthTopY + unit * 0.11,
-        cx + unit * 0.13,
-        mouthTopY + unit * 0.05,
+        mouthTopY + unit * 0.10,
+        cx + unit * 0.12,
+        mouthTopY + unit * 0.045,
       );
     canvas.drawPath(mouthPath, linePaint);
-
-    final openRatio = switch (mood) {
-      RobotMood.speaking => 0.35 + talkWave * 0.65,
-      RobotMood.happy => 0.75,
-      RobotMood.surprised => 0.9,
-      _ => 0.0,
-    };
-
-    if (openRatio > 0.05) {
-      final mouthRect = Rect.fromCenter(
-        center: Offset(cx, mouthTopY + unit * 0.115),
-        width: unit * 0.14,
-        height: unit * 0.10 * openRatio,
-      );
-      canvas.drawOval(mouthRect, Paint()..color = const Color(0xFFD85C6A));
-    }
   }
 
   @override
   bool shouldRepaint(covariant _DogFacePainter oldDelegate) =>
+      oldDelegate.t != t ||
       oldDelegate.mood != mood ||
       oldDelegate.gazeX != gazeX ||
       oldDelegate.gazeY != gazeY ||
-      oldDelegate.blink != blink ||
-      oldDelegate.talkWave != talkWave ||
-      oldDelegate.headBob != headBob;
+      oldDelegate.speechLevel != speechLevel ||
+      oldDelegate.isBeingPetted != isBeingPetted ||
+      oldDelegate.petFocalPoint != petFocalPoint;
 }

@@ -177,6 +177,46 @@ void drawKawaiiHeart(
   canvas.drawPath(path, Paint()..color = color);
 }
 
+void drawKawaiiForegroundBokeh(
+  Canvas canvas,
+  Size size, {
+  required double phase,
+  required double gazeX,
+  required double gazeY,
+  required Color tint,
+}) {
+  final minDim = math.min(size.width, size.height);
+  const anchors = [
+    Offset(0.10, 0.24),
+    Offset(0.89, 0.28),
+    Offset(0.16, 0.80),
+    Offset(0.84, 0.78),
+  ];
+  for (var i = 0; i < anchors.length; i++) {
+    final depth = 1.0 + (i % 2) * 0.55;
+    final drift = Offset(
+      math.sin(phase * 0.8 + i * 1.3) * minDim * 0.015 -
+          gazeX * minDim * 0.04 * depth,
+      math.cos(phase * 0.7 + i * 1.1) * minDim * 0.012 -
+          gazeY * minDim * 0.03 * depth,
+    );
+    final center =
+        Offset(
+          anchors[i].dx * size.width,
+          anchors[i].dy * size.height,
+        ) +
+        drift;
+    final radius = minDim * (0.045 + (i % 3) * 0.02);
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = tint.withValues(alpha: 0.16)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 0.65),
+    );
+  }
+}
+
 void drawKawaiiMoodEffects(
   Canvas canvas, {
   required Size size,
@@ -198,11 +238,159 @@ void drawKawaiiMoodEffects(
       headRadius: headRadius,
       focalPoint: petFocalPoint,
     );
-  } else if (mood == RobotMood.speaking) {
-    _drawMusicNotes(canvas, t, headCenter, headRadius);
-  } else if (mood == RobotMood.sleepy) {
-    _drawSleepyZzz(canvas, t, headCenter, headRadius);
+    return;
   }
+
+  switch (mood) {
+    case RobotMood.happy:
+      _drawHappySparkles(canvas, t, phase, headCenter, headRadius);
+    case RobotMood.curious:
+      _drawCuriousMark(canvas, t, phase, headCenter, headRadius);
+    case RobotMood.listening:
+      _drawListeningSonar(canvas, t, headCenter, headRadius);
+    case RobotMood.speaking:
+      _drawSpeakingNotes(canvas, t, phase, headCenter, headRadius);
+    case RobotMood.surprised:
+      _drawSurprisedMark(canvas, t, headCenter, headRadius);
+    case RobotMood.sleepy:
+      _drawSleepyZzz(canvas, t, headCenter, headRadius);
+    case RobotMood.neutral:
+      _drawAmbientTwinkle(canvas, phase, headCenter, headRadius);
+  }
+}
+
+void _drawHappySparkles(
+  Canvas canvas,
+  double t,
+  double phase,
+  Offset headCenter,
+  double headRadius,
+) {
+  for (var i = 0; i < 3; i++) {
+    final drift = (t * 1.4 + i * 0.34) % 1.0;
+    final angle = -2.2 + i * 1.1;
+    final center =
+        headCenter +
+        Offset(
+          math.cos(angle) * headRadius * (0.95 + drift * 0.25),
+          math.sin(angle) * headRadius * 0.85 - drift * headRadius * 0.22,
+        );
+    final alpha = (1.0 - (drift - 0.5).abs() * 1.8).clamp(0.0, 1.0);
+    if (i == 1) {
+      drawKawaiiHeart(
+        canvas,
+        center: center,
+        size: headRadius * 0.17,
+        color: const Color(0xFFFF70A6).withValues(alpha: alpha),
+      );
+    } else {
+      drawKawaiiStar(
+        canvas,
+        center: center,
+        radius: headRadius * (0.14 + 0.04 * math.sin(phase * 2 + i)),
+        color: const Color(0xFFFFD86B).withValues(alpha: alpha),
+      );
+    }
+  }
+}
+
+void _drawCuriousMark(
+  Canvas canvas,
+  double t,
+  double phase,
+  Offset headCenter,
+  double headRadius,
+) {
+  final bob = math.sin(phase * 2.0) * headRadius * 0.06;
+  final anchor =
+      headCenter + Offset(headRadius * 0.88, -headRadius * 0.85 + bob);
+  TextPainter(
+      text: TextSpan(
+        text: '?',
+        style: TextStyle(
+          fontSize: headRadius * 0.38,
+          fontWeight: FontWeight.w900,
+          color: const Color(0xFFFF924C),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )
+    ..layout()
+    ..paint(canvas, anchor);
+  drawKawaiiStar(
+    canvas,
+    center: anchor + Offset(headRadius * 0.28, headRadius * 0.06),
+    radius: headRadius * (0.09 + 0.03 * math.sin(t * 2 * math.pi)),
+    color: const Color(0xFFFFCE5C),
+  );
+}
+
+void _drawListeningSonar(
+  Canvas canvas,
+  double t,
+  Offset headCenter,
+  double headRadius,
+) {
+  for (final side in [-1.0, 1.0]) {
+    for (var ring = 0; ring < 2; ring++) {
+      final p = (t * 1.5 + ring * 0.45) % 1.0;
+      final r = headRadius * (0.95 + p * 0.28);
+      const sweep = math.pi * 0.34;
+      final start = side > 0 ? -sweep / 2 : math.pi - sweep / 2;
+      canvas.drawArc(
+        Rect.fromCircle(center: headCenter, radius: r),
+        start,
+        sweep,
+        false,
+        Paint()
+          ..color = const Color(0xFF4CD6D2)
+              .withValues(alpha: (1.0 - p).clamp(0.0, 0.85))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = headRadius * 0.045
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+}
+
+void _drawSurprisedMark(
+  Canvas canvas,
+  double t,
+  Offset headCenter,
+  double headRadius,
+) {
+  final bounce = 1.0 + 0.08 * math.sin(t * 4 * math.pi);
+  TextPainter(
+      text: TextSpan(
+        text: '!',
+        style: TextStyle(
+          fontSize: headRadius * 0.44 * bounce,
+          fontWeight: FontWeight.w900,
+          color: const Color(0xFFFF5964),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )
+    ..layout()
+    ..paint(
+      canvas,
+      headCenter + Offset(headRadius * 0.82, -headRadius * 0.92),
+    );
+}
+
+void _drawAmbientTwinkle(
+  Canvas canvas,
+  double phase,
+  Offset headCenter,
+  double headRadius,
+) {
+  final pulse = 0.45 + 0.35 * math.sin(phase * 1.4);
+  drawKawaiiStar(
+    canvas,
+    center: headCenter + Offset(-headRadius * 1.02, -headRadius * 0.62),
+    radius: headRadius * 0.11 * (0.85 + 0.2 * pulse),
+    color: const Color(0xFFFFE08A).withValues(alpha: pulse),
+  );
 }
 
 void _drawPettingHearts(
@@ -233,12 +421,29 @@ void _drawPettingHearts(
   }
 }
 
-void _drawMusicNotes(
+void _drawSpeakingNotes(
   Canvas canvas,
   double t,
+  double phase,
   Offset headCenter,
   double headRadius,
 ) {
+  final glowPaint = Paint()
+    ..color = const Color(0xFFFF9BBF)
+        .withValues(alpha: 0.16 + 0.08 * math.sin(phase * 3.0))
+    ..maskFilter = MaskFilter.blur(BlurStyle.normal, headRadius * 0.12);
+  canvas
+    ..drawCircle(
+      headCenter + Offset(-headRadius * 0.54, headRadius * 0.18),
+      headRadius * 0.16,
+      glowPaint,
+    )
+    ..drawCircle(
+      headCenter + Offset(headRadius * 0.54, headRadius * 0.18),
+      headRadius * 0.16,
+      glowPaint,
+    );
+
   final tp = TextPainter(textDirection: TextDirection.ltr);
   for (var i = 0; i < 2; i++) {
     final drift = (t * 1.6 + i * 0.5) % 1.0;
@@ -264,6 +469,23 @@ void _drawSleepyZzz(
   Offset headCenter,
   double headRadius,
 ) {
+  final bubblePos = headCenter + Offset(headRadius * 0.24, headRadius * 0.44);
+  final bubbleRadius = headRadius * (0.10 + 0.025 * math.sin(t * 2 * math.pi));
+  canvas
+    ..drawCircle(
+      bubblePos,
+      bubbleRadius,
+      Paint()..color = const Color(0xAAE2EEFF),
+    )
+    ..drawCircle(
+      bubblePos,
+      bubbleRadius,
+      Paint()
+        ..color = const Color(0xAA8BB2E8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+
   final tp = TextPainter(textDirection: TextDirection.ltr);
   const labels = ['z', 'Z', 'z'];
   for (var i = 0; i < labels.length; i++) {
