@@ -80,6 +80,7 @@ ai-bot/
 │   └── troubleshooting.md       ← トラブルシューティング集
 ├── hardware/
 │   ├── bom.md                   ← 完全部品表（秋月電子・Amazon 購入リンク＆発注チェックリスト付き）
+│   ├── parts_guide.md           ← 全パーツの役割・動作原理・定数選定理由の解説リファレンス
 │   └── wiring.md                ← ESP32 ピンアサイン・電源スター配線・ユニバーサル基板配置・初回テスト手順
 ├── firmware/
 │   └── ai_bot/
@@ -99,6 +100,7 @@ ai-bot/
 
 - [**ビギナーズ・スタートガイド**](docs/getting_started_guide.md) 👈 **部品調達〜組み立て〜完成まで一気通貫！**
 - [**完全部品表 (BOM)**](hardware/bom.md) — 購入先リンク（秋月電子 / Amazon.co.jp）・発注チェックリスト・概算費用
+- [**パーツ役割・動作原理ガイド**](hardware/parts_guide.md) — 全パーツ（電子部品・保護回路・メカ・3D筐体）の役割と動作原理
 - [**配線図・ピンアサイン**](hardware/wiring.md) — ESP32 安全ピン選定・電源保護回路・ユニバーサル基板レイアウト・初回チェックリスト
 - [**3D プリントモデル＆造形ガイド**](models/README.md) — Bambu Lab P2S 推奨設定＆`build123d` パラメトリックデータ（[`ai_bot_chassis.py`](models/ai_bot_chassis.py) / `.step`）
 - [**トラブルシューティング**](docs/troubleshooting.md) — Brownout・BLE切断・ToF・発熱・Gemini Live API の解決策
