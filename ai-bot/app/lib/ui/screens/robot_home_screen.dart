@@ -252,7 +252,11 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                   if (ui.userTranscript.isNotEmpty)
                     _TranscriptBubble(text: '👤 ${ui.userTranscript}'),
                   if (ui.aiTranscript.isNotEmpty)
-                    _TranscriptBubble(text: '🐶 ${ui.aiTranscript}'),
+                    _TranscriptBubble(
+                      text:
+                          '${ui.settings.faceStyle.profile.avatarEmoji} '
+                          '${ui.aiTranscript}',
+                    ),
                   if (showBanner) _TranscriptBubble(text: ui.statusBanner),
                 ],
               ),

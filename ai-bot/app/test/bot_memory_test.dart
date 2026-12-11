@@ -49,11 +49,12 @@ void main() {
 
       expect(loaded.facts.length, 1);
       expect(loaded.recentTurns.length, 2);
-      final block = loaded.buildPromptMemoryBlock();
+      final block = loaded.buildPromptMemoryBlock(assistantName: 'みぃちゃん');
       expect(block, contains('【これまでの記憶（ユーザーや家族について覚えていること）】'));
       expect(block, contains('ロボットに話しかけるのが大好き'));
       expect(block, contains('【前回の会話のあらすじ】'));
       expect(block, contains('ユーザー: 後ろからついてきてね'));
+      expect(block, contains('みぃちゃん: うん、わかったよ！'));
 
       await repo.clear();
       expect((await repo.load()).facts, isEmpty);

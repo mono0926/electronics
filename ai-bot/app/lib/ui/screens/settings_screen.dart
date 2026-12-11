@@ -111,12 +111,24 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                         ChoiceChip(
                           label: Text(style.displayLabel),
                           selected: s.faceStyle == style,
-                          onSelected: (_) => unawaited(
-                            ctrl.updateSettings(s.copyWith(faceStyle: style)),
-                          ),
+                          onSelected: (_) {
+                            if (s.faceStyle != style) {
+                              unawaited(
+                                ctrl.updateSettings(
+                                  s.copyWith(faceStyle: style),
+                                ),
+                              );
+                            }
+                          },
                         ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '声: ${s.faceStyle.profile.voiceSummary} / '
+                  '${s.faceStyle.profile.toneSummary}',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),

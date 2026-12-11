@@ -1,8 +1,12 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/application/robot_controller.dart';
+import 'package:ai_bot_app/data/gemini_live_protocol.dart';
+import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
+import 'package:ai_bot_app/data/memory_repository.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
+import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/main.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
@@ -10,6 +14,7 @@ import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/rive_face_view.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -174,6 +179,159 @@ void main() {
     expect(container.read(robotControllerProvider).speechLevel, 0.0);
   });
 
+  test(
+    'RobotController reconnects Live session only on persona change',
+    timeout: const Timeout(Duration(seconds: 4)),
+    () async {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      const permChannel = MethodChannel('flutter.baseflow.com/permissions/methods');
+      const sensorsChannel = MethodChannel(
+        'dev.fluttercommunity.plus/sensors/method',
+      );
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        permChannel,
+        (call) async {
+          if (call.method == 'requestPermissions') {
+            return <int, int>{7: 1};
+          }
+          return null;
+        },
+      );
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        sensorsChannel,
+        (call) async => null,
+      );
+      addTearDown(() {
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          permChannel,
+          null,
+        );
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          sensorsChannel,
+          null,
+        );
+      });
+
+      final memRepo = MemoryRepository(InMemoryKeyValueStore());
+      await memRepo.save(
+        BotMemorySnapshot.empty.appendTurn(role: 'assistant', text: 'こんにちは'),
+      );
+      final fakeLive = _FakeGeminiLiveService();
+      final levelCtrl = StreamController<double>.broadcast();
+      final fakeAudio = _FakeLiveAudioService(levelCtrl.stream);
+      final container = ProviderContainer(
+        overrides: [
+          geminiLiveServiceProvider.overrideWithValue(fakeLive),
+          liveAudioServiceProvider.overrideWithValue(fakeAudio),
+          memoryRepositoryProvider.overrideWithValue(memRepo),
+        ],
+      );
+      addTearDown(() async {
+        await levelCtrl.close();
+        container.dispose();
+      });
+
+      container.read(robotControllerProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final ctrl = container.read(robotControllerProvider.notifier);
+      final s0 = container.read(robotControllerProvider).settings;
+      await ctrl.updateSettings(s0.copyWith(apiKey: 'dummy-key'));
+      await ctrl.startLiveSession(resumptionHandle: 'handle_initial');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(fakeLive.connectedStyles, [FaceStyle.catRive]);
+      expect(fakeLive.capturedResumptionHandles, ['handle_initial']);
+      expect(fakeLive.capturedMemoryBlocks.last, contains('みぃちゃん: こんにちは'));
+
+      // Live 会話中なでなででキャラ別 petLiveCue を送信する
+      ctrl.onPetted();
+      expect(fakeLive.sentTexts.last, contains('みぃちゃんらしくゴロゴロ'));
+
+      // catRive -> catIllust は同一ペルソナのため再接続しない
+      await ctrl.updateSettings(
+        container.read(robotControllerProvider).settings.copyWith(
+          faceStyle: FaceStyle.catIllust,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeLive.connectedStyles, [FaceStyle.catRive]);
+      expect(fakeLive.clearResumptionCount, 0);
+
+      // catIllust -> oneesanIllust は再開ハンドル破棄＆新キャラ名で再接続
+      await ctrl.updateSettings(
+        container.read(robotControllerProvider).settings.copyWith(
+          faceStyle: FaceStyle.oneesanIllust,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeLive.clearResumptionCount, 1);
+      expect(fakeLive.connectedStyles, [
+        FaceStyle.catRive,
+        FaceStyle.oneesanIllust,
+      ]);
+      expect(fakeLive.capturedResumptionHandles, ['handle_initial', null]);
+      expect(fakeLive.capturedMemoryBlocks.last, contains('ここねお姉さん: こんにちは'));
+      expect(
+        container.read(robotControllerProvider).statusBanner,
+        contains('Achernar'),
+      );
+
+      // 再接続失敗時は録音・タイマー停止し、エラーバナーを保持する
+      fakeLive.nextConnectResult = false;
+      await ctrl.updateSettings(
+        container.read(robotControllerProvider).settings.copyWith(
+          faceStyle: FaceStyle.dogRive,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(robotControllerProvider).liveConnected, isFalse);
+      expect(fakeAudio.stopCaptureCount, greaterThanOrEqualTo(1));
+      expect(
+        container.read(robotControllerProvider).statusBanner,
+        contains('接続エラーテスト'),
+      );
+
+      // ハンドシェイク中にペルソナ変更した場合も完了後に新キャラへ自動切替する
+      fakeLive
+        ..nextConnectResult = true
+        ..connectGate = Completer<void>();
+      final startFuture = ctrl.startLiveSession();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await ctrl.updateSettings(
+        container.read(robotControllerProvider).settings.copyWith(
+          faceStyle: FaceStyle.kaomojiRive,
+        ),
+      );
+      final gate = fakeLive.connectGate!;
+      fakeLive.connectGate = null;
+      gate.complete();
+      await startFuture;
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeLive.connectedStyles.last, FaceStyle.kaomojiRive);
+      expect(
+        container.read(robotControllerProvider).statusBanner,
+        contains('Zephyr'),
+      );
+
+      // startCapture 待機中に stopLiveSession() が割り込んでも liveConnected が false に戻る
+      fakeAudio.startCaptureGate = Completer<void>();
+      final interruptedStart = ctrl.startLiveSession();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(robotControllerProvider).liveConnected, isTrue);
+      final stopFuture = ctrl.stopLiveSession();
+      final audioGate = fakeAudio.startCaptureGate!;
+      fakeAudio.startCaptureGate = null;
+      audioGate.complete();
+      await Future.wait([interruptedStart, stopFuture]);
+      await Future<void>.delayed(Duration.zero);
+      final afterInterrupted = container.read(robotControllerProvider);
+      expect(afterInterrupted.liveConnected, isFalse);
+      expect(afterInterrupted.mode, RobotMode.idle);
+      expect(afterInterrupted.speechLevel, 0.0);
+    },
+  );
+
   test('SettingsRepository migrates legacy faceStyle keys safely', () async {
     FlutterSecureStorage.setMockInitialValues({'ai_bot_face_style': 'cat'});
     expect(
@@ -251,11 +409,16 @@ void main() {
       expect(find.byKey(const ValueKey(FaceStyle.dogIllust)), findsOneWidget);
       expect(find.byType(IllustratedFaceView), findsOneWidget);
 
-      // 6. kaomojiRive
+      // 6. kaomojiRive + kaomoji petting banner
       await tester.tap(find.byTooltip('顔デザイン切替'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey(FaceStyle.kaomojiRive)), findsOneWidget);
       expect(find.byType(KaomojiFaceView), findsOneWidget);
+
+      await tester.drag(find.byType(RiveFaceView), const Offset(48, 0));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('ピピッ♪ なでられてぽかぽか'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1700));
 
       // Loop back to 1. catRive
       await tester.tap(find.byTooltip('顔デザイン切替'));
@@ -291,9 +454,107 @@ void main() {
 
 class _FakeLiveAudioService(final Stream<double> _stream)
     extends LiveAudioService {
+  int stopCaptureCount = 0;
+  Completer<void>? startCaptureGate;
+
   @override
   Stream<double> get outputLevelStream => _stream;
 
   @override
-  Future<void> stopCapture() async {}
+  Stream<Uint8List> get micStream => const Stream.empty();
+
+  @override
+  Future<void> stopCapture() async {
+    stopCaptureCount++;
+  }
+
+  @override
+  Future<bool> startCapture() async {
+    if (startCaptureGate != null) {
+      await startCaptureGate!.future;
+    }
+    return true;
+  }
+
+  @override
+  Future<void> clearPlayback() async {}
+}
+
+class _FakeGeminiLiveService() extends GeminiLiveService {
+  final _connCtrl = StreamController<bool>.broadcast();
+  final _eventsCtrl = StreamController<GeminiLiveServerEvent>.broadcast();
+  final _errCtrl = StreamController<String>.broadcast();
+  final List<FaceStyle> connectedStyles = <FaceStyle>[];
+  final List<String?> capturedResumptionHandles = <String?>[];
+  final List<String?> capturedMemoryBlocks = <String?>[];
+  final List<String> sentTexts = <String>[];
+  int clearResumptionCount = 0;
+  bool nextConnectResult = true;
+  Completer<void>? connectGate;
+  bool _connected = false;
+  String? _handle = 'handle_initial';
+
+  @override
+  bool get isConnected => _connected;
+
+  @override
+  String? get latestResumptionHandle => _handle;
+
+  @override
+  Stream<bool> get connectionStream => _connCtrl.stream;
+
+  @override
+  Stream<GeminiLiveServerEvent> get events => _eventsCtrl.stream;
+
+  @override
+  Stream<String> get errorStream => _errCtrl.stream;
+
+  @override
+  void clearResumptionHandle() {
+    clearResumptionCount++;
+    _handle = null;
+  }
+
+  @override
+  void sendText(String text) {
+    sentTexts.add(text);
+  }
+
+  @override
+  Future<bool> connect({
+    String apiKey = '',
+    String ephemeralToken = '',
+    String modelName = 'gemini-3.8-live',
+    String? memoryPromptBlock,
+    String? resumptionHandle,
+    FaceStyle faceStyle = FaceStyle.catRive,
+  }) async {
+    await disconnect();
+    if (connectGate != null) {
+      await connectGate!.future;
+    }
+    capturedResumptionHandles.add(resumptionHandle);
+    capturedMemoryBlocks.add(memoryPromptBlock);
+    if (!nextConnectResult) {
+      _errCtrl.add('Live API 接続エラーテスト');
+      return false;
+    }
+    connectedStyles.add(faceStyle);
+    _connected = true;
+    _connCtrl.add(true);
+    return true;
+  }
+
+  @override
+  Future<void> disconnect() async {
+    _connected = false;
+    _connCtrl.add(false);
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _connCtrl.close();
+    await _eventsCtrl.close();
+    await _errCtrl.close();
+  }
 }

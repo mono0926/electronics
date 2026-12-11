@@ -217,7 +217,7 @@ class const BotMemorySnapshot({
     );
   }
 
-  String buildPromptMemoryBlock() {
+  String buildPromptMemoryBlock({String assistantName = 'AI Bot'}) {
     if (facts.isEmpty && recentTurns.isEmpty) {
       return '';
     }
@@ -234,7 +234,7 @@ class const BotMemorySnapshot({
       }
       buf.writeln('【前回の会話のあらすじ】');
       for (final turn in recentTurns) {
-        final speaker = turn.role == 'user' ? 'ユーザー' : 'エレクトロパップ';
+        final speaker = turn.role == 'user' ? 'ユーザー' : assistantName;
         buf.writeln('- $speaker: ${turn.text}');
       }
     }

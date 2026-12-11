@@ -1,5 +1,6 @@
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
+import 'package:ai_bot_app/domain/character_profile.dart';
 
 enum FaceStyle() {
   catRive,
@@ -28,6 +29,15 @@ enum FaceStyle() {
   bool get isOneesan => this == FaceStyle.oneesanIllust;
   bool get isDog => this == FaceStyle.dogRive || this == FaceStyle.dogIllust;
   bool get isKaomoji => this == FaceStyle.kaomojiRive;
+
+  CharacterProfile get profile => switch (this) {
+    FaceStyle.catRive || FaceStyle.catIllust => CharacterProfile.cat,
+    FaceStyle.oneesanIllust => CharacterProfile.oneesan,
+    FaceStyle.dogRive || FaceStyle.dogIllust => CharacterProfile.dog,
+    FaceStyle.kaomojiRive => CharacterProfile.kaomoji,
+  };
+
+  CharacterPersona get persona => profile.persona;
 }
 
 enum RobotMood() {

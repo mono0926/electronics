@@ -10,6 +10,7 @@ import 'package:ai_bot_app/data/memory_repository.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
+import 'package:ai_bot_app/domain/character_profile.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter/foundation.dart';
@@ -105,7 +106,14 @@ class RobotController() extends Notifier<RobotUiState> {
   BotMemorySnapshot _memorySnapshot = BotMemorySnapshot.empty;
   final StringBuffer _pendingUserTranscript = StringBuffer();
   final StringBuffer _pendingAiTranscript = StringBuffer();
+  bool _isStartingLive = false;
   bool _isReconnectingLive = false;
+  bool _wantsLiveSession = false;
+  bool _liveConnectionHadError = false;
+  int _liveSessionEpoch = 0;
+  CharacterPersona? _connectedLivePersona;
+  String? _pendingResumptionHandle;
+  Future<void> _settingsSaveQueue = Future<void>.value();
 
   @override
   RobotUiState build() {
@@ -162,8 +170,15 @@ class RobotController() extends Notifier<RobotUiState> {
     });
     _liveEventSub = _live.events.listen(_onLiveEvent);
     _liveConnSub = _live.connectionStream.listen((connected) {
-      if (_isReconnectingLive && !connected) {
+      if ((_isReconnectingLive || _isStartingLive) && !connected) {
+        _connectedLivePersona = null;
         return;
+      }
+      if (!connected) {
+        _connectedLivePersona = null;
+        _wantsLiveSession = false;
+      } else {
+        _connectedLivePersona ??= state.settings.faceStyle.persona;
       }
       state = state.copyWith(
         liveConnected: connected,
@@ -174,16 +189,20 @@ class RobotController() extends Notifier<RobotUiState> {
                   ? RobotMode.followFace
                   : RobotMode.idle),
         statusBanner: connected
-            ? 'Gemini Live 会話中（音声＋映像ストリーミング）'
-            : _defaultBanner(state.settings),
+            ? _connectedBanner(state.settings)
+            : (_liveConnectionHadError ? null : _defaultBanner(state.settings)),
       );
       if (!connected) {
         _videoFrameTimer?.cancel();
+        _videoFrameTimer = null;
+        unawaited(_micSub?.cancel());
+        _micSub = null;
         unawaited(_audio.stopCapture());
         state = state.copyWith(speechLevel: 0);
       }
     });
     _liveErrSub = _live.errorStream.listen((err) {
+      _liveConnectionHadError = true;
       state = state.copyWith(statusBanner: err);
     });
 
@@ -465,14 +484,22 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> toggleFaceStyle() async {
     unawaited(HapticFeedback.selectionClick());
+    final hadLiveIntent = _wantsLiveSession || state.liveConnected;
     const styles = FaceStyle.values;
     final idx = styles.indexOf(state.settings.faceStyle);
     final next = styles[(idx + 1) % styles.length];
     await updateSettings(state.settings.copyWith(faceStyle: next));
-    if (!ref.mounted) {
+    if (!ref.mounted ||
+        hadLiveIntent ||
+        _wantsLiveSession ||
+        state.liveConnected ||
+        _liveConnectionHadError) {
       return;
     }
-    state = state.copyWith(statusBanner: 'キャラ切替: ${next.displayLabel}');
+    state = state.copyWith(
+      statusBanner:
+          'キャラ切替: ${next.displayLabel}（声: ${next.profile.voiceName}）',
+    );
   }
 
   /// 画面をなでなでしたときの喜び反応（ハート＆キャラクター別リアクション）。
@@ -485,17 +512,11 @@ class RobotController() extends Notifier<RobotUiState> {
       unawaited(HapticFeedback.lightImpact());
     }
     _petResetTimer?.cancel();
-    final banner = switch (state.settings.faceStyle) {
-      FaceStyle.catRive || FaceStyle.catIllust => 'なでなでされてゴロゴロうれしいにゃん♪',
-      FaceStyle.oneesanIllust => 'なでなでありがとう♪ とってもうれしいな！',
-      FaceStyle.dogRive ||
-      FaceStyle.dogIllust ||
-      FaceStyle.kaomojiRive => 'なでなでされてうれしいワン♪',
-    };
+    final profile = state.settings.faceStyle.profile;
     state = state.copyWith(
       isBeingPetted: true,
       mood: RobotMood.happy,
-      statusBanner: banner,
+      statusBanner: profile.petBanner,
     );
     _petResetTimer = Timer(const Duration(milliseconds: 1600), () {
       if (!ref.mounted) {
@@ -504,9 +525,11 @@ class RobotController() extends Notifier<RobotUiState> {
       state = state.copyWith(
         isBeingPetted: false,
         mood: state.liveConnected ? RobotMood.listening : RobotMood.neutral,
-        statusBanner: state.liveConnected
-            ? 'Gemini Live 会話中（音声＋映像ストリーミング）'
-            : _defaultBanner(state.settings),
+        statusBanner: _isReconnectingLive
+            ? null
+            : (state.liveConnected
+                  ? _connectedBanner(state.settings)
+                  : _defaultBanner(state.settings)),
       );
     });
 
@@ -514,17 +537,7 @@ class RobotController() extends Notifier<RobotUiState> {
         (_lastPetCueSentAt == null ||
             now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4))) {
       _lastPetCueSentAt = now;
-      final cue = switch (state.settings.faceStyle) {
-        FaceStyle.catRive || FaceStyle.catIllust =>
-          '[イベント] 4歳のおともだちが画面をなでなでしてくれました！子猫らしくうれしそうに短くおへんじしてね。',
-        FaceStyle.oneesanIllust =>
-          '[イベント] 4歳のおともだちが画面をなでなでしてくれました！優しいお姉さんらしくうれしそうに短くおへんじしてね。',
-        FaceStyle.dogRive ||
-        FaceStyle.dogIllust ||
-        FaceStyle.kaomojiRive =>
-          '[イベント] 画面をなでなでしてくれました！うれしそうに短くおへんじしてね。',
-      };
-      _live.sendText(cue);
+      _live.sendText(profile.petLiveCue);
     }
   }
 
@@ -705,73 +718,150 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> toggleLiveSession() async {
-    if (state.liveConnected) {
+    if (state.liveConnected || _wantsLiveSession || _isStartingLive) {
       await stopLiveSession();
     } else {
       await startLiveSession();
     }
   }
 
-  Future<void> startLiveSession({String? resumptionHandle}) async {
+  Future<bool> startLiveSession({String? resumptionHandle}) async {
+    if (_isStartingLive || _isReconnectingLive) {
+      return false;
+    }
+    _wantsLiveSession = true;
+    _liveConnectionHadError = false;
+    final ok = await _startLiveSessionOnce(resumptionHandle: resumptionHandle);
+    if (!ok) {
+      if (!_isReconnectingLive && ref.mounted) {
+        await _resetLiveDisconnectedState();
+      }
+      return false;
+    }
+    if (ref.mounted &&
+        _wantsLiveSession &&
+        state.settings.faceStyle.persona != _connectedLivePersona) {
+      _live.clearResumptionHandle();
+      await _ensureDesiredLivePersona();
+    }
+    return ref.mounted && _wantsLiveSession && _live.isConnected;
+  }
+
+  Future<bool> _startLiveSessionOnce({String? resumptionHandle}) async {
     if (!state.settings.hasGeminiCredentials) {
+      _wantsLiveSession = false;
+      _liveConnectionHadError = true;
       state = state.copyWith(
         mood: RobotMood.curious,
         statusBanner: '設定画面から Gemini API キーを設定すると音声会話できます！',
       );
-      return;
+      return false;
     }
 
-    final micPerm = await Permission.microphone.request();
-    if (!micPerm.isGranted) {
-      state = state.copyWith(statusBanner: 'マイク権限を許可してください');
-      return;
-    }
-
-    state = state.copyWith(
-      statusBanner: resumptionHandle != null
-          ? 'Gemini Live セッション引き継ぎ再接続中...'
-          : 'Gemini Live API に接続中...',
-      userTranscript: '',
-      aiTranscript: '',
-    );
-
-    final ok = await _live.connect(
-      apiKey: state.settings.apiKey,
-      ephemeralToken: state.settings.ephemeralToken,
-      modelName: state.settings.modelName,
-      memoryPromptBlock: _memorySnapshot.buildPromptMemoryBlock(),
-      resumptionHandle: resumptionHandle,
-      faceStyle: state.settings.faceStyle,
-    );
-    if (!ok) {
-      return;
-    }
-
-    await _audio.startCapture();
-    await _micSub?.cancel();
-    _micSub = _audio.micStream.listen((pcmBytes) {
-      _live.sendAudioPcm16k(pcmBytes);
-    });
-
-    _videoFrameTimer?.cancel();
-    _videoFrameTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (!_live.isConnected) {
-        return;
+    final myEpoch = ++_liveSessionEpoch;
+    _isStartingLive = true;
+    try {
+      final micPerm = await Permission.microphone.request();
+      if (!ref.mounted || myEpoch != _liveSessionEpoch || !_wantsLiveSession) {
+        return false;
       }
-      final jpeg = await _camera.captureJpeg(mode: state.cameraMode);
-      if (jpeg != null) {
-        _live.sendVideoFrameJpeg(jpeg);
+      if (!micPerm.isGranted) {
+        _wantsLiveSession = false;
+        _liveConnectionHadError = true;
+        state = state.copyWith(statusBanner: 'マイク権限を許可してください');
+        return false;
       }
-    });
+
+      final targetStyle = state.settings.faceStyle;
+      state = state.copyWith(
+        statusBanner: resumptionHandle != null
+            ? 'Gemini Live セッション引き継ぎ再接続中...'
+            : 'Gemini Live API に接続中...',
+        userTranscript: '',
+        aiTranscript: '',
+      );
+
+      final ok = await _live.connect(
+        apiKey: state.settings.apiKey,
+        ephemeralToken: state.settings.ephemeralToken,
+        modelName: state.settings.modelName,
+        memoryPromptBlock: _memorySnapshot.buildPromptMemoryBlock(
+          assistantName: targetStyle.profile.displayName,
+        ),
+        resumptionHandle: resumptionHandle,
+        faceStyle: targetStyle,
+      );
+      if (!ref.mounted ||
+          !ok ||
+          myEpoch != _liveSessionEpoch ||
+          !_wantsLiveSession ||
+          !_live.isConnected) {
+        await _stopLiveMediaStreams();
+        if (_live.isConnected &&
+            (!_wantsLiveSession ||
+                !ref.mounted ||
+                myEpoch != _liveSessionEpoch)) {
+          await _live.disconnect();
+        }
+        if (!ok) {
+          _wantsLiveSession = false;
+        }
+        return false;
+      }
+
+      _connectedLivePersona = targetStyle.persona;
+      await _audio.startCapture();
+      if (!ref.mounted ||
+          myEpoch != _liveSessionEpoch ||
+          !_wantsLiveSession ||
+          !_live.isConnected) {
+        await _stopLiveMediaStreams();
+        if (_live.isConnected &&
+            (!_wantsLiveSession ||
+                !ref.mounted ||
+                myEpoch != _liveSessionEpoch)) {
+          await _live.disconnect();
+        }
+        return false;
+      }
+
+      await _micSub?.cancel();
+      _micSub = _audio.micStream.listen((pcmBytes) {
+        _live.sendAudioPcm16k(pcmBytes);
+      });
+
+      _videoFrameTimer?.cancel();
+      _videoFrameTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+        if (!_live.isConnected) {
+          return;
+        }
+        final jpeg = await _camera.captureJpeg(mode: state.cameraMode);
+        if (jpeg != null) {
+          _live.sendVideoFrameJpeg(jpeg);
+        }
+      });
+      return true;
+    } finally {
+      _isStartingLive = false;
+    }
   }
 
-  Future<void> stopLiveSession() async {
-    await _flushPendingTranscripts();
+  Future<void> _stopLiveMediaStreams() async {
     _videoFrameTimer?.cancel();
     _videoFrameTimer = null;
     await _micSub?.cancel();
     _micSub = null;
     await _audio.stopCapture();
+  }
+
+  Future<void> stopLiveSession() async {
+    _liveSessionEpoch++;
+    _wantsLiveSession = false;
+    _liveConnectionHadError = false;
+    _connectedLivePersona = null;
+    _pendingResumptionHandle = null;
+    await _flushPendingTranscripts();
+    await _stopLiveMediaStreams();
     await _live.disconnect();
     if (!ref.mounted) {
       return;
@@ -834,17 +924,11 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> _reconnectLiveWithResumption() async {
-    final handle = _live.latestResumptionHandle;
-    if (_isReconnectingLive || !state.liveConnected) {
+    if (!state.liveConnected || !_wantsLiveSession) {
       return;
     }
-    _isReconnectingLive = true;
-    try {
-      await _flushPendingTranscripts();
-      await startLiveSession(resumptionHandle: handle);
-    } finally {
-      _isReconnectingLive = false;
-    }
+    _pendingResumptionHandle = _live.latestResumptionHandle;
+    await _ensureDesiredLivePersona(hasPendingResumption: true);
   }
 
   _DriveAction _buildDriveAction({
@@ -1018,16 +1102,111 @@ class RobotController() extends Notifier<RobotUiState> {
   Future<void> updateSettings(RobotSettings next) async {
     final prevDemo = state.settings.demoMode;
     final prevDual = state.settings.dualCameraEnabled;
+    final prevPersona = state.settings.faceStyle.persona;
     state = state.copyWith(settings: next);
-    await _settingsRepo.save(next);
 
-    if (prevDemo != next.demoMode) {
+    _settingsSaveQueue = _settingsSaveQueue.then((_) async {
+      if (ref.mounted) {
+        await _settingsRepo.save(state.settings);
+      }
+    });
+    await _settingsSaveQueue;
+    if (!ref.mounted) {
+      return;
+    }
+
+    if (prevPersona != next.faceStyle.persona) {
+      _live.clearResumptionHandle();
+      _pendingResumptionHandle = null;
+      if (_wantsLiveSession || state.liveConnected) {
+        await _ensureDesiredLivePersona();
+      }
+    }
+
+    if (prevDemo != next.demoMode && !state.liveConnected) {
       _ble.setDemoMode(next.demoMode);
       state = state.copyWith(statusBanner: _defaultBanner(next));
+    } else if (prevDemo != next.demoMode) {
+      _ble.setDemoMode(next.demoMode);
     }
     if (prevDual != next.dualCameraEnabled && !kIsWeb) {
       await _startCameraIfPermitted(next);
     }
+  }
+
+  Future<void> _ensureDesiredLivePersona({
+    bool hasPendingResumption = false,
+  }) async {
+    if (_isReconnectingLive || _isStartingLive) {
+      return;
+    }
+    _isReconnectingLive = true;
+    var resumeOnce = hasPendingResumption;
+    try {
+      while (ref.mounted &&
+          _wantsLiveSession &&
+          (resumeOnce ||
+              state.settings.faceStyle.persona != _connectedLivePersona)) {
+        final targetProfile = state.settings.faceStyle.profile;
+        final isPersonaMismatch =
+            state.settings.faceStyle.persona != _connectedLivePersona;
+        final handle = isPersonaMismatch ? null : _pendingResumptionHandle;
+        _pendingResumptionHandle = null;
+        resumeOnce = false;
+        _liveConnectionHadError = false;
+
+        await _stopLiveMediaStreams();
+        await _audio.clearPlayback();
+        await _flushPendingTranscripts();
+        if (!ref.mounted || !_wantsLiveSession) {
+          break;
+        }
+        state = state.copyWith(
+          speechLevel: 0,
+          statusBanner:
+              '${targetProfile.displayName}（声: ${targetProfile.voiceName}）'
+              'に切り替え中...',
+        );
+        final ok = await _startLiveSessionOnce(resumptionHandle: handle);
+        if (!ok) {
+          break;
+        }
+      }
+    } finally {
+      _isReconnectingLive = false;
+      if (ref.mounted && (!_wantsLiveSession || !_live.isConnected)) {
+        await _resetLiveDisconnectedState();
+      }
+    }
+  }
+
+  Future<void> _resetLiveDisconnectedState() async {
+    _wantsLiveSession = false;
+    _connectedLivePersona = null;
+    await _stopLiveMediaStreams();
+    if (_live.isConnected) {
+      await _live.disconnect();
+    }
+    if (!ref.mounted) {
+      return;
+    }
+    final wasLive = state.liveConnected || state.mode == RobotMode.liveAi;
+    state = state.copyWith(
+      liveConnected: false,
+      mood: wasLive ? RobotMood.neutral : null,
+      mode: state.followMode != FollowMode.off
+          ? RobotMode.followFace
+          : RobotMode.idle,
+      speechLevel: 0,
+      statusBanner: _liveConnectionHadError
+          ? null
+          : _defaultBanner(state.settings),
+    );
+  }
+
+  String _connectedBanner(RobotSettings s) {
+    final profile = s.faceStyle.profile;
+    return '${profile.displayName}と会話中（声: ${profile.voiceName}）';
   }
 
   String _defaultBanner(RobotSettings s) => s.demoMode
@@ -1035,6 +1214,8 @@ class RobotController() extends Notifier<RobotUiState> {
       : 'BLE 実機モード（${BleProtocol.deviceName}）';
 
   void _cleanup(DualCameraService camera, LiveAudioService audio) {
+    _liveSessionEpoch++;
+    _wantsLiveSession = false;
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();
     _petResetTimer?.cancel();

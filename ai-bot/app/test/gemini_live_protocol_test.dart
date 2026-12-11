@@ -38,6 +38,14 @@ void main() {
 
         final genConfig = setup['generationConfig'] as Map<String, dynamic>;
         expect(genConfig['responseModalities'], ['AUDIO']);
+        final speechConfig = genConfig['speechConfig'] as Map<String, dynamic>;
+        expect(speechConfig.containsKey('languageCode'), isFalse);
+        expect(
+          ((speechConfig['voiceConfig']
+                  as Map<String, dynamic>)['prebuiltVoiceConfig']
+              as Map<String, dynamic>)['voiceName'],
+          'Leda',
+        );
 
         final sysParts =
             (setup['systemInstruction'] as Map<String, dynamic>)['parts']
@@ -45,34 +53,40 @@ void main() {
         final sysText =
             (sysParts.first as Map<String, dynamic>)['text'] as String;
         expect(sysText, contains('みぃちゃん'));
+        expect(sysText, contains('音声発話ルール'));
         expect(sysText, contains('犬が大好き'));
 
-        final oneesanSetup =
-            GeminiLiveProtocol.buildSetupMessage(
-                  faceStyle: FaceStyle.oneesanIllust,
-                )['setup']
-                as Map<String, dynamic>;
-        final oneesanParts =
-            (oneesanSetup['systemInstruction'] as Map<String, dynamic>)['parts']
-                as List<dynamic>;
-        expect(
-          (oneesanParts.first as Map<String, dynamic>)['text'] as String,
-          contains('ここねお姉さん'),
-        );
-
-        final standardSetup =
-            GeminiLiveProtocol.buildSetupMessage(
-                  faceStyle: FaceStyle.dogRive,
-                )['setup']
-                as Map<String, dynamic>;
-        final stdParts =
-            (standardSetup['systemInstruction']
-                    as Map<String, dynamic>)['parts']
-                as List<dynamic>;
-        expect(
-          (stdParts.first as Map<String, dynamic>)['text'] as String,
-          contains('エレクトロパップ'),
-        );
+        final expectedByStyle = <FaceStyle, (String voice, String keyword)>{
+          FaceStyle.catRive: ('Leda', 'みぃちゃん'),
+          FaceStyle.catIllust: ('Leda', '〜にゃん'),
+          FaceStyle.oneesanIllust: ('Achernar', 'ここねお姉さん'),
+          FaceStyle.dogRive: ('Puck', 'エレクトロパップ'),
+          FaceStyle.dogIllust: ('Puck', '〜だワン'),
+          FaceStyle.kaomojiRive: ('Zephyr', 'カオモジボット'),
+        };
+        for (final entry in expectedByStyle.entries) {
+          final styleSetup =
+              GeminiLiveProtocol.buildSetupMessage(
+                    faceStyle: entry.key,
+                  )['setup']
+                  as Map<String, dynamic>;
+          final styleGen =
+              styleSetup['generationConfig'] as Map<String, dynamic>;
+          final styleSpeech = styleGen['speechConfig'] as Map<String, dynamic>;
+          expect(styleSpeech.containsKey('languageCode'), isFalse);
+          expect(
+            ((styleSpeech['voiceConfig']
+                    as Map<String, dynamic>)['prebuiltVoiceConfig']
+                as Map<String, dynamic>)['voiceName'],
+            entry.value.$1,
+          );
+          final parts =
+              (styleSetup['systemInstruction']
+                      as Map<String, dynamic>)['parts']
+                  as List<dynamic>;
+          final instr = (parts.first as Map<String, dynamic>)['text'] as String;
+          expect(instr, contains(entry.value.$2));
+        }
 
         expect(setup['contextWindowCompression'], isA<Map<String, dynamic>>());
         expect(
