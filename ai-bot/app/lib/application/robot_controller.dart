@@ -125,6 +125,7 @@ class RobotController() extends Notifier<RobotUiState> {
   bool _isReconnectingLive = false;
   bool _wantsLiveSession = false;
   bool _liveConnectionHadError = false;
+  bool _bleBannerIsError = false;
   int _liveSessionEpoch = 0;
   CharacterPersona? _connectedLivePersona;
   String? _pendingResumptionHandle;
@@ -169,9 +170,35 @@ class RobotController() extends Notifier<RobotUiState> {
     _ble.setDemoMode(loadedSettings.demoMode);
 
     _bleStatusSub = _ble.statusStream.listen((status) {
-      state = state.copyWith(bleStatus: status);
+      String? nextBanner;
+      switch (status) {
+        case BleConnectionStatus.scanning:
+          _bleBannerIsError = false;
+          nextBanner = 'BLE デバイス（${BleProtocol.deviceName}）をスキャン中...';
+        case BleConnectionStatus.connecting:
+          _bleBannerIsError = false;
+          nextBanner = 'BLE デバイス（${BleProtocol.deviceName}）へ接続中...';
+        case BleConnectionStatus.connected:
+          _bleBannerIsError = false;
+          nextBanner = 'BLE 接続完了（${BleProtocol.deviceName}）';
+        case BleConnectionStatus.demo:
+          _bleBannerIsError = false;
+          if (!state.liveConnected && state.statusBanner.startsWith('BLE ')) {
+            nextBanner = _defaultBanner(state.settings);
+          }
+        case BleConnectionStatus.disconnected:
+          if (_bleBannerIsError) {
+            _bleBannerIsError = false;
+          } else if (!state.liveConnected &&
+              (state.statusBanner.startsWith('BLE デバイス') ||
+                  state.statusBanner.startsWith('BLE 接続完了'))) {
+            nextBanner = _defaultBanner(state.settings);
+          }
+      }
+      state = state.copyWith(bleStatus: status, statusBanner: nextBanner);
     });
     _bleErrSub = _ble.errorStream.listen((err) {
+      _bleBannerIsError = true;
       state = state.copyWith(statusBanner: err);
     });
     _telemSub = _ble.telemetryStream.listen((telem) {
@@ -529,8 +556,7 @@ class RobotController() extends Notifier<RobotUiState> {
       return;
     }
     state = state.copyWith(
-      statusBanner:
-          'キャラ切替: ${next.displayLabel}（声: ${next.profile.voiceName}）',
+      statusBanner: 'キャラ切替: ${next.displayLabel}（声: ${next.profile.voiceName}）',
     );
   }
 

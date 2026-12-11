@@ -13,7 +13,20 @@ class const DiscoveredBotDevice({
 });
 
 /// ESP32 との BLE 通信、およびパーツ未接続時用のデモシミュレーターを提供する。
-class BleRobotService() {
+class BleRobotService({
+  final Future<bool> Function()? isSupportedCheck,
+  final Stream<BluetoothAdapterState> Function()? adapterStateStream,
+  final Stream<bool> Function()? isScanningStream,
+  final Stream<List<ScanResult>> Function()? scanResultsStream,
+  final Future<void> Function({
+    required List<Guid> withServices,
+    required Duration timeout,
+  })?
+  startScanFn,
+  final Future<void> Function()? stopScanFn,
+  final Duration adapterReadyTimeout = const Duration(seconds: 15),
+  final Duration scanTimeout = const Duration(seconds: 6),
+}) {
   final _statusController = StreamController<BleConnectionStatus>.broadcast();
   final _telemetryController = StreamController<BotTelemetry>.broadcast();
   final _devicesController =
@@ -35,6 +48,7 @@ class BleRobotService() {
   StreamSubscription<List<int>>? _telemSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<ScanResult>>? _scanSub;
+  final Set<void Function()> _activeWaitCancels = <void Function()>{};
 
   Timer? _keepAliveTimer;
   Timer? _demoTimer;
@@ -42,11 +56,21 @@ class BleRobotService() {
   int _lastRightPct = 0;
   bool _lastEstop = false;
   bool _demoMode = true;
+  bool _disposed = false;
   int _demoTicks = 0;
+  int _scanEpoch = 0;
 
   void setDemoMode(bool enabled) {
     _demoMode = enabled;
     if (enabled) {
+      final wasScanning = _status == BleConnectionStatus.scanning;
+      _scanEpoch++;
+      _abortActiveWaits();
+      unawaited(_scanSub?.cancel());
+      _scanSub = null;
+      if (wasScanning) {
+        unawaited(_safeStopScan());
+      }
       unawaited(disconnect());
       _updateStatus(BleConnectionStatus.demo);
       _startDemoTelemetry();
@@ -82,58 +106,189 @@ class BleRobotService() {
   }
 
   Future<void> startScan() async {
-    if (_demoMode) {
+    if (_demoMode ||
+        _disposed ||
+        _status == BleConnectionStatus.scanning ||
+        _status == BleConnectionStatus.connecting) {
       return;
     }
+    if (_status == BleConnectionStatus.connected) {
+      _emitError('BLE 接続済みです。再スキャンする前に切断してください');
+      return;
+    }
+    final epoch = ++_scanEpoch;
     _updateStatus(BleConnectionStatus.scanning);
+    if (!_devicesController.isClosed) {
+      _devicesController.add(const []);
+    }
+
+    bool supported;
+    try {
+      supported =
+          await (isSupportedCheck?.call() ?? FlutterBluePlus.isSupported);
+    } on Object catch (e) {
+      if (!_disposed && !_demoMode && epoch == _scanEpoch) {
+        _emitError('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
+        _updateStatus(BleConnectionStatus.disconnected);
+      }
+      return;
+    }
+    if (_disposed || _demoMode || epoch != _scanEpoch) {
+      await _scanSub?.cancel();
+      _scanSub = null;
+      return;
+    }
+    if (!supported) {
+      _emitError('BLE スキャン失敗: この端末は Bluetooth (BLE) に非対応です');
+      _updateStatus(BleConnectionStatus.disconnected);
+      return;
+    }
+
+    final adapterStream =
+        adapterStateStream?.call() ?? FlutterBluePlus.adapterState;
+    final adapterState =
+        await _awaitFirstWithAbort<BluetoothAdapterState>(
+          adapterStream,
+          test: (s) =>
+              s != BluetoothAdapterState.unknown &&
+              s != BluetoothAdapterState.turningOn,
+          timeout: adapterReadyTimeout,
+          epoch: epoch,
+        ) ??
+        BluetoothAdapterState.unknown;
+    if (_disposed || _demoMode || epoch != _scanEpoch) {
+      await _scanSub?.cancel();
+      _scanSub = null;
+      return;
+    }
+    if (adapterState != BluetoothAdapterState.on) {
+      final msg = switch (adapterState) {
+        BluetoothAdapterState.unauthorized =>
+          'BLE スキャン失敗: Bluetooth の権限が拒否されています。iPhone の「設定」から許可してください',
+        BluetoothAdapterState.off || BluetoothAdapterState.turningOff =>
+          'BLE スキャン失敗: iPhone の Bluetooth をオンにしてください',
+        BluetoothAdapterState.unavailable => 'BLE スキャン失敗: Bluetooth が利用できません',
+        BluetoothAdapterState.unknown || BluetoothAdapterState.turningOn =>
+          'BLE スキャン失敗: Bluetooth の初期化が完了しませんでした。iPhone の設定で '
+              'Bluetooth と権限を確認し、もう一度お試しください',
+        BluetoothAdapterState.on => '',
+      };
+      _emitError(msg);
+      _updateStatus(BleConnectionStatus.disconnected);
+      return;
+    }
+
     final found = <String, DiscoveredBotDevice>{};
     await _scanSub?.cancel();
-    _scanSub = FlutterBluePlus.scanResults.listen((results) {
-      for (final r in results) {
-        final name = r.device.platformName.isNotEmpty
-            ? r.device.platformName
-            : r.advertisementData.advName;
-        if (name.isEmpty) {
-          continue;
-        }
-        found[r.device.remoteId.str] = DiscoveredBotDevice(
-          id: r.device.remoteId.str,
-          name: name,
-          rssi: r.rssi,
-          device: r.device,
-        );
-      }
-      final sorted = found.values.toList()
-        ..sort((a, b) {
-          final aMatch = a.name.contains('AI-Bot') ? 0 : 1;
-          final bMatch = b.name.contains('AI-Bot') ? 0 : 1;
-          if (aMatch != bMatch) {
-            return aMatch.compareTo(bMatch);
+    final resultsStream =
+        scanResultsStream?.call() ?? FlutterBluePlus.scanResults;
+    _scanSub = resultsStream.listen(
+      (results) {
+        for (final r in results) {
+          final name = r.device.platformName.isNotEmpty
+              ? r.device.platformName
+              : r.advertisementData.advName;
+          if (name.isEmpty) {
+            continue;
           }
-          return b.rssi.compareTo(a.rssi);
-        });
-      _devicesController.add(sorted);
-    });
+          found[r.device.remoteId.str] = DiscoveredBotDevice(
+            id: r.device.remoteId.str,
+            name: name,
+            rssi: r.rssi,
+            device: r.device,
+          );
+        }
+        final sorted = found.values.toList()
+          ..sort((a, b) {
+            final aMatch = a.name.contains('AI-Bot') ? 0 : 1;
+            final bMatch = b.name.contains('AI-Bot') ? 0 : 1;
+            if (aMatch != bMatch) {
+              return aMatch.compareTo(bMatch);
+            }
+            return b.rssi.compareTo(a.rssi);
+          });
+        if (!_devicesController.isClosed) {
+          _devicesController.add(sorted);
+        }
+      },
+      onError: (Object e, StackTrace _) {
+        final sub = _scanSub;
+        _scanSub = null;
+        unawaited(sub?.cancel());
+        if (!_disposed && !_demoMode && epoch == _scanEpoch) {
+          _scanEpoch++;
+          _abortActiveWaits();
+          _emitError('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
+          _updateStatus(BleConnectionStatus.disconnected);
+        }
+      },
+      cancelOnError: true,
+    );
 
     try {
-      await FlutterBluePlus.startScan(
-        timeout: const Duration(seconds: 6),
-        withServices: [Guid(BleProtocol.serviceUuid)],
-      );
+      final customScan = startScanFn;
+      if (customScan != null) {
+        await customScan(
+          timeout: scanTimeout,
+          withServices: [Guid(BleProtocol.serviceUuid)],
+        );
+      } else {
+        await FlutterBluePlus.startScan(
+          timeout: scanTimeout,
+          withServices: [Guid(BleProtocol.serviceUuid)],
+        );
+      }
     } on Object catch (e) {
-      _errorController.add('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
-      _updateStatus(BleConnectionStatus.disconnected);
+      await _scanSub?.cancel();
+      _scanSub = null;
+      if (!_disposed && !_demoMode && epoch == _scanEpoch) {
+        _emitError('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
+        _updateStatus(BleConnectionStatus.disconnected);
+      }
+      return;
+    }
+
+    if (_disposed || _demoMode || epoch != _scanEpoch) {
+      await _scanSub?.cancel();
+      _scanSub = null;
+      return;
+    }
+
+    final scanningStream =
+        isScanningStream?.call() ?? FlutterBluePlus.isScanning;
+    await _awaitFirstWithAbort<bool>(
+      scanningStream,
+      test: (scanning) => !scanning,
+      timeout: scanTimeout + const Duration(seconds: 2),
+      epoch: epoch,
+    );
+
+    await _scanSub?.cancel();
+    _scanSub = null;
+    if (_disposed || _demoMode || epoch != _scanEpoch) {
+      await _scanSub?.cancel();
+      _scanSub = null;
       return;
     }
     if (_status == BleConnectionStatus.scanning) {
       _updateStatus(BleConnectionStatus.disconnected);
+      if (found.isEmpty) {
+        _emitError(
+          'BLE スキャン完了: ${BleProtocol.deviceName} が見つかりませんでした'
+          '（ESP32 の電源を確認してください）',
+        );
+      }
     }
   }
 
   Future<void> connect(BluetoothDevice device) async {
     _demoMode = false;
+    _scanEpoch++;
+    _abortActiveWaits();
     _demoTimer?.cancel();
-    await FlutterBluePlus.stopScan();
+    await _safeStopScan();
+    await _scanSub?.cancel();
+    _scanSub = null;
     _updateStatus(BleConnectionStatus.connecting);
 
     await _connSub?.cancel();
@@ -272,12 +427,94 @@ class BleRobotService() {
 
   void _updateStatus(BleConnectionStatus next) {
     _status = next;
-    _statusController.add(next);
+    if (!_disposed && !_statusController.isClosed) {
+      _statusController.add(next);
+    }
+  }
+
+  void _emitError(String message) {
+    if (!_disposed && !_errorController.isClosed) {
+      _errorController.add(message);
+    }
+  }
+
+  void _abortActiveWaits() {
+    for (final cancel in _activeWaitCancels.toList()) {
+      cancel();
+    }
+  }
+
+  Future<T?> _awaitFirstWithAbort<T>(
+    Stream<T> stream, {
+    required bool Function(T value) test,
+    required Duration timeout,
+    required int epoch,
+  }) {
+    final completer = Completer<T?>();
+    StreamSubscription<T>? sub;
+    Timer? timer;
+    var done = false;
+
+    late final void Function() cancelWait;
+    void finish(T? val) {
+      if (done) {
+        return;
+      }
+      done = true;
+      timer?.cancel();
+      if (sub != null) {
+        unawaited(sub!.cancel());
+        sub = null;
+      }
+      _activeWaitCancels.remove(cancelWait);
+      if (!completer.isCompleted) {
+        completer.complete(val);
+      }
+    }
+
+    cancelWait = () => finish(null);
+    _activeWaitCancels.add(cancelWait);
+
+    timer = Timer(timeout, () => finish(null));
+    final createdSub = stream.listen(
+      (event) {
+        if (_disposed || epoch != _scanEpoch) {
+          finish(null);
+          return;
+        }
+        if (test(event)) {
+          finish(event);
+        }
+      },
+      onError: (_) => finish(null),
+      onDone: () => finish(null),
+    );
+    if (done) {
+      unawaited(createdSub.cancel());
+    } else {
+      sub = createdSub;
+    }
+    return completer.future;
+  }
+
+  Future<void> _safeStopScan() async {
+    try {
+      await (stopScanFn?.call() ?? FlutterBluePlus.stopScan());
+    } on Object catch (_) {
+      // ネイティブ未初期化・停止済み時は無視
+    }
   }
 
   Future<void> dispose() async {
+    final wasScanning = _status == BleConnectionStatus.scanning;
+    _disposed = true;
+    _scanEpoch++;
+    _abortActiveWaits();
     _demoTimer?.cancel();
     _keepAliveTimer?.cancel();
+    if (wasScanning) {
+      await _safeStopScan();
+    }
     await _scanSub?.cancel();
     await disconnect();
     await _statusController.close();
