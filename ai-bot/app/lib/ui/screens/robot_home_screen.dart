@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:ai_bot_app/application/robot_controller.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/domain/thermal_policy.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
+import 'package:ai_bot_app/ui/screens/vision_monitor_screen.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
 import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
@@ -162,91 +164,132 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
             right: 14,
             child: SafeArea(
               bottom: false,
-              child: Row(
-                children: [
-                  _StatusPill(
-                    icon: ui.bleStatus == BleConnectionStatus.connected
-                        ? Icons.bluetooth_connected
-                        : (ui.bleStatus == BleConnectionStatus.demo
-                              ? Icons.science_outlined
-                              : Icons.bluetooth_disabled),
-                    label: switch (ui.bleStatus) {
-                      BleConnectionStatus.connected => 'BLE接続中',
-                      BleConnectionStatus.demo => 'DEMO',
-                      BleConnectionStatus.scanning => 'スキャン中',
-                      BleConnectionStatus.connecting => '接続中',
-                      BleConnectionStatus.disconnected => '未接続',
-                    },
-                    color: ui.bleStatus == BleConnectionStatus.connected
-                        ? Colors.green
-                        : (ui.bleStatus == BleConnectionStatus.demo
-                              ? Colors.teal
-                              : Colors.orange),
-                  ),
-                  const SizedBox(width: 8),
-                  _StatusPill(
-                    icon: Icons.sensors,
-                    label:
-                        'F:${ui.telemetry.frontDisplay}  '
-                        'R:${ui.telemetry.rearDisplay}',
-                    color:
-                        (ui.telemetry.isFrontBlocked ||
-                            ui.telemetry.isRearBlocked)
-                        ? Colors.red
-                        : Colors.black54,
-                  ),
-                  const SizedBox(width: 8),
-                  _StatusPill(
-                    icon: ui.face.hasRearLidarDepth
-                        ? Icons.view_in_ar
-                        : (ui.face.dualCameraActive
-                              ? Icons.cameraswitch
-                              : Icons.camera_alt_outlined),
-                    label: ui.face.hasRearLidarDepth
-                        ? (ui.face.dualCameraActive
-                              ? '2眼・LiDAR ${ui.face.rearLidarDisplay}'
-                              : 'LiDAR ${ui.face.rearLidarDisplay}')
-                        : (ui.face.dualCameraActive ? '前後2眼' : '単眼'),
-                    color: ui.face.hasRearLidarDepth
-                        ? Colors.deepPurple
-                        : (ui.face.dualCameraActive
-                              ? Colors.indigo
-                              : Colors.black54),
-                  ),
-                  const Spacer(),
-                  if (ui.spatial.isActive) ...[
-                    _StatusPill(
-                      icon: Icons.explore,
-                      label: ui.spatial.lidarMeshActive
-                          ? 'SLAM・LiDAR'
-                          : 'SLAM',
-                      color: ui.spatial.isNavigating
-                          ? Colors.teal
-                          : Colors.deepPurple,
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _StatusPill(
+                              icon:
+                                  ui.bleStatus == BleConnectionStatus.connected
+                                  ? Icons.bluetooth_connected
+                                  : (ui.bleStatus == BleConnectionStatus.demo
+                                        ? Icons.science_outlined
+                                        : Icons.bluetooth_disabled),
+                              label: switch (ui.bleStatus) {
+                                BleConnectionStatus.connected => 'BLE接続中',
+                                BleConnectionStatus.demo => 'DEMO',
+                                BleConnectionStatus.scanning => 'スキャン中',
+                                BleConnectionStatus.connecting => '接続中',
+                                BleConnectionStatus.disconnected => '未接続',
+                              },
+                              color:
+                                  ui.bleStatus == BleConnectionStatus.connected
+                                  ? Colors.green
+                                  : (ui.bleStatus == BleConnectionStatus.demo
+                                        ? Colors.teal
+                                        : Colors.orange),
+                            ),
+                            const SizedBox(width: 8),
+                            _StatusPill(
+                              icon: Icons.sensors,
+                              label:
+                                  'F:${ui.telemetry.frontDisplay}  '
+                                  'R:${ui.telemetry.rearDisplay}',
+                              color:
+                                  (ui.telemetry.isFrontBlocked ||
+                                      ui.telemetry.isRearBlocked)
+                                  ? Colors.red
+                                  : Colors.black54,
+                            ),
+                            const SizedBox(width: 8),
+                            _StatusPill(
+                              icon: ui.face.hasRearLidarDepth
+                                  ? Icons.view_in_ar
+                                  : (ui.face.dualCameraActive
+                                        ? Icons.cameraswitch
+                                        : Icons.camera_alt_outlined),
+                              label: ui.face.hasRearLidarDepth
+                                  ? (ui.face.dualCameraActive
+                                        ? '2眼・LiDAR ${ui.face.rearLidarDisplay}'
+                                        : 'LiDAR ${ui.face.rearLidarDisplay}')
+                                  : (ui.face.dualCameraActive ? '前後2眼' : '単眼'),
+                              color: ui.face.hasRearLidarDepth
+                                  ? Colors.deepPurple
+                                  : (ui.face.dualCameraActive
+                                        ? Colors.indigo
+                                        : Colors.black54),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (ui.spatial.isActive) ...[
+                              _StatusPill(
+                                icon: Icons.explore,
+                                label: ui.spatial.lidarMeshActive
+                                    ? 'SLAM・LiDAR'
+                                    : 'SLAM',
+                                color: ui.spatial.isNavigating
+                                    ? Colors.teal
+                                    : Colors.deepPurple,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            if (ui.followMode != FollowMode.off) ...[
+                              _StatusPill(
+                                icon: ui.isSearchingTarget
+                                    ? Icons.radar
+                                    : Icons.directions_walk,
+                                label: ui.isSearchingTarget
+                                    ? '探索中'
+                                    : (ui.followMode == FollowMode.person
+                                          ? '後ろ追従'
+                                          : '顔追従'),
+                                color: ui.isSearchingTarget
+                                    ? Colors.amber
+                                    : Colors.blue,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            if (ThermalPolicy.forLevel(
+                              ui.thermalLevel,
+                            ).showThermalPill) ...[
+                              _StatusPill(
+                                icon: Icons.thermostat,
+                                label:
+                                    ui.thermalLevel ==
+                                        DeviceThermalLevel.critical
+                                    ? '冷却中'
+                                    : '高温制限',
+                                color:
+                                    ui.thermalLevel ==
+                                        DeviceThermalLevel.critical
+                                    ? Colors.red.shade700
+                                    : Colors.deepOrange,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            if (ui.liveConnected)
+                              const _StatusPill(
+                                icon: Icons.graphic_eq,
+                                label: 'LIVE',
+                                color: Colors.deepOrange,
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (ui.followMode != FollowMode.off) ...[
-                    _StatusPill(
-                      icon: ui.isSearchingTarget
-                          ? Icons.radar
-                          : Icons.directions_walk,
-                      label: ui.isSearchingTarget
-                          ? '探索中'
-                          : (ui.followMode == FollowMode.person
-                                ? '後ろ追従'
-                                : '顔追従'),
-                      color: ui.isSearchingTarget ? Colors.amber : Colors.blue,
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (ui.liveConnected)
-                    const _StatusPill(
-                      icon: Icons.graphic_eq,
-                      label: 'LIVE',
-                      color: Colors.deepOrange,
-                    ),
-                ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -506,6 +549,16 @@ class const _ControlDrawer({
                   ActionChip(
                     label: const Text('ダンス'),
                     onPressed: () => unawaited(ctrl.doHappyDance()),
+                  ),
+                  Builder(
+                    builder: (drawerCtx) => ActionChip(
+                      label: const Text('ビジョンモニター'),
+                      onPressed: () => Navigator.of(drawerCtx).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const VisionMonitorScreen(),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),

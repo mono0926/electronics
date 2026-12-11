@@ -177,6 +177,25 @@ class const MotionController._() {
     return 0xFFFF;
   }
 
+  /// 前面 ToF (mm) と前面 TrueDepth 距離 (mm) を安全側で統合する。
+  static int fuseFrontDistanceMm({
+    required int tofFrontMm,
+    required int trueDepthFrontMm,
+  }) {
+    final validTof = tofFrontMm > 0 && tofFrontMm < 0xFFFF;
+    final validDepth = trueDepthFrontMm > 0 && trueDepthFrontMm < 5000;
+    if (validTof && validDepth) {
+      return math.min(tofFrontMm, trueDepthFrontMm);
+    }
+    if (validTof) {
+      return tofFrontMm;
+    }
+    if (validDepth) {
+      return trueDepthFrontMm;
+    }
+    return 0xFFFF;
+  }
+
   /// 背面 LiDAR の左/中央/右 3 ゾーン距離から後退・探索時の回避旋回バイアス (-24..+24) を算出する。
   static int computeReactiveRearAvoidanceBias({
     required int leftMm,

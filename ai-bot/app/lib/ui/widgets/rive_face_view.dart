@@ -21,7 +21,8 @@ class const RiveFaceView({
   State<RiveFaceView> createState() => _RiveFaceViewState();
 }
 
-class _RiveFaceViewState() extends State<RiveFaceView>
+class _RiveFaceViewState()
+    extends State<RiveFaceView>
     with SingleTickerProviderStateMixin {
   late final AnimationController _demoSpeakController;
   rive.File? _file;

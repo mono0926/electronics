@@ -41,6 +41,10 @@ class DualCameraService() {
                   (event['rearDepthCenterMm'] as num?)?.toInt() ?? 0xFFFF,
               rearDepthRightMm:
                   (event['rearDepthRightMm'] as num?)?.toInt() ?? 0xFFFF,
+              frontTrueDepthActive: event['frontTrueDepthActive'] == true,
+              frontDepthMm: (event['frontDepthMm'] as num?)?.toInt() ?? 0xFFFF,
+              smileScore: (event['smileScore'] as num?)?.toDouble() ?? 0.0,
+              isLookingAtRobot: event['isLookingAtRobot'] == true,
             );
           }
           return FaceDetectionResult.none;
@@ -138,6 +142,79 @@ class DualCameraService() {
         'maxWidth': maxWidth,
         'quality': quality,
       });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<void> setVisionThrottle({required double minIntervalSec}) async {
+    try {
+      await _methodChannel.invokeMethod<void>('setVisionThrottle', {
+        'minIntervalSec': minIntervalSec,
+      });
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
+
+  Future<bool> isTelephotoSupported() async {
+    try {
+      final supported = await _methodChannel.invokeMethod<bool>(
+        'isTelephotoSupported',
+      );
+      return supported ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<({Uint8List jpeg, bool opticalTelephoto})?> captureTelephotoJpeg({
+    int maxWidth = 1024,
+    double quality = 0.80,
+  }) async {
+    try {
+      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'captureTelephotoJpeg',
+        {'maxWidth': maxWidth, 'quality': quality},
+      );
+      final bytes = res?['jpeg'];
+      if (bytes is! Uint8List) {
+        return null;
+      }
+      return (
+        jpeg: bytes,
+        opticalTelephoto: res?['opticalTelephoto'] == true,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<void> setDepthHeatmapEnabled({required bool enabled}) async {
+    try {
+      await _methodChannel.invokeMethod<void>('setDepthHeatmapEnabled', {
+        'enabled': enabled,
+      });
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
+
+  Future<Uint8List?> captureDepthHeatmapJpeg() async {
+    try {
+      return await _methodChannel.invokeMethod<Uint8List>(
+        'captureDepthHeatmapJpeg',
+      );
     } on MissingPluginException {
       return null;
     } on PlatformException {

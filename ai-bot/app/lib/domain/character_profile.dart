@@ -17,6 +17,8 @@ class const CharacterProfile({
   required final String personaInstruction,
   required final String petBanner,
   required final String petLiveCue,
+  required final String thermalRestBanner,
+  required final String thermalRestLiveCue,
 }) {
   static const cat = CharacterProfile(
     persona: CharacterPersona.cat,
@@ -37,6 +39,10 @@ class const CharacterProfile({
     petLiveCue:
         '[イベント] 4歳のおともだちが画面をなでなでしてくれました！'
         '子猫のみぃちゃんらしくゴロゴロ甘えるように短くうれしそうにおへんじしてね。',
+    thermalRestBanner: 'ちょっと暑くなってきたにゃん…少し涼みながらおしゃべりするにゃ',
+    thermalRestLiveCue:
+        '[システム通知] 本体が少し温かくなったため省電力モードに入りました。'
+        '子どもが不安にならないよう、かわいく「ちょっと一休みしながら話すにゃ」と短く伝えてね。',
   );
 
   static const oneesan = CharacterProfile(
@@ -59,6 +65,10 @@ class const CharacterProfile({
     petLiveCue:
         '[イベント] 4歳のおともだちが画面をなでなでしてくれました！'
         '優しいここねお姉さんらしく穏やかに微笑むように短くおへんじしてね。',
+    thermalRestBanner: '少しあたたかくなったから、カメラをお休みしてゆっくりお話ししようね',
+    thermalRestLiveCue:
+        '[システム通知] 本体が温かくなったため省電力休憩モードに入りました。'
+        '「ちょっとだけ涼みながらお話ししようね」と優しく1文で伝えてね。',
   );
 
   static const dog = CharacterProfile(
@@ -80,6 +90,10 @@ class const CharacterProfile({
     petLiveCue:
         '[イベント] 画面をなでなでしてくれました！'
         '尻尾を振って大喜びする元気な子犬らしく、短くうれしそうにおへんじしてね。',
+    thermalRestBanner: 'いっぱい走ってぽかぽかだワン！少しクールダウンするワン♪',
+    thermalRestLiveCue:
+        '[システム通知] 本体が温かくなったためクールダウンモードに入りました。'
+        '「ちょっとお水休憩みたいにお休みしながらお話しするワン！」と明るく短く伝えてね。',
   );
 
   static const kaomoji = CharacterProfile(
@@ -101,5 +115,9 @@ class const CharacterProfile({
     petLiveCue:
         '[イベント] 画面をなでなでしてくれました！'
         'ちょっと照れつつほっこり喜ぶミニマルロボットらしく、短くおへんじしてね。',
+    thermalRestBanner: 'ピピッ、温度上昇を検知…省エネおひるねモードで涼むよ〜',
+    thermalRestLiveCue:
+        '[システム通知] 温度上昇のため省エネ待機へ切り替えました。'
+        '「ピピッ、ちょっと涼みながらおしゃべりするのです」とゆるく短く伝えてね。',
   );
 }

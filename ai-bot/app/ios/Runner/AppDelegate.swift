@@ -27,5 +27,15 @@ import UIKit
     ) {
       ArkitSpatialPlugin.register(with: spatialRegistrar)
     }
+    if let hapticsRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "CoreHapticsPlugin"
+    ) {
+      CoreHapticsPlugin.register(with: hapticsRegistrar)
+    }
+    if let thermalRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "ThermalMonitorPlugin"
+    ) {
+      ThermalMonitorPlugin.register(with: thermalRegistrar)
+    }
   }
 }

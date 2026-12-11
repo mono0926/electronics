@@ -15,7 +15,6 @@ class const SpatialMapOverlay({
 
   @override
   Widget build(BuildContext context) {
-    final grid = spatial.grid ?? OccupancyGrid.empty();
     final trackColor = switch (spatial.pose.trackingState) {
       SpatialTrackingState.normal => Colors.greenAccent,
       SpatialTrackingState.limited => Colors.amberAccent,
@@ -94,27 +93,11 @@ class const SpatialMapOverlay({
           const SizedBox(height: 6),
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: GestureDetector(
-              key: const Key('spatial_minimap_canvas'),
-              onTapDown: (details) {
-                final gx = (details.localPosition.dx / _mapSize) * grid.width;
-                final gz = (details.localPosition.dy / _mapSize) * grid.height;
-                final world = grid.gridToWorld(
-                  gx.floor().clamp(0, grid.width - 1),
-                  gz.floor().clamp(0, grid.height - 1),
-                );
-                onNavigateToPoint(world.x, world.z);
-              },
-              child: SizedBox(
-                width: _mapSize,
-                height: _mapSize,
-                child: CustomPaint(
-                  painter: _SpatialGridPainter(
-                    grid: grid,
-                    spatial: spatial,
-                  ),
-                ),
-              ),
+            child: SpatialMapCanvas(
+              canvasKey: const Key('spatial_minimap_canvas'),
+              spatial: spatial,
+              size: _mapSize,
+              onNavigateToPoint: onNavigateToPoint,
             ),
           ),
           const SizedBox(height: 4),
@@ -132,11 +115,46 @@ class const SpatialMapOverlay({
   }
 }
 
+/// 再利用可能なインタラクティブ 2D 占有格子マップ描画・タップ移動キャンバス。
+class const SpatialMapCanvas({
+  required final SpatialNavigationState spatial,
+  required final double size,
+  required final void Function(double xM, double zM) onNavigateToPoint,
+  final Key? canvasKey,
+  super.key,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final grid = spatial.grid ?? OccupancyGrid.empty();
+    return GestureDetector(
+      key: canvasKey,
+      onTapDown: (details) {
+        final gx = (details.localPosition.dx / size) * grid.width;
+        final gz = (details.localPosition.dy / size) * grid.height;
+        final world = grid.gridToWorld(
+          gx.floor().clamp(0, grid.width - 1),
+          gz.floor().clamp(0, grid.height - 1),
+        );
+        onNavigateToPoint(world.x, world.z);
+      },
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(
+          painter: _SpatialGridPainter(
+            grid: grid,
+            spatial: spatial,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class const _SpatialGridPainter({
   required final OccupancyGrid grid,
   required final SpatialNavigationState spatial,
 }) extends CustomPainter {
-
   @override
   void paint(Canvas canvas, Size size) {
     final bgPaint = Paint()..color = const Color(0xFF121722);

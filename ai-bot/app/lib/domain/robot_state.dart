@@ -2,6 +2,7 @@ import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
+import 'package:ai_bot_app/domain/thermal_policy.dart';
 
 enum FaceStyle() {
   catRive,
@@ -22,8 +23,9 @@ enum FaceStyle() {
 
   bool get isRive => switch (this) {
     FaceStyle.catRive || FaceStyle.dogRive || FaceStyle.kaomojiRive => true,
-    FaceStyle.catIllust || FaceStyle.oneesanIllust || FaceStyle.dogIllust =>
-      false,
+    FaceStyle.catIllust ||
+    FaceStyle.oneesanIllust ||
+    FaceStyle.dogIllust => false,
   };
 
   bool get isCat => this == FaceStyle.catRive || this == FaceStyle.catIllust;
@@ -98,6 +100,10 @@ class const FaceDetectionResult({
   final int rearDepthLeftMm = 0xFFFF,
   final int rearDepthCenterMm = 0xFFFF,
   final int rearDepthRightMm = 0xFFFF,
+  final bool frontTrueDepthActive = false,
+  final int frontDepthMm = 0xFFFF,
+  final double smileScore = 0.0,
+  final bool isLookingAtRobot = false,
 }) {
   static const none = FaceDetectionResult(
     detected: false,
@@ -112,6 +118,14 @@ class const FaceDetectionResult({
   bool get hasRearLidarDepth =>
       lidarActive && rearDepthMinMm > 0 && rearDepthMinMm < 5000;
 
+  bool get hasFrontTrueDepth =>
+      frontTrueDepthActive && frontDepthMm > 0 && frontDepthMm < 5000;
+
+  bool get isSmiling => detected && smileScore >= 0.58;
+
+  String get frontDepthDisplay =>
+      hasFrontTrueDepth ? '${(frontDepthMm / 10).round()}cm' : '--';
+
   String get rearLidarDisplay =>
       hasRearLidarDepth ? '${(rearDepthMinMm / 10).round()}cm' : '--';
 
@@ -119,9 +133,13 @@ class const FaceDetectionResult({
     bool? dualCameraActive,
     String? activeCamera,
     bool? lidarActive,
+    bool? frontTrueDepthActive,
   }) {
     final nextLidar = lidarActive ?? this.lidarActive;
     final resetDepth = lidarActive == false;
+    final nextFrontTrueDepth =
+        frontTrueDepthActive ?? this.frontTrueDepthActive;
+    final resetFrontDepth = frontTrueDepthActive == false;
     return FaceDetectionResult(
       detected: detected,
       centerX: centerX,
@@ -142,6 +160,10 @@ class const FaceDetectionResult({
       rearDepthLeftMm: resetDepth ? 0xFFFF : rearDepthLeftMm,
       rearDepthCenterMm: resetDepth ? 0xFFFF : rearDepthCenterMm,
       rearDepthRightMm: resetDepth ? 0xFFFF : rearDepthRightMm,
+      frontTrueDepthActive: nextFrontTrueDepth,
+      frontDepthMm: resetFrontDepth ? 0xFFFF : frontDepthMm,
+      smileScore: smileScore,
+      isLookingAtRobot: isLookingAtRobot,
     );
   }
 }
@@ -203,6 +225,7 @@ class const RobotUiState({
   required final bool isBeingPetted,
   final double speechLevel = 0.0,
   final SpatialNavigationState spatial = const SpatialNavigationState(),
+  final DeviceThermalLevel thermalLevel = DeviceThermalLevel.nominal,
   required final List<MemoryFact> memories,
   required final String userTranscript,
   required final String aiTranscript,
@@ -248,6 +271,7 @@ class const RobotUiState({
     bool? isBeingPetted,
     double? speechLevel,
     SpatialNavigationState? spatial,
+    DeviceThermalLevel? thermalLevel,
     List<MemoryFact>? memories,
     String? userTranscript,
     String? aiTranscript,
@@ -271,6 +295,7 @@ class const RobotUiState({
       isBeingPetted: isBeingPetted ?? this.isBeingPetted,
       speechLevel: speechLevel ?? this.speechLevel,
       spatial: spatial ?? this.spatial,
+      thermalLevel: thermalLevel ?? this.thermalLevel,
       memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
       aiTranscript: aiTranscript ?? this.aiTranscript,

@@ -21,6 +21,8 @@
 		A1B2C3D40000000100000002 /* DualCameraVisionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000100000001 /* DualCameraVisionPlugin.swift */; };
 		A1B2C3D40000000200000002 /* LiveAudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000200000001 /* LiveAudioPlugin.swift */; };
 		A1B2C3D40000000300000002 /* ArkitSpatialPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000300000001 /* ArkitSpatialPlugin.swift */; };
+		A1B2C3D40000000400000002 /* CoreHapticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000400000001 /* CoreHapticsPlugin.swift */; };
+		A1B2C3D40000000500000002 /* ThermalMonitorPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000500000001 /* ThermalMonitorPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -69,6 +71,8 @@
 		A1B2C3D40000000100000001 /* DualCameraVisionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualCameraVisionPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000200000001 /* LiveAudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000300000001 /* ArkitSpatialPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArkitSpatialPlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000400000001 /* CoreHapticsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreHapticsPlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000500000001 /* ThermalMonitorPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThermalMonitorPlugin.swift; sourceTree = "<group>"; };
 		ADABE42D290571CF583539A6 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		ADD7B4A6C945156DEF1822FC /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
 		B2AFA9CFC7BE9A6EAF40CAAD /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
@@ -174,6 +178,8 @@
 				A1B2C3D40000000100000001 /* DualCameraVisionPlugin.swift */,
 				A1B2C3D40000000200000001 /* LiveAudioPlugin.swift */,
 				A1B2C3D40000000300000001 /* ArkitSpatialPlugin.swift */,
+				A1B2C3D40000000400000001 /* CoreHapticsPlugin.swift */,
+				A1B2C3D40000000500000001 /* ThermalMonitorPlugin.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -402,6 +408,8 @@
 				A1B2C3D40000000100000002 /* DualCameraVisionPlugin.swift in Sources */,
 				A1B2C3D40000000200000002 /* LiveAudioPlugin.swift in Sources */,
 				A1B2C3D40000000300000002 /* ArkitSpatialPlugin.swift in Sources */,
+				A1B2C3D40000000400000002 /* CoreHapticsPlugin.swift in Sources */,
+				A1B2C3D40000000500000002 /* ThermalMonitorPlugin.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

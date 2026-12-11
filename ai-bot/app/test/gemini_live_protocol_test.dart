@@ -27,7 +27,7 @@ void main() {
     });
 
     test(
-      'builds setup message with memory, compression, and 14 tools',
+      'builds setup message with memory, compression, and 15 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
@@ -81,8 +81,7 @@ void main() {
             entry.value.$1,
           );
           final parts =
-              (styleSetup['systemInstruction']
-                      as Map<String, dynamic>)['parts']
+              (styleSetup['systemInstruction'] as Map<String, dynamic>)['parts']
                   as List<dynamic>;
           final instr = (parts.first as Map<String, dynamic>)['text'] as String;
           expect(instr, contains(entry.value.$2));
@@ -101,7 +100,7 @@ void main() {
         final decls =
             (tools.first as Map<String, dynamic>)['functionDeclarations']
                 as List<dynamic>;
-        expect(decls.length, 14);
+        expect(decls.length, 15);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -119,6 +118,7 @@ void main() {
             'stop_spatial_exploration',
             'navigate_to_waypoint',
             'return_home',
+            'inspect_detail',
           ]),
         );
       },

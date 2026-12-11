@@ -52,7 +52,8 @@ class const IllustratedFaceView({
   State<IllustratedFaceView> createState() => _IllustratedFaceViewState();
 }
 
-class _IllustratedFaceViewState() extends State<IllustratedFaceView>
+class _IllustratedFaceViewState()
+    extends State<IllustratedFaceView>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animController;
   IllustratedCharacterAssets? _precachedAssets;
@@ -240,7 +241,6 @@ class const _IllustratedEffectsPainter({
   required final bool isBeingPetted,
   final Offset? petFocalPoint,
 }) extends CustomPainter {
-
   @override
   void paint(Canvas canvas, Size size) {
     final headCenter = Offset(size.width * 0.5, size.height * 0.5);

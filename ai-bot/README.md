@@ -72,7 +72,7 @@ _※画像は AI 生成による完成イメージです_
 ```text
 ai-bot/
 ├── README.md                    ← このファイル
-├── app/                         ← iPhone 11 / 12 Pro 用 Flutter (iOS) アプリ（Rive / イラスト 6 顔表現 + RMS リップシンク + ARKit LiDAR SLAM/A* + Gemini Live API + BLE）
+├── app/                         ← iPhone 11 / 12 Pro 用 Flutter (iOS) アプリ（Rive / イラスト 6 顔表現 + CoreHaptics + サーマル制御 + ARKit LiDAR SLAM/A* + 2x望遠 + ビジョンモニター + Gemini Live API + BLE）
 ├── rive/                        ← Rive CLI (RML) 顔アニメーションソース (`kaomoji_face`, `cat_face`, `dog_face`)
 ├── docs/
 │   ├── getting_started_guide.md ← 部品調達〜完成までのステップバイステップガイド 👈 まずはこちら！

@@ -7,9 +7,11 @@ import 'package:ai_bot_app/data/ble_robot_service.dart';
 import 'package:ai_bot_app/data/dual_camera_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
+import 'package:ai_bot_app/data/haptics_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
 import 'package:ai_bot_app/data/memory_repository.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
+import 'package:ai_bot_app/data/thermal_monitor_service.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
@@ -17,6 +19,7 @@ import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/path_planner.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
+import 'package:ai_bot_app/domain/thermal_policy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,6 +41,14 @@ final dualCameraServiceProvider = Provider<DualCameraService>(
   (ref) => DualCameraService(),
 );
 
+final hapticsServiceProvider = Provider<HapticsService>(
+  (ref) => HapticsService(),
+);
+
+final thermalMonitorServiceProvider = Provider<ThermalMonitorService>(
+  (ref) => ThermalMonitorService(),
+);
+
 final liveAudioServiceProvider = Provider<LiveAudioService>(
   (ref) => LiveAudioService(),
 );
@@ -54,6 +65,14 @@ final settingsRepositoryProvider = Provider<SettingsRepository>(
 
 final memoryRepositoryProvider = Provider<MemoryRepository>(
   (ref) => MemoryRepository(),
+);
+
+final petResetDurationProvider = Provider<Duration>(
+  (ref) => const Duration(milliseconds: 1600),
+);
+
+final petLiveIdleTimeoutProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 60),
 );
 
 final robotControllerProvider = NotifierProvider<RobotController, RobotUiState>(
@@ -84,6 +103,7 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<BotTelemetry>? _telemSub;
   StreamSubscription<FaceDetectionResult>? _visionSub;
   StreamSubscription<ArkitSpatialUpdate>? _spatialSub;
+  StreamSubscription<DeviceThermalLevel>? _thermalSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
   StreamSubscription<Uint8List>? _micSub;
   StreamSubscription<double>? _outputLevelSub;
@@ -112,9 +132,12 @@ class RobotController() extends Notifier<RobotUiState> {
   static const _searchTimeout = Duration(milliseconds: 3500);
 
   Timer? _petResetTimer;
+  Timer? _petLiveIdleTimer;
+  Timer? _smileResetTimer;
   Timer? _idleTimer;
   DateTime _lastActivityAt = DateTime.now();
   DateTime? _lastPetCueSentAt;
+  DateTime? _lastSmileReactionAt;
   DateTime? _lastHapticAt;
   static const _idleSleepTimeout = Duration(seconds: 35);
 
@@ -126,6 +149,13 @@ class RobotController() extends Notifier<RobotUiState> {
   bool _wantsLiveSession = false;
   bool _liveConnectionHadError = false;
   bool _bleBannerIsError = false;
+  bool _petTriggeredLive = false;
+  bool _thermalForcedSingleCam = false;
+  bool _thermalCriticalCueSent = false;
+  int _thermalEpoch = 0;
+  Future<void> _thermalQueue = Future<void>.value();
+  DeviceThermalLevel? _lastQueuedThermalLevel;
+  bool _cameraStartedOnce = false;
   int _liveSessionEpoch = 0;
   CharacterPersona? _connectedLivePersona;
   String? _pendingResumptionHandle;
@@ -144,10 +174,19 @@ class RobotController() extends Notifier<RobotUiState> {
   ArkitSpatialService get _spatial => ref.read(arkitSpatialServiceProvider);
   BleRobotService get _ble => ref.read(bleServiceProvider);
   DualCameraService get _camera => ref.read(dualCameraServiceProvider);
+  HapticsService get _haptics => ref.read(hapticsServiceProvider);
+  ThermalMonitorService get _thermal => ref.read(thermalMonitorServiceProvider);
   LiveAudioService get _audio => ref.read(liveAudioServiceProvider);
   GeminiLiveService get _live => ref.read(geminiLiveServiceProvider);
   SettingsRepository get _settingsRepo => ref.read(settingsRepositoryProvider);
   MemoryRepository get _memoryRepo => ref.read(memoryRepositoryProvider);
+
+  int get _effectiveFrontDistanceMm => MotionController.fuseFrontDistanceMm(
+    tofFrontMm: state.telemetry.frontMm,
+    trueDepthFrontMm: state.face.hasFrontTrueDepth
+        ? state.face.frontDepthMm
+        : 0xFFFF,
+  );
 
   int get _effectiveRearDistanceMm => MotionController.fuseRearDistanceMm(
     tofRearMm: state.telemetry.rearMm,
@@ -222,6 +261,9 @@ class RobotController() extends Notifier<RobotUiState> {
       if (!connected) {
         _connectedLivePersona = null;
         _wantsLiveSession = false;
+        _petTriggeredLive = false;
+        _petLiveIdleTimer?.cancel();
+        _petLiveIdleTimer = null;
       } else {
         _connectedLivePersona ??= state.settings.faceStyle.persona;
       }
@@ -250,6 +292,23 @@ class RobotController() extends Notifier<RobotUiState> {
       _liveConnectionHadError = true;
       state = state.copyWith(statusBanner: err);
     });
+
+    if (!kIsWeb) {
+      final initialThermal = await _thermal.currentLevel();
+      if (!ref.mounted) {
+        return;
+      }
+      await _enqueueThermalChange(initialThermal, allowCameraRestart: false);
+      if (!ref.mounted) {
+        return;
+      }
+      _thermalSub = _thermal.thermalStream.listen((level) {
+        if (level == _lastQueuedThermalLevel) {
+          return;
+        }
+        unawaited(_enqueueThermalChange(level));
+      });
+    }
 
     try {
       await WakelockPlus.enable();
@@ -286,7 +345,7 @@ class RobotController() extends Notifier<RobotUiState> {
         return;
       }
       final started = await _camera.start(
-        dualCamera: settings.dualCameraEnabled,
+        dualCamera: settings.dualCameraEnabled && !_thermalForcedSingleCam,
         preferredCamera: state.cameraMode == CameraCaptureMode.rearUltraWide
             ? 'rear'
             : 'front',
@@ -294,6 +353,7 @@ class RobotController() extends Notifier<RobotUiState> {
       if (!ref.mounted) {
         return;
       }
+      _cameraStartedOnce = true;
       state = state.copyWith(
         face: state.face.copyWith(
           dualCameraActive: started.dualActive,
@@ -308,6 +368,10 @@ class RobotController() extends Notifier<RobotUiState> {
             state.followMode != FollowMode.off ||
             state.spatial.isActive ||
             _isDrainingQueue) {
+          return;
+        }
+        if (state.mood == RobotMood.sleepy && !kIsWeb) {
+          unawaited(_haptics.play(PetHapticPattern.heartbeat));
           return;
         }
         if (DateTime.now().difference(_lastActivityAt) >= _idleSleepTimeout &&
@@ -335,11 +399,44 @@ class RobotController() extends Notifier<RobotUiState> {
 
     if (face.detected || face.personDetected) {
       _lastActivityAt = DateTime.now();
-      if (state.mood == RobotMood.sleepy && !state.liveConnected) {
+      final isThermalCritical =
+          state.thermalLevel == DeviceThermalLevel.critical;
+      if (state.mood == RobotMood.sleepy &&
+          !state.liveConnected &&
+          !isThermalCritical) {
         state = state.copyWith(
           mood: RobotMood.happy,
           statusBanner: _defaultBanner(state.settings),
         );
+      } else if (!isThermalCritical &&
+          state.mood != RobotMood.sleepy &&
+          face.sourceIsFront &&
+          face.isSmiling &&
+          face.isLookingAtRobot &&
+          state.mood != RobotMood.speaking &&
+          !state.isTurning &&
+          !state.isBeingPetted) {
+        final now = DateTime.now();
+        if (_lastSmileReactionAt == null ||
+            now.difference(_lastSmileReactionAt!) >=
+                const Duration(seconds: 8)) {
+          _lastSmileReactionAt = now;
+          unawaited(_haptics.play(PetHapticPattern.smileChime));
+          state = state.copyWith(mood: RobotMood.happy);
+          _smileResetTimer?.cancel();
+          _smileResetTimer = Timer(const Duration(milliseconds: 2200), () {
+            if (!ref.mounted) {
+              return;
+            }
+            if (state.mood == RobotMood.happy && !state.isBeingPetted) {
+              state = state.copyWith(
+                mood: state.liveConnected
+                    ? RobotMood.listening
+                    : RobotMood.neutral,
+              );
+            }
+          });
+        }
       }
     }
 
@@ -355,7 +452,7 @@ class RobotController() extends Notifier<RobotUiState> {
       final rawCmd = MotionController.computeFollowFace(
         face,
         maxSpeedPct: state.settings.maxSpeedPercent,
-        frontDistanceMm: state.telemetry.frontMm,
+        frontDistanceMm: _effectiveFrontDistanceMm,
       );
       unawaited(sendMotor(rawCmd.leftPct, rawCmd.rightPct));
       if (face.detected && state.mood != RobotMood.happy) {
@@ -385,7 +482,7 @@ class RobotController() extends Notifier<RobotUiState> {
     final rawCmd = MotionController.computeFollowPerson(
       face,
       maxSpeedPct: state.settings.maxSpeedPercent,
-      frontDistanceMm: state.telemetry.frontMm,
+      frontDistanceMm: _effectiveFrontDistanceMm,
       rearDistanceMm: _effectiveRearDistanceMm,
       lastKnownTargetX: _lastTargetCenterX,
       searchWhenLost: canSearch,
@@ -466,7 +563,7 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> emergencyStop() async {
-    unawaited(HapticFeedback.heavyImpact());
+    unawaited(_haptics.play(PetHapticPattern.shiver));
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     await sendMotor(0, 0, emergencyStop: true);
@@ -560,43 +657,95 @@ class RobotController() extends Notifier<RobotUiState> {
     );
   }
 
-  /// 画面をなでなでしたときの喜び反応（ハート＆キャラクター別リアクション）。
+  /// 画面をなでなでしたときの喜び反応（CoreHaptics＋キャラクター反応＋未接続時オートLive）。
   void onPetted() {
     final now = DateTime.now();
     _lastActivityAt = now;
-    if (_lastHapticAt == null ||
-        now.difference(_lastHapticAt!) >= const Duration(milliseconds: 400)) {
-      _lastHapticAt = now;
-      unawaited(HapticFeedback.lightImpact());
-    }
-    _petResetTimer?.cancel();
     final profile = state.settings.faceStyle.profile;
+    if (_lastHapticAt == null ||
+        now.difference(_lastHapticAt!) >= const Duration(milliseconds: 650)) {
+      _lastHapticAt = now;
+      unawaited(_haptics.play(PetHapticPattern.forPersona(profile.persona)));
+    }
+    final petBanner = profile.petBanner;
+    _petResetTimer?.cancel();
     state = state.copyWith(
       isBeingPetted: true,
       mood: RobotMood.happy,
-      statusBanner: profile.petBanner,
+      statusBanner: petBanner,
     );
-    _petResetTimer = Timer(const Duration(milliseconds: 1600), () {
+    _petResetTimer = Timer(ref.read(petResetDurationProvider), () {
       if (!ref.mounted) {
         return;
       }
+      final isCritical = state.thermalLevel == DeviceThermalLevel.critical;
+      final canResetMood = state.mood == RobotMood.happy;
+      final canResetBanner =
+          state.statusBanner == petBanner &&
+          !_isReconnectingLive &&
+          !_isStartingLive;
       state = state.copyWith(
         isBeingPetted: false,
-        mood: state.liveConnected ? RobotMood.listening : RobotMood.neutral,
-        statusBanner: _isReconnectingLive
-            ? null
-            : (state.liveConnected
-                  ? _connectedBanner(state.settings)
-                  : _defaultBanner(state.settings)),
+        mood: canResetMood
+            ? (state.liveConnected
+                  ? RobotMood.listening
+                  : (isCritical ? RobotMood.sleepy : RobotMood.neutral))
+            : null,
+        statusBanner: canResetBanner
+            ? (isCritical
+                  ? state.settings.faceStyle.profile.thermalRestBanner
+                  : (state.liveConnected
+                        ? _connectedBanner(state.settings)
+                        : _defaultBanner(state.settings)))
+            : null,
       );
     });
 
-    if (_live.isConnected &&
-        (_lastPetCueSentAt == null ||
-            now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4))) {
-      _lastPetCueSentAt = now;
-      _live.sendText(profile.petLiveCue);
+    if (_live.isConnected) {
+      if (_petTriggeredLive) {
+        _armPetLiveIdleTimer();
+      }
+      if (_lastPetCueSentAt == null ||
+          now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4)) {
+        _lastPetCueSentAt = now;
+        _live.sendText(profile.petLiveCue);
+      }
+      return;
     }
+
+    if (state.settings.hasGeminiCredentials &&
+        !_isStartingLive &&
+        !_isReconnectingLive &&
+        !_wantsLiveSession) {
+      unawaited(_startPetTriggeredLiveSession(profile.petLiveCue));
+    }
+  }
+
+  void _armPetLiveIdleTimer() {
+    _petLiveIdleTimer?.cancel();
+    _petLiveIdleTimer = Timer(ref.read(petLiveIdleTimeoutProvider), () {
+      if (ref.mounted && _petTriggeredLive && _live.isConnected) {
+        unawaited(stopLiveSession());
+      }
+    });
+  }
+
+  Future<void> _startPetTriggeredLiveSession(String cue) async {
+    if (_isStartingLive ||
+        _isReconnectingLive ||
+        _wantsLiveSession ||
+        _live.isConnected) {
+      return;
+    }
+    _petTriggeredLive = true;
+    _lastPetCueSentAt = DateTime.now();
+    final ok = await startLiveSession();
+    if (!ref.mounted || !ok || !_live.isConnected || !_petTriggeredLive) {
+      _petTriggeredLive = false;
+      return;
+    }
+    _live.sendText(cue);
+    _armPetLiveIdleTimer();
   }
 
   void setMood(RobotMood mood) {
@@ -693,6 +842,7 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> _performHappyDance(int epoch) async {
+    unawaited(_haptics.play(PetHapticPattern.dance));
     state = state.copyWith(
       mood: RobotMood.happy,
       statusBanner: 'わーい！うれしいダンス中 🐶✨',
@@ -782,7 +932,7 @@ class RobotController() extends Notifier<RobotUiState> {
       if (stopMm != null) {
         final dist = drive.checkRear
             ? _effectiveRearDistanceMm
-            : state.telemetry.frontMm;
+            : _effectiveFrontDistanceMm;
         if (dist <= stopMm) {
           break;
         }
@@ -923,24 +1073,41 @@ class RobotController() extends Notifier<RobotUiState> {
         _live.sendAudioPcm16k(pcmBytes);
       });
 
-      _videoFrameTimer?.cancel();
-      _videoFrameTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-        if (!_live.isConnected) {
+      _restartLiveVideoTimer();
+      return true;
+    } finally {
+      _isStartingLive = false;
+    }
+  }
+
+  void _restartLiveVideoTimer() {
+    _videoFrameTimer?.cancel();
+    if (!_live.isConnected) {
+      _videoFrameTimer = null;
+      return;
+    }
+    final profile = ThermalPolicy.forLevel(state.thermalLevel);
+    _videoFrameTimer = Timer.periodic(
+      Duration(seconds: profile.liveVideoIntervalSec),
+      (_) async {
+        if (!ref.mounted || !_live.isConnected) {
           return;
         }
         final jpeg = state.spatial.isActive && !state.spatial.isDemoSimulated
             ? await _spatial.captureAnnotatedJpeg(
                 waypoints: state.spatial.candidateWaypoints,
+                quality: profile.liveJpegQuality,
               )
-            : await _camera.captureJpeg(mode: state.cameraMode);
+            : await _camera.captureJpeg(
+                mode: state.cameraMode,
+                maxWidth: profile.liveJpegMaxWidth,
+                quality: profile.liveJpegQuality,
+              );
         if (jpeg != null && ref.mounted && _live.isConnected) {
           _live.sendVideoFrameJpeg(jpeg);
         }
-      });
-      return true;
-    } finally {
-      _isStartingLive = false;
-    }
+      },
+    );
   }
 
   Future<void> _stopLiveMediaStreams() async {
@@ -954,6 +1121,9 @@ class RobotController() extends Notifier<RobotUiState> {
   Future<void> stopLiveSession() async {
     _liveSessionEpoch++;
     _wantsLiveSession = false;
+    _petTriggeredLive = false;
+    _petLiveIdleTimer?.cancel();
+    _petLiveIdleTimer = null;
     _liveConnectionHadError = false;
     _connectedLivePersona = null;
     _pendingResumptionHandle = null;
@@ -979,6 +1149,11 @@ class RobotController() extends Notifier<RobotUiState> {
     }
 
     if (event.inputTranscription != null) {
+      if (_petTriggeredLive && event.inputTranscription!.trim().isNotEmpty) {
+        _petTriggeredLive = false;
+        _petLiveIdleTimer?.cancel();
+        _petLiveIdleTimer = null;
+      }
       _pendingUserTranscript.write(event.inputTranscription);
       state = state.copyWith(userTranscript: _pendingUserTranscript.toString());
     }
@@ -1147,7 +1322,12 @@ class RobotController() extends Notifier<RobotUiState> {
           content: content,
         );
         await _memoryRepo.save(_memorySnapshot);
-        state = state.copyWith(memories: _memorySnapshot.facts);
+        state = state.copyWith(
+          memories: _memorySnapshot.facts,
+          statusBanner: content.trim().isNotEmpty
+              ? '記憶を保存しました: ${content.trim()}'
+              : null,
+        );
         result = {
           'saved': true,
           'total_memories': _memorySnapshot.facts.length,
@@ -1157,7 +1337,12 @@ class RobotController() extends Notifier<RobotUiState> {
         final res = _memorySnapshot.forgetFacts(query);
         _memorySnapshot = res.snapshot;
         await _memoryRepo.save(_memorySnapshot);
-        state = state.copyWith(memories: _memorySnapshot.facts);
+        state = state.copyWith(
+          memories: _memorySnapshot.facts,
+          statusBanner: res.removedCount > 0
+              ? '記憶を ${res.removedCount} 件忘れました'
+              : null,
+        );
         result = {'removed_count': res.removedCount};
       case 'switch_camera_view':
         final modeStr = call.args['mode'] as String? ?? 'dual_composite';
@@ -1227,6 +1412,16 @@ class RobotController() extends Notifier<RobotUiState> {
         result = {
           'returning_home': ok,
           'waypoint_count': state.spatial.plannedPath.length,
+        };
+      case 'inspect_detail':
+        final autoTurn180 = call.args['auto_turn_180'] as bool? ?? false;
+        final res = await captureInspectDetailPreview(
+          autoTurn180: autoTurn180,
+        );
+        result = {
+          'captured': res != null,
+          'optical_telephoto': res?.opticalTelephoto ?? false,
+          'source': res?.source ?? 'none',
         };
       default:
         result = {'error': 'unknown tool ${call.name}'};
@@ -1332,6 +1527,9 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> _resetLiveDisconnectedState() async {
     _wantsLiveSession = false;
+    _petTriggeredLive = false;
+    _petLiveIdleTimer?.cancel();
+    _petLiveIdleTimer = null;
     _connectedLivePersona = null;
     await _stopLiveMediaStreams();
     if (_live.isConnected) {
@@ -1362,6 +1560,160 @@ class RobotController() extends Notifier<RobotUiState> {
   String _defaultBanner(RobotSettings s) => s.demoMode
       ? 'デモモード待機中（画面タップで会話・テスト可）'
       : 'BLE 実機モード（${BleProtocol.deviceName}）';
+
+  /// 背面 2x 望遠（または探索時 ARKit 高精細フレーム）をスポット撮影して Live へ送信・プレビュー返却する。
+  Future<({Uint8List jpeg, bool opticalTelephoto, String source})?>
+  captureInspectDetailPreview({bool autoTurn180 = false}) async {
+    if (!ref.mounted) {
+      return null;
+    }
+    if (state.spatial.isActive && !state.spatial.isDemoSimulated) {
+      final jpeg = await _spatial.captureAnnotatedJpeg(
+        waypoints: state.spatial.candidateWaypoints,
+        quality: 0.85,
+      );
+      if (jpeg == null || !ref.mounted) {
+        return null;
+      }
+      if (_live.isConnected) {
+        _live.sendVideoFrameJpeg(jpeg);
+      }
+      return (jpeg: jpeg, opticalTelephoto: false, source: 'arkit_spatial');
+    }
+    if (autoTurn180) {
+      await turnByDegrees(180);
+      if (!ref.mounted) {
+        return null;
+      }
+    }
+    final res = await _camera.captureTelephotoJpeg();
+    if (res == null || !ref.mounted) {
+      return null;
+    }
+    if (_live.isConnected) {
+      _live.sendVideoFrameJpeg(res.jpeg);
+    }
+    return (
+      jpeg: res.jpeg,
+      opticalTelephoto: res.opticalTelephoto,
+      source: res.opticalTelephoto ? 'telephoto_2x' : 'digital_zoom_2x',
+    );
+  }
+
+  Future<bool> inspectDetail({bool autoTurn180 = false}) async =>
+      (await captureInspectDetailPreview(autoTurn180: autoTurn180)) != null;
+
+  Future<void> _enqueueThermalChange(
+    DeviceThermalLevel level, {
+    bool allowCameraRestart = true,
+  }) {
+    _lastQueuedThermalLevel = level;
+    final myEpoch = ++_thermalEpoch;
+    return _thermalQueue = _thermalQueue.then((_) async {
+      if (!ref.mounted || myEpoch != _thermalEpoch) {
+        return;
+      }
+      await _applyThermalChange(
+        level,
+        myEpoch: myEpoch,
+        allowCameraRestart: allowCameraRestart,
+      );
+    });
+  }
+
+  Future<void> _applyThermalChange(
+    DeviceThermalLevel level, {
+    required int myEpoch,
+    required bool allowCameraRestart,
+  }) async {
+    if (!ref.mounted || myEpoch != _thermalEpoch) {
+      return;
+    }
+    final prev = state.thermalLevel;
+    state = state.copyWith(thermalLevel: level);
+    final profile = ThermalPolicy.forLevel(level);
+    if (!kIsWeb) {
+      unawaited(
+        _camera.setVisionThrottle(
+          minIntervalSec: profile.visionMinIntervalSec,
+        ),
+      );
+      unawaited(
+        _spatial.setThrottle(
+          eventIntervalSec: profile.spatialEventIntervalSec,
+          gridIntervalSec: profile.spatialGridIntervalSec,
+        ),
+      );
+    }
+    if (state.liveConnected && prev != level) {
+      _restartLiveVideoTimer();
+    }
+
+    final shouldForceSingle = profile.forceSingleCamera;
+    final wasForcedSingle = _thermalForcedSingleCam;
+    if (shouldForceSingle) {
+      _thermalForcedSingleCam = true;
+    }
+
+    var restartedCameraBySpatialStop = false;
+    if (profile.pauseSpatialExploration &&
+        (state.spatial.isActive || _isStartingSpatial)) {
+      restartedCameraBySpatialStop = !state.spatial.isDemoSimulated && !kIsWeb;
+      await stopSpatialExploration();
+      if (!ref.mounted || myEpoch != _thermalEpoch) {
+        return;
+      }
+    }
+
+    if (shouldForceSingle) {
+      final charProfile = state.settings.faceStyle.profile;
+      if (!wasForcedSingle &&
+          !restartedCameraBySpatialStop &&
+          allowCameraRestart &&
+          _cameraStartedOnce &&
+          !kIsWeb &&
+          !state.spatial.isActive &&
+          state.settings.dualCameraEnabled) {
+        await _startCameraIfPermitted(state.settings);
+        if (!ref.mounted || myEpoch != _thermalEpoch) {
+          return;
+        }
+      }
+      state = state.copyWith(
+        mood: state.liveConnected ? null : RobotMood.sleepy,
+        statusBanner: charProfile.thermalRestBanner,
+      );
+      if (_live.isConnected && !_thermalCriticalCueSent) {
+        _thermalCriticalCueSent = true;
+        _live.sendText(charProfile.thermalRestLiveCue);
+      }
+      return;
+    }
+
+    if (level == DeviceThermalLevel.nominal ||
+        level == DeviceThermalLevel.fair) {
+      _thermalCriticalCueSent = false;
+      if (_thermalForcedSingleCam) {
+        _thermalForcedSingleCam = false;
+        if (allowCameraRestart &&
+            _cameraStartedOnce &&
+            !kIsWeb &&
+            !state.spatial.isActive &&
+            state.settings.dualCameraEnabled) {
+          await _startCameraIfPermitted(state.settings);
+          if (!ref.mounted || myEpoch != _thermalEpoch) {
+            return;
+          }
+        }
+        if (!state.liveConnected) {
+          state = state.copyWith(
+            mood: RobotMood.neutral,
+            statusBanner: _defaultBanner(state.settings),
+          );
+        }
+      }
+    }
+  }
 
   void _onSpatialUpdated(ArkitSpatialUpdate update) {
     if (!ref.mounted ||
@@ -1396,6 +1748,12 @@ class RobotController() extends Notifier<RobotUiState> {
     }
     if (state.spatial.isActive) {
       return true;
+    }
+    if (ThermalPolicy.forLevel(state.thermalLevel).pauseSpatialExploration) {
+      state = state.copyWith(
+        statusBanner: state.settings.faceStyle.profile.thermalRestBanner,
+      );
+      return false;
     }
     if (_isStartingSpatial) {
       return false;
@@ -1809,12 +2167,15 @@ class RobotController() extends Notifier<RobotUiState> {
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();
     _petResetTimer?.cancel();
+    _petLiveIdleTimer?.cancel();
+    _smileResetTimer?.cancel();
     _idleTimer?.cancel();
     unawaited(_bleStatusSub?.cancel());
     unawaited(_bleErrSub?.cancel());
     unawaited(_telemSub?.cancel());
     unawaited(_visionSub?.cancel());
     unawaited(_spatialSub?.cancel());
+    unawaited(_thermalSub?.cancel());
     unawaited(_gyroSub?.cancel());
     unawaited(_micSub?.cancel());
     unawaited(_outputLevelSub?.cancel());

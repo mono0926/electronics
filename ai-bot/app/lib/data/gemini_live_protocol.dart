@@ -81,6 +81,8 @@ class const GeminiLiveProtocol._() {
             'navigate_to_waypoint(waypoint_id: 番号) で移動してください。\n'
             '- 「戻って」「元の場所へ」と言われたら return_home、探索を終えるときは '
             'stop_spatial_exploration を使ってください。\n'
+            '- 遠くの文字や絵本・おもちゃをアップで詳しく見たいときは '
+            'inspect_detail（背面2x望遠スポット撮影）を使ってください。\n'
             '- 会話の区切りでは set_expression / do_happy_dance / turn_angle / switch_camera_view / stop_robot も活用してください。';
 
     final memTrimmed = memoryPromptBlock?.trim() ?? '';
@@ -307,8 +309,7 @@ class const GeminiLiveProtocol._() {
               },
               {
                 'name': 'stop_spatial_exploration',
-                'description':
-                    '空間マップ探索モードを終了し、通常の前面/背面2眼カメラへ戻します。',
+                'description': '空間マップ探索モードを終了し、通常の前面/背面2眼カメラへ戻します。',
                 'behavior': 'NON_BLOCKING',
                 'parameters': {
                   'type': 'OBJECT',
@@ -351,6 +352,22 @@ class const GeminiLiveProtocol._() {
                 'parameters': {
                   'type': 'OBJECT',
                   'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'inspect_detail',
+                'description':
+                    '背面の 2x 光学望遠カメラ（非対応端末では 2x 拡大）で高精細スポット写真を撮影し、'
+                    '遠くの絵本・文字・おもちゃを詳しく確認します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'auto_turn_180': {
+                      'type': 'BOOLEAN',
+                      'description': '撮影前に180度旋回して背面望遠カメラを対象へ向けるか（既定 false）。',
+                    },
+                  },
                 },
               },
             ],

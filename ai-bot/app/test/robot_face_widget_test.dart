@@ -184,7 +184,9 @@ void main() {
     timeout: const Timeout(Duration(seconds: 4)),
     () async {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      const permChannel = MethodChannel('flutter.baseflow.com/permissions/methods');
+      const permChannel = MethodChannel(
+        'flutter.baseflow.com/permissions/methods',
+      );
       const sensorsChannel = MethodChannel(
         'dev.fluttercommunity.plus/sensors/method',
       );
@@ -250,9 +252,12 @@ void main() {
 
       // catRive -> catIllust は同一ペルソナのため再接続しない
       await ctrl.updateSettings(
-        container.read(robotControllerProvider).settings.copyWith(
-          faceStyle: FaceStyle.catIllust,
-        ),
+        container
+            .read(robotControllerProvider)
+            .settings
+            .copyWith(
+              faceStyle: FaceStyle.catIllust,
+            ),
       );
       await Future<void>.delayed(Duration.zero);
       expect(fakeLive.connectedStyles, [FaceStyle.catRive]);
@@ -260,9 +265,12 @@ void main() {
 
       // catIllust -> oneesanIllust は再開ハンドル破棄＆新キャラ名で再接続
       await ctrl.updateSettings(
-        container.read(robotControllerProvider).settings.copyWith(
-          faceStyle: FaceStyle.oneesanIllust,
-        ),
+        container
+            .read(robotControllerProvider)
+            .settings
+            .copyWith(
+              faceStyle: FaceStyle.oneesanIllust,
+            ),
       );
       await Future<void>.delayed(Duration.zero);
       expect(fakeLive.clearResumptionCount, 1);
@@ -280,9 +288,12 @@ void main() {
       // 再接続失敗時は録音・タイマー停止し、エラーバナーを保持する
       fakeLive.nextConnectResult = false;
       await ctrl.updateSettings(
-        container.read(robotControllerProvider).settings.copyWith(
-          faceStyle: FaceStyle.dogRive,
-        ),
+        container
+            .read(robotControllerProvider)
+            .settings
+            .copyWith(
+              faceStyle: FaceStyle.dogRive,
+            ),
       );
       await Future<void>.delayed(Duration.zero);
       expect(container.read(robotControllerProvider).liveConnected, isFalse);
@@ -299,9 +310,12 @@ void main() {
       final startFuture = ctrl.startLiveSession();
       await Future<void>.delayed(const Duration(milliseconds: 20));
       await ctrl.updateSettings(
-        container.read(robotControllerProvider).settings.copyWith(
-          faceStyle: FaceStyle.kaomojiRive,
-        ),
+        container
+            .read(robotControllerProvider)
+            .settings
+            .copyWith(
+              faceStyle: FaceStyle.kaomojiRive,
+            ),
       );
       final gate = fakeLive.connectGate!;
       fakeLive.connectGate = null;

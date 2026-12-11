@@ -11,10 +11,25 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private let sessionQueue = DispatchQueue(label: "ai_bot.camera.session")
   private let visionQueue = DispatchQueue(label: "ai_bot.camera.vision")
   private let depthQueue = DispatchQueue(label: "ai_bot.camera.depth")
+  private let telephotoQueue = DispatchQueue(label: "ai_bot.camera.telephoto")
   private let frameLock = NSLock()
   private let depthLock = NSLock()
   private let stateLock = NSLock()
   private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+  private var _visionMinIntervalSec: Double = 0.066
+  private var visionMinIntervalSec: Double {
+    get {
+      stateLock.lock()
+      defer { stateLock.unlock() }
+      return _visionMinIntervalSec
+    }
+    set {
+      stateLock.lock()
+      _visionMinIntervalSec = newValue
+      stateLock.unlock()
+    }
+  }
 
   private var captureSession: AVCaptureSession?
   private var _frontOutput: AVCaptureVideoDataOutput?
@@ -64,6 +79,20 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     }
   }
 
+  private var _isFrontTrueDepthActive = false
+  private var isFrontTrueDepthActive: Bool {
+    get {
+      stateLock.lock()
+      defer { stateLock.unlock() }
+      return _isFrontTrueDepthActive
+    }
+    set {
+      stateLock.lock()
+      _isFrontTrueDepthActive = newValue
+      stateLock.unlock()
+    }
+  }
+
   private var _preferredCamera = "front"
   private var preferredCamera: String {
     get {
@@ -85,6 +114,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private var rearDepthLeftMm = 0xFFFF
   private var rearDepthCenterMm = 0xFFFF
   private var rearDepthRightMm = 0xFFFF
+  private var frontDepthMm = 0xFFFF
+  private var depthIsFromFront = false
+  private var heatmapEnabled = false
+  private var latestDepthHeatmapGrid: [UInt8] = []
 
   private var eventSink: FlutterEventSink?
   private var interruptionObservers: [NSObjectProtocol] = []
@@ -123,11 +156,12 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     minMm: Int,
     leftMm: Int,
     centerMm: Int,
-    rightMm: Int
+    rightMm: Int,
+    frontMm: Int
   ) {
     depthLock.lock()
     defer { depthLock.unlock() }
-    return (rearDepthMinMm, rearDepthLeftMm, rearDepthCenterMm, rearDepthRightMm)
+    return (rearDepthMinMm, rearDepthLeftMm, rearDepthCenterMm, rearDepthRightMm, frontDepthMm)
   }
 
   private func emitSessionInterruption(interrupted: Bool) {
@@ -150,6 +184,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       "rearDepthLeftMm": depth.leftMm,
       "rearDepthCenterMm": depth.centerMm,
       "rearDepthRightMm": depth.rightMm,
+      "frontTrueDepthActive": isFrontTrueDepthActive,
+      "frontDepthMm": depth.frontMm,
+      "smileScore": 0.0,
+      "isLookingAtRobot": false,
       "activeCamera": preferredCamera,
       "sourceIsFront": true,
     ])
@@ -188,6 +226,8 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       result(checkDualCamHardwareSupport())
     case "isLiDARSupported":
       result(checkLiDARHardwareSupport())
+    case "isTelephotoSupported":
+      result(AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) != nil)
     case "start":
       let args = call.arguments as? [String: Any]
       let dual = args?["dualCamera"] as? Bool ?? true
@@ -199,6 +239,28 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       let args = call.arguments as? [String: Any]
       let cam = args?["camera"] as? String ?? "front"
       switchCamera(to: cam, result: result)
+    case "setVisionThrottle":
+      let args = call.arguments as? [String: Any]
+      let interval = max(0.05, min(1.0, args?["minIntervalSec"] as? Double ?? 0.066))
+      visionMinIntervalSec = interval
+      result(nil)
+    case "setDepthHeatmapEnabled":
+      let args = call.arguments as? [String: Any]
+      let enabled = args?["enabled"] as? Bool ?? false
+      depthLock.lock()
+      heatmapEnabled = enabled
+      if !enabled {
+        latestDepthHeatmapGrid = []
+      }
+      depthLock.unlock()
+      result(nil)
+    case "captureDepthHeatmapJpeg":
+      captureDepthHeatmapJpeg(result: result)
+    case "captureTelephotoJpeg":
+      let args = call.arguments as? [String: Any]
+      let maxWidth = args?["maxWidth"] as? Int ?? 1024
+      let quality = args?["quality"] as? Double ?? 0.80
+      captureTelephotoJpeg(maxWidth: maxWidth, quality: quality, result: result)
     case "captureJpeg":
       let args = call.arguments as? [String: Any]
       let mode = args?["mode"] as? String ?? "composite"
@@ -276,58 +338,14 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   ) {
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
-      self.teardownSessionLocked()
-      self.preferredCamera = preferred
-
-      if dualCamera, AVCaptureMultiCamSession.isMultiCamSupported {
-        let pairs = self.findFrontAndRearDevicePairs()
-        var dualStarted = false
-        if let lp = pairs.lidarPair {
-          if self.configureMultiCam(frontDevice: lp.front, rearDevice: lp.rear, enableDepth: true) {
-            dualStarted = true
-          } else {
-            self.teardownSessionLocked()
-            if let sp = pairs.standardPair,
-              self.configureMultiCam(frontDevice: sp.front, rearDevice: sp.rear, enableDepth: false)
-            {
-              dualStarted = true
-            } else {
-              self.teardownSessionLocked()
-              if self.configureMultiCam(frontDevice: lp.front, rearDevice: lp.rear, enableDepth: false) {
-                dualStarted = true
-              }
-            }
-          }
-        } else if let sp = pairs.standardPair {
-          dualStarted = self.configureMultiCam(
-            frontDevice: sp.front,
-            rearDevice: sp.rear,
-            enableDepth: false
-          )
-        }
-
-        if dualStarted {
-          let lidar = self.isLiDARActive
-          let cam = self.preferredCamera
-          DispatchQueue.main.async {
-            result([
-              "dualActive": true,
-              "lidarActive": lidar,
-              "activeCamera": cam,
-            ])
-          }
-          return
-        }
-        self.teardownSessionLocked()
-      }
-
-      let ok = self.configureSingleCam(position: preferred == "rear" ? .back : .front)
+      let ok = self.startSessionLocked(dualCamera: dualCamera, preferred: preferred)
+      let dual = self.isDualActive
       let lidar = self.isLiDARActive
       let cam = self.preferredCamera
       DispatchQueue.main.async {
         if ok {
           result([
-            "dualActive": false,
+            "dualActive": dual,
             "lidarActive": lidar,
             "activeCamera": cam,
           ])
@@ -342,6 +360,46 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         }
       }
     }
+  }
+
+  @discardableResult
+  private func startSessionLocked(dualCamera: Bool, preferred: String) -> Bool {
+    teardownSessionLocked()
+    preferredCamera = preferred
+
+    if dualCamera, AVCaptureMultiCamSession.isMultiCamSupported {
+      let pairs = findFrontAndRearDevicePairs()
+      var dualStarted = false
+      if let lp = pairs.lidarPair {
+        if configureMultiCam(frontDevice: lp.front, rearDevice: lp.rear, enableDepth: true) {
+          dualStarted = true
+        } else {
+          teardownSessionLocked()
+          if let sp = pairs.standardPair,
+            configureMultiCam(frontDevice: sp.front, rearDevice: sp.rear, enableDepth: false)
+          {
+            dualStarted = true
+          } else {
+            teardownSessionLocked()
+            if configureMultiCam(frontDevice: lp.front, rearDevice: lp.rear, enableDepth: false) {
+              dualStarted = true
+            }
+          }
+        }
+      } else if let sp = pairs.standardPair {
+        dualStarted = configureMultiCam(
+          frontDevice: sp.front,
+          rearDevice: sp.rear,
+          enableDepth: false
+        )
+      }
+      if dualStarted {
+        return true
+      }
+      teardownSessionLocked()
+    }
+
+    return configureSingleCam(position: preferred == "rear" ? .back : .front)
   }
 
   private func stopSession(result: @escaping FlutterResult) {
@@ -390,6 +448,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     depthOutput = nil
     isDualActive = false
     isLiDARActive = false
+    isFrontTrueDepthActive = false
     frameLock.lock()
     latestFrontImage = nil
     latestRearImage = nil
@@ -399,6 +458,9 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     rearDepthLeftMm = 0xFFFF
     rearDepthCenterMm = 0xFFFF
     rearDepthRightMm = 0xFFFF
+    frontDepthMm = 0xFFFF
+    depthIsFromFront = false
+    latestDepthHeatmapGrid = []
     depthLock.unlock()
   }
 
@@ -453,7 +515,15 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   }
 
   private func configureDepthFormat(for device: AVCaptureDevice) -> Bool {
-    guard #available(iOS 15.4, *), device.deviceType == .builtInLiDARDepthCamera else {
+    let isDepthDevice: Bool
+    if #available(iOS 15.4, *) {
+      isDepthDevice =
+        device.deviceType == .builtInLiDARDepthCamera
+        || device.deviceType == .builtInTrueDepthCamera
+    } else {
+      isDepthDevice = device.deviceType == .builtInTrueDepthCamera
+    }
+    guard isDepthDevice else {
       return false
     }
     let formats = device.activeFormat.supportedDepthDataFormats
@@ -582,6 +652,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     rearOutput = rOutput
     depthOutput = attachedDepthOutput
     isDualActive = true
+    depthLock.lock()
+    depthIsFromFront = false
+    depthLock.unlock()
+    isFrontTrueDepthActive = false
     isLiDARActive = attachedDepthOutput != nil
     captureSession = session
     return true
@@ -599,7 +673,8 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
           ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
       }
     } else {
-      device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+      device = AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
+        ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
     }
     guard let cam = device, let input = try? AVCaptureDeviceInput(device: cam) else {
       return false
@@ -609,15 +684,17 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     session.automaticallyConfiguresApplicationAudioSession = false
     session.beginConfiguration()
 
-    let isLiDARDevice: Bool
+    let isDepthCapableDevice: Bool
     if #available(iOS 15.4, *), position == .back, cam.deviceType == .builtInLiDARDepthCamera {
-      isLiDARDevice = true
+      isDepthCapableDevice = true
+    } else if position == .front, cam.deviceType == .builtInTrueDepthCamera {
+      isDepthCapableDevice = true
     } else {
-      isLiDARDevice = false
+      isDepthCapableDevice = false
     }
 
     var depthConfigured = false
-    if isLiDARDevice, configureSingleCamDepthCapableFormat(device: cam) {
+    if isDepthCapableDevice, configureSingleCamDepthCapableFormat(device: cam) {
       session.sessionPreset = .inputPriority
       depthConfigured = configureDepthFormat(for: cam)
     } else if session.canSetSessionPreset(.vga640x480) {
@@ -663,15 +740,23 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     if position == .front {
       frontOutput = output
       rearOutput = nil
-      depthOutput = nil
+      depthOutput = attachedDepthOutput
       isDualActive = false
       isLiDARActive = false
+      depthLock.lock()
+      depthIsFromFront = (attachedDepthOutput != nil)
+      depthLock.unlock()
+      isFrontTrueDepthActive = (attachedDepthOutput != nil)
     } else {
       rearOutput = output
       frontOutput = nil
       depthOutput = attachedDepthOutput
       isDualActive = false
       isLiDARActive = attachedDepthOutput != nil
+      depthLock.lock()
+      depthIsFromFront = false
+      depthLock.unlock()
+      isFrontTrueDepthActive = false
     }
     captureSession = session
     return true
@@ -716,11 +801,11 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     }
     frameLock.unlock()
 
-    // 前面フレーム（または単眼アクティブカメラ）でのみ Vision 顔・全身検出を実行（A14 Neural Engine 向け約15Hz）
+    // 前面フレーム（または単眼アクティブカメラ）でのみ Vision 顔・全身検出を実行（サーマル適応スロットル対応）
     let shouldRunVision = isFront || (!isDualActive && currentFront == nil)
     if shouldRunVision {
       let now = CFAbsoluteTimeGetCurrent()
-      if !visionBusy && (now - lastVisionTimestamp) >= 0.066 {
+      if !visionBusy && (now - lastVisionTimestamp) >= visionMinIntervalSec {
         lastVisionTimestamp = now
         visionBusy = true
         runVisionDetection(on: cgImage, isFront: isFront)
@@ -746,6 +831,61 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     guard width >= 6, height >= 6, rowFloats >= width else { return }
 
     let ptr = baseAddress.assumingMemoryBound(to: Float32.self)
+    depthLock.lock()
+    let captureFrontDepth = depthIsFromFront
+    let wantHeatmap = heatmapEnabled
+    depthLock.unlock()
+
+    var heatmapGrid: [UInt8]?
+    if wantHeatmap {
+      var grid = [UInt8](repeating: 0, count: 48 * 36)
+      for gy in 0..<36 {
+        let sy = min(height - 1, max(0, Int((Double(gy) + 0.5) / 36.0 * Double(height))))
+        let rowBase = sy * rowFloats
+        for gx in 0..<48 {
+          let sx = min(width - 1, max(0, Int((Double(gx) + 0.5) / 48.0 * Double(width))))
+          let d = ptr[rowBase + sx]
+          if d.isFinite && d >= 0.15 && d <= 4.0 {
+            let norm = max(0.0, min(1.0, (Double(d) - 0.15) / 3.85))
+            grid[gy * 48 + gx] = UInt8(1 + Int((1.0 - norm) * 254.0))
+          }
+        }
+      }
+      heatmapGrid = grid
+    }
+
+    func percentile10(_ samples: [Int]) -> Int {
+      guard samples.count >= 3 else { return 0xFFFF }
+      let sorted = samples.sorted()
+      let idx = max(0, min(sorted.count - 1, Int(Double(sorted.count) * 0.10)))
+      return sorted[idx]
+    }
+
+    if captureFrontDepth {
+      let yStart = Int(Double(height) * 0.25)
+      let yEnd = Int(Double(height) * 0.75)
+      let xStart = Int(Double(width) * 0.30)
+      let xEnd = Int(Double(width) * 0.70)
+      var samples: [Int] = []
+      for y in stride(from: yStart, to: yEnd, by: 3) {
+        let rowBase = y * rowFloats
+        for x in stride(from: xStart, to: xEnd, by: 3) {
+          let d = ptr[rowBase + x]
+          if d.isFinite && d >= 0.15 && d <= 5.0 {
+            samples.append(Int((d * 1000.0).rounded()))
+          }
+        }
+      }
+      let fMm = percentile10(samples)
+      depthLock.lock()
+      frontDepthMm = fMm
+      if let grid = heatmapGrid {
+        latestDepthHeatmapGrid = grid
+      }
+      depthLock.unlock()
+      return
+    }
+
     let yStart = Int(Double(height) * 0.25)
     let yEnd = Int(Double(height) * 0.85)
     let xThird = max(1, width / 3)
@@ -771,13 +911,6 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       }
     }
 
-    func percentile10(_ samples: [Int]) -> Int {
-      guard samples.count >= 3 else { return 0xFFFF }
-      let sorted = samples.sorted()
-      let idx = max(0, min(sorted.count - 1, Int(Double(sorted.count) * 0.10)))
-      return sorted[idx]
-    }
-
     let leftMm = percentile10(leftSamples)
     let centerMm = percentile10(centerSamples)
     let rightMm = percentile10(rightSamples)
@@ -788,12 +921,15 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     rearDepthCenterMm = centerMm
     rearDepthRightMm = rightMm
     rearDepthMinMm = minMm
+    if let grid = heatmapGrid {
+      latestDepthHeatmapGrid = grid
+    }
     depthLock.unlock()
   }
 
   private func runVisionDetection(on cgImage: CGImage, isFront: Bool) {
     defer { visionBusy = false }
-    let faceRequest = VNDetectFaceRectanglesRequest()
+    let faceRequest = VNDetectFaceLandmarksRequest()
     var requests: [VNRequest] = [faceRequest]
     var humanRequest: VNDetectHumanRectanglesRequest?
     if #available(iOS 13.0, *) {
@@ -813,6 +949,18 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         ($0.boundingBox.width * $0.boundingBox.height)
           < ($1.boundingBox.width * $1.boundingBox.height)
       })
+
+      let smileScore = Self.computeSmileScore(from: largestFace)
+      let isLookingAtRobot: Bool
+      if let face = largestFace {
+        if let yaw = face.yaw {
+          isLookingAtRobot = abs(yaw.doubleValue) <= 0.30
+        } else {
+          isLookingAtRobot = true
+        }
+      } else {
+        isLookingAtRobot = false
+      }
 
       var personDetected = false
       var personCx = 0.5
@@ -853,6 +1001,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         "rearDepthLeftMm": depth.leftMm,
         "rearDepthCenterMm": depth.centerMm,
         "rearDepthRightMm": depth.rightMm,
+        "frontTrueDepthActive": isFrontTrueDepthActive,
+        "frontDepthMm": depth.frontMm,
+        "smileScore": smileScore,
+        "isLookingAtRobot": isLookingAtRobot,
         "activeCamera": preferredCamera,
         "sourceIsFront": isFront,
       ]
@@ -862,6 +1014,34 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     } catch {
       // 1フレーム失敗時はスキップ
     }
+  }
+
+  private static func computeSmileScore(from face: VNFaceObservation?) -> Double {
+    guard let pts = face?.landmarks?.outerLips?.normalizedPoints, pts.count >= 6 else {
+      return 0.0
+    }
+    var minX = CGFloat.greatestFiniteMagnitude
+    var maxX = -CGFloat.greatestFiniteMagnitude
+    var leftY: CGFloat = 0
+    var rightY: CGFloat = 0
+    var sumY: CGFloat = 0
+    for pt in pts {
+      sumY += pt.y
+      if pt.x < minX {
+        minX = pt.x
+        leftY = pt.y
+      }
+      if pt.x > maxX {
+        maxX = pt.x
+        rightY = pt.y
+      }
+    }
+    let width = max(0.0, Double(maxX - minX))
+    let midY = Double(sumY / CGFloat(pts.count))
+    let cornerY = Double((leftY + rightY) * 0.5)
+    let widthScore = max(0.0, min(1.0, (width - 0.34) / 0.18))
+    let liftScore = max(0.0, min(1.0, (cornerY - midY + 0.005) / 0.045))
+    return min(1.0, widthScore * 0.65 + liftScore * 0.35)
   }
 
   private func captureJpeg(
@@ -948,5 +1128,270 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       (" FRONT " as NSString).draw(at: CGPoint(x: 6, y: 6), withAttributes: attrs)
       rearLabel.draw(at: CGPoint(x: halfW + 6, y: 6), withAttributes: attrs)
     }
+  }
+
+  private func captureDepthHeatmapJpeg(result: @escaping FlutterResult) {
+    visionQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      self.depthLock.lock()
+      let grid = self.latestDepthHeatmapGrid
+      let fromFront = self.depthIsFromFront
+      let lMm = self.rearDepthLeftMm
+      let cMm = self.rearDepthCenterMm
+      let rMm = self.rearDepthRightMm
+      let fMm = self.frontDepthMm
+      self.depthLock.unlock()
+
+      guard grid.count == 48 * 36 else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+
+      let outW = 240
+      let outH = 180
+      let cellW = CGFloat(outW) / 48.0
+      let cellH = CGFloat(outH) / 36.0
+      let renderer = UIGraphicsImageRenderer(size: CGSize(width: outW, height: outH))
+      let img = renderer.image { ctx in
+        let cg = ctx.cgContext
+        UIColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 1.0).setFill()
+        cg.fill(CGRect(x: 0, y: 0, width: outW, height: outH))
+
+        for gy in 0..<36 {
+          for gx in 0..<48 {
+            let v = grid[gy * 48 + gx]
+            if v == 0 {
+              continue
+            }
+            // v=255 (近) -> hue=0.0 (赤), v=1 (遠) -> hue=0.62 (青)
+            let norm = CGFloat(v - 1) / 254.0
+            let hue = 0.62 * (1.0 - norm)
+            UIColor(hue: hue, saturation: 0.90, brightness: 0.92, alpha: 1.0).setFill()
+            cg.fill(
+              CGRect(
+                x: CGFloat(gx) * cellW,
+                y: CGFloat(gy) * cellH,
+                width: cellW + 0.4,
+                height: cellH + 0.4
+              )
+            )
+          }
+        }
+
+        let attrs: [NSAttributedString.Key: Any] = [
+          .font: UIFont.boldSystemFont(ofSize: 10),
+          .foregroundColor: UIColor.white,
+          .backgroundColor: UIColor.black.withAlphaComponent(0.55),
+        ]
+        if fromFront {
+          let label = fMm < 5000 ? String(format: " TrueDepth %.2fm ", Double(fMm) / 1000.0) : " TrueDepth "
+          (label as NSString).draw(at: CGPoint(x: 6, y: 6), withAttributes: attrs)
+        } else {
+          cg.setStrokeColor(UIColor.white.withAlphaComponent(0.55).cgColor)
+          cg.setLineWidth(1.0)
+          cg.move(to: CGPoint(x: CGFloat(outW) / 3.0, y: 0))
+          cg.addLine(to: CGPoint(x: CGFloat(outW) / 3.0, y: CGFloat(outH)))
+          cg.move(to: CGPoint(x: CGFloat(outW) * 2.0 / 3.0, y: 0))
+          cg.addLine(to: CGPoint(x: CGFloat(outW) * 2.0 / 3.0, y: CGFloat(outH)))
+          cg.strokePath()
+
+          func fmt(_ mm: Int, _ prefix: String) -> NSString {
+            mm < 5000 ? String(format: " %@:%.1fm ", prefix, Double(mm) / 1000.0) as NSString : " \(prefix):-- " as NSString
+          }
+          fmt(lMm, "L").draw(at: CGPoint(x: 6, y: 6), withAttributes: attrs)
+          fmt(cMm, "C").draw(at: CGPoint(x: outW / 3 + 6, y: 6), withAttributes: attrs)
+          fmt(rMm, "R").draw(at: CGPoint(x: (outW * 2) / 3 + 6, y: 6), withAttributes: attrs)
+        }
+      }
+
+      let data = img.jpegData(compressionQuality: 0.72)
+      DispatchQueue.main.async {
+        if let d = data {
+          result(FlutterStandardTypedData(bytes: d))
+        } else {
+          result(nil)
+        }
+      }
+    }
+  }
+
+  private func captureTelephotoJpeg(
+    maxWidth: Int,
+    quality: Double,
+    result: @escaping FlutterResult
+  ) {
+    sessionQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+
+      self.frameLock.lock()
+      let preTeardownFallback = self.latestRearImage ?? self.latestFrontImage
+      self.frameLock.unlock()
+
+      if let teleCam = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back),
+        let input = try? AVCaptureDeviceInput(device: teleCam)
+      {
+        let wasRunning = self.captureSession != nil
+        let wasDual = self.isDualActive
+        let savedPreferred = self.preferredCamera
+        if wasRunning {
+          self.teardownSessionLocked()
+        }
+        defer {
+          if wasRunning {
+            _ = self.startSessionLocked(dualCamera: wasDual, preferred: savedPreferred)
+          }
+        }
+
+        let session = AVCaptureSession()
+        session.automaticallyConfiguresApplicationAudioSession = false
+        session.beginConfiguration()
+        if session.canSetSessionPreset(.hd1280x720) {
+          session.sessionPreset = .hd1280x720
+        } else if session.canSetSessionPreset(.high) {
+          session.sessionPreset = .high
+        }
+
+        let grabber = _TelephotoFrameGrabber(ciContext: self.ciContext)
+        let output = AVCaptureVideoDataOutput()
+        output.videoSettings = [
+          kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+        ]
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(grabber, queue: self.telephotoQueue)
+
+        if session.canAddInput(input), session.canAddOutput(output) {
+          session.addInput(input)
+          session.addOutput(output)
+          if let conn = output.connection(with: .video) {
+            self.applyOrientation(to: conn, mirrored: false)
+          }
+          session.commitConfiguration()
+          session.startRunning()
+          let captured = grabber.waitForImage(timeoutSec: 1.8)
+          session.stopRunning()
+
+          if let cg = captured {
+            let stamped = self.renderSpotZoomImage(
+              UIImage(cgImage: cg),
+              maxWidth: CGFloat(maxWidth),
+              badge: " TELE 2x "
+            )
+            if let data = stamped.jpegData(compressionQuality: CGFloat(quality)) {
+              DispatchQueue.main.async {
+                result([
+                  "jpeg": FlutterStandardTypedData(bytes: data),
+                  "opticalTelephoto": true,
+                ])
+              }
+              return
+            }
+          }
+        } else {
+          session.commitConfiguration()
+        }
+      }
+
+      // 非望遠端末・タイムアウト・セッション失敗時向け 2x 中央クロップフォールバック
+      self.frameLock.lock()
+      let fallback = self.latestRearImage ?? self.latestFrontImage ?? preTeardownFallback
+      self.frameLock.unlock()
+
+      guard let src = fallback,
+        let cropped = src.cropping(
+          to: CGRect(
+            x: CGFloat(src.width) * 0.25,
+            y: CGFloat(src.height) * 0.25,
+            width: CGFloat(src.width) * 0.5,
+            height: CGFloat(src.height) * 0.5
+          )
+        )
+      else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      let stamped = self.renderSpotZoomImage(
+        UIImage(cgImage: cropped),
+        maxWidth: CGFloat(maxWidth),
+        badge: " ZOOM 2x "
+      )
+      guard let data = stamped.jpegData(compressionQuality: CGFloat(quality)) else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      DispatchQueue.main.async {
+        result([
+          "jpeg": FlutterStandardTypedData(bytes: data),
+          "opticalTelephoto": false,
+        ])
+      }
+    }
+  }
+
+  private func renderSpotZoomImage(_ image: UIImage, maxWidth: CGFloat, badge: String) -> UIImage {
+    let resized = resizeImage(image, maxWidth: maxWidth)
+    let renderer = UIGraphicsImageRenderer(size: resized.size)
+    return renderer.image { _ in
+      resized.draw(in: CGRect(origin: .zero, size: resized.size))
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: UIFont.boldSystemFont(ofSize: 14),
+        .foregroundColor: UIColor.white,
+        .backgroundColor: UIColor.systemIndigo.withAlphaComponent(0.85),
+      ]
+      (badge as NSString).draw(at: CGPoint(x: 10, y: 10), withAttributes: attrs)
+    }
+  }
+}
+
+private final class _TelephotoFrameGrabber: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+  private let ciContext: CIContext
+  private let semaphore = DispatchSemaphore(value: 0)
+  private let lock = NSLock()
+  private var frameCount = 0
+  private var capturedImage: CGImage?
+
+  init(ciContext: CIContext) {
+    self.ciContext = ciContext
+  }
+
+  func captureOutput(
+    _ output: AVCaptureOutput,
+    didOutput sampleBuffer: CMSampleBuffer,
+    from connection: AVCaptureConnection
+  ) {
+    lock.lock()
+    if capturedImage != nil {
+      lock.unlock()
+      return
+    }
+    frameCount += 1
+    let currentCount = frameCount
+    lock.unlock()
+
+    // AE/AF 安定のため最初の 3 フレームを捨てる
+    guard currentCount >= 4,
+      let pb = CMSampleBufferGetImageBuffer(sampleBuffer)
+    else { return }
+    let ci = CIImage(cvPixelBuffer: pb)
+    guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return }
+
+    lock.lock()
+    if capturedImage == nil {
+      capturedImage = cg
+      semaphore.signal()
+    }
+    lock.unlock()
+  }
+
+  func waitForImage(timeoutSec: TimeInterval) -> CGImage? {
+    _ = semaphore.wait(timeout: .now() + timeoutSec)
+    lock.lock()
+    defer { lock.unlock() }
+    return capturedImage
   }
 }

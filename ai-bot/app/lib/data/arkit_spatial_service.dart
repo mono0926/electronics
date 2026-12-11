@@ -142,6 +142,22 @@ class ArkitSpatialService() {
     }
   }
 
+  Future<void> setThrottle({
+    required double eventIntervalSec,
+    required double gridIntervalSec,
+  }) async {
+    try {
+      await _methodChannel.invokeMethod<void>('setThrottle', {
+        'eventIntervalSec': eventIntervalSec,
+        'gridIntervalSec': gridIntervalSec,
+      });
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
+
   Future<Uint8List?> captureAnnotatedJpeg({
     List<SpatialWaypoint> waypoints = const [],
     double quality = 0.70,

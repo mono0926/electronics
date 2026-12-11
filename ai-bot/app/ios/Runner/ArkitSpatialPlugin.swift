@@ -32,6 +32,8 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private var lastEventTime: CFAbsoluteTime = 0
   private var lastGridEmitTime: CFAbsoluteTime = 0
   private var lastSnapshotTime: CFAbsoluteTime = 0
+  private var eventMinIntervalSec: Double = 0.12
+  private var gridMinIntervalSec: Double = 0.45
 
   // 最新スナップショット（AnnotatingCamera 用、ARFrame / CVPixelBuffer 自体は保持しない）
   private var latestSnapshotImage: CGImage?
@@ -95,6 +97,15 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       let waypoints = args?["waypoints"] as? [[String: Any]] ?? []
       let quality = args?["quality"] as? Double ?? 0.65
       captureAnnotatedJpeg(waypoints: waypoints, quality: quality, result: result)
+    case "setThrottle":
+      let args = call.arguments as? [String: Any]
+      let eventSec = max(0.08, min(1.0, args?["eventIntervalSec"] as? Double ?? 0.12))
+      let gridSec = max(0.30, min(3.0, args?["gridIntervalSec"] as? Double ?? 0.45))
+      spatialQueue.async { [weak self] in
+        self?.eventMinIntervalSec = eventSec
+        self?.gridMinIntervalSec = gridSec
+        DispatchQueue.main.async { result(nil) }
+      }
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -295,7 +306,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       }
     }
 
-    guard now - lastEventTime >= 0.12 else { return }
+    guard now - lastEventTime >= eventMinIntervalSec else { return }
     lastEventTime = now
 
     let trackingStr: String
@@ -327,7 +338,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       "originZ": Double(originZ),
     ]
 
-    if gridDirty && (now - lastGridEmitTime >= 0.45) {
+    if gridDirty && (now - lastGridEmitTime >= gridMinIntervalSec) {
       lastGridEmitTime = now
       gridDirty = false
       payload["gridBytes"] = FlutterStandardTypedData(bytes: Data(grid))

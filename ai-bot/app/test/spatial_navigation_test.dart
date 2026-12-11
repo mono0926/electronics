@@ -384,10 +384,13 @@ void main() {
 
         final ctrl = container.read(robotControllerProvider.notifier);
         await ctrl.updateSettings(
-          container.read(robotControllerProvider).settings.copyWith(
-            apiKey: 'dummy',
-            demoMode: true,
-          ),
+          container
+              .read(robotControllerProvider)
+              .settings
+              .copyWith(
+                apiKey: 'dummy',
+                demoMode: true,
+              ),
         );
         await ctrl.startLiveSession();
         await Future<void>.delayed(Duration.zero);
@@ -749,9 +752,12 @@ void main() {
           ),
         );
         await ctrl.updateSettings(
-          container.read(robotControllerProvider).settings.copyWith(
-            apiKey: 'dummy',
-          ),
+          container
+              .read(robotControllerProvider)
+              .settings
+              .copyWith(
+                apiKey: 'dummy',
+              ),
         );
         await ctrl.startLiveSession();
         await Future<void>.delayed(Duration.zero);

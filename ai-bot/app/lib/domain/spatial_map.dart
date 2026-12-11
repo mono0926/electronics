@@ -184,7 +184,8 @@ class OccupancyGrid({
             if (nx < 0 || nx >= width) {
               continue;
             }
-            final distSq = (dx * cellSizeM) * (dx * cellSizeM) +
+            final distSq =
+                (dx * cellSizeM) * (dx * cellSizeM) +
                 (dz * cellSizeM) * (dz * cellSizeM);
             if (distSq <= rSq) {
               out[nz * width + nx] = cellOccupied;
