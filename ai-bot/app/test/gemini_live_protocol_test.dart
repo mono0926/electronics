@@ -27,7 +27,7 @@ void main() {
     });
 
     test(
-      'builds setup message with memory, compression, and 10 tools',
+      'builds setup message with memory, compression, and 14 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
@@ -86,6 +86,9 @@ void main() {
                   as List<dynamic>;
           final instr = (parts.first as Map<String, dynamic>)['text'] as String;
           expect(instr, contains(entry.value.$2));
+          expect(instr, contains('start_spatial_exploration'));
+          expect(instr, contains('navigate_to_waypoint'));
+          expect(instr, contains('return_home'));
         }
 
         expect(setup['contextWindowCompression'], isA<Map<String, dynamic>>());
@@ -98,7 +101,7 @@ void main() {
         final decls =
             (tools.first as Map<String, dynamic>)['functionDeclarations']
                 as List<dynamic>;
-        expect(decls.length, 10);
+        expect(decls.length, 14);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -112,6 +115,10 @@ void main() {
             'set_follow_mode',
             'save_memory',
             'forget_memory',
+            'start_spatial_exploration',
+            'stop_spatial_exploration',
+            'navigate_to_waypoint',
+            'return_home',
           ]),
         );
       },

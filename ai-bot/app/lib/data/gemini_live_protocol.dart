@@ -64,6 +64,8 @@ class const GeminiLiveProtocol._() {
             '$spokenRule'
             'カメラ映像は通常 [FRONT | REAR] の左右合成'
             '（左が前面の顔カメラ、右が背面の超広角カメラ）で届きます。\n'
+            'ただし探索モード（ARKit + LiDAR SLAM）中は背面空間カメラの 640×480 映像に\n'
+            '番号付き移動候補ピン [1], [2]... が重畳して届きます。\n'
             '【記憶の扱い】ユーザーの名前・呼び方・好きな色やキャラクター・家族の話題・'
             '大事な約束や出来事を知ったら save_memory ツールでこまめに保存し、'
             '忘れてほしいと言われたら forget_memory で消してください。'
@@ -74,6 +76,11 @@ class const GeminiLiveProtocol._() {
             '- 距離指定（「30cm来て」等）は move_robot(distance_cm: ...) を使ってください。\n'
             '- 「ついてきて」「後ろからついてきて」等と言われたら set_follow_mode(mode: "person") を呼び、'
             '歩きながら会話を続けてください。「こっち見て」は "face"、「待ってて／止まって」は "off" に切り替えてください。\n'
+            '- 「部屋を見て回って」「探索して」「あっちへ行って」「マップを作って」と言われたら '
+            'start_spatial_exploration を呼び、映像上の候補番号を見て '
+            'navigate_to_waypoint(waypoint_id: 番号) で移動してください。\n'
+            '- 「戻って」「元の場所へ」と言われたら return_home、探索を終えるときは '
+            'stop_spatial_exploration を使ってください。\n'
             '- 会話の区切りでは set_expression / do_happy_dance / turn_angle / switch_camera_view / stop_robot も活用してください。';
 
     final memTrimmed = memoryPromptBlock?.trim() ?? '';
@@ -273,6 +280,73 @@ class const GeminiLiveProtocol._() {
               {
                 'name': 'stop_robot',
                 'description': 'ロボットと追従・待機中の動作を即座に停止します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'start_spatial_exploration',
+                'description':
+                    'ARKit + LiDAR 空間マップ探索モードを開始します。'
+                    '現在位置をホーム原点として記録し、180度反転して背面カメラ映像上に'
+                    '移動可能な経由点候補番号 [1], [2]... を表示します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'auto_turn_180': {
+                      'type': 'BOOLEAN',
+                      'description':
+                          '開始時に180度旋回して背面 LiDAR/カメラを進行方向へ'
+                          '向けるか（既定 true）。',
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'stop_spatial_exploration',
+                'description':
+                    '空間マップ探索モードを終了し、通常の前面/背面2眼カメラへ戻します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'auto_turn_back': {
+                      'type': 'BOOLEAN',
+                      'description': '終了時に180度旋回して正面へ戻るか（既定 false）。',
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'navigate_to_waypoint',
+                'description':
+                    '探索映像上に重畳表示されている候補番号 [1], [2]... または '
+                    'ワールド座標 (x, z) へ A* 経路計画と障害物回避を使って自律移動します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'waypoint_id': {
+                      'type': 'INTEGER',
+                      'description': '映像上の番号付き候補ピン ID (1 以上)。',
+                    },
+                    'x_m': {
+                      'type': 'NUMBER',
+                      'description': '直接指定する目標 X 座標 [m]（任意）。',
+                    },
+                    'z_m': {
+                      'type': 'NUMBER',
+                      'description': '直接指定する目標 Z 座標 [m]（任意）。',
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'return_home',
+                'description': '空間探索を開始したホーム原点 (0, 0) へ A* 経路で自動帰還します。',
                 'behavior': 'NON_BLOCKING',
                 'parameters': {
                   'type': 'OBJECT',

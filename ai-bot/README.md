@@ -49,7 +49,7 @@ _※画像は AI 生成による完成イメージです_
 | 参考リポジトリ | 素晴らしい点 | 本プロジェクトでの改善・アレンジ |
 | :--- | :--- | :--- |
 | **[ob-f/OpenBot](https://github.com/ob-f/OpenBot)**<br>(`body/compact`) | 約 $50 で作れる 3D プリント車体と ESP32 制御の完成度 | ・4WD（横滑りしやすい）→ **丸型 2WD 差動駆動**（その場 180° 旋回がスムーズ）<br>・`L298N`＋生18650 → 高効率 **`TB6612FNG`＋市販 5V モバイルバッテリー**<br>・`HC-SR04` 超音波 → 小型高精度な **前後 `VL53L0X` ToF**<br>・**ポリスイッチ・1000µF 電解・0.1µF ノイズ対策・ソフトスタート**を追加 |
-| **[trzy/RoBart](https://github.com/trzy/RoBart)** | iPhone 単体＋ARKit SLAM＋LLM による自律行動設計 | ・大型ホバーボード → **直径約 19cm・約 650〜700g の子どもに安全な小型車体**<br>・常時クラウド課金 → **オンデバイス無料処理（Vision 顔追従 / ジャイロ旋回）× Gemini Live API** のハイブリッド構成 |
+| **[trzy/RoBart](https://github.com/trzy/RoBart)** | iPhone 単体＋ARKit SLAM＋LLM による自律行動設計 | ・大型ホバーボード → **直径約 19cm・約 650〜700g の子どもに安全な小型車体**<br>・常時クラウド課金 → **オンデバイス無料処理（Vision 顔追従 / ジャイロ旋回 / ARKit + LiDAR 2D SLAM ＆ A* 自律ナビ）× Gemini Live API** のハイブリッド構成<br>・RoBart 流 **AnnotatingCamera**（空間映像へ番号付き移動候補ピン重畳）＆ **ホーム自動帰還** をアプリ実装済み |
 | **[GrinZero/super-looi](https://github.com/GrinZero/super-looi)** /<br>**[andrey-tut/LOOI-Robot](https://github.com/andrey-tut/LOOI-Robot)** | スマホを可愛いデスクトップ・コンパニオン化する表現力 | ・卓上キャタピラ → **φ65mm ラバータイヤ** でフローリングやラグの段差も走破可能 |
 
 ---
@@ -72,7 +72,7 @@ _※画像は AI 生成による完成イメージです_
 ```text
 ai-bot/
 ├── README.md                    ← このファイル
-├── app/                         ← iPhone 11 / 12 Pro 用 Flutter (iOS) アプリ（Rive / イラスト 6 顔表現 + RMS リップシンク + Gemini Live API + BLE）
+├── app/                         ← iPhone 11 / 12 Pro 用 Flutter (iOS) アプリ（Rive / イラスト 6 顔表現 + RMS リップシンク + ARKit LiDAR SLAM/A* + Gemini Live API + BLE）
 ├── rive/                        ← Rive CLI (RML) 顔アニメーションソース (`kaomoji_face`, `cat_face`, `dog_face`)
 ├── docs/
 │   ├── getting_started_guide.md ← 部品調達〜完成までのステップバイステップガイド 👈 まずはこちら！

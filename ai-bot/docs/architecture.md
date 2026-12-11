@@ -116,8 +116,9 @@
      - `contextWindowCompression`（スライディングウィンドウ圧縮）および `sessionResumption`（`GoAway` 受信時のシームレス再接続）に対応。
      - 会話中の重要な好み・家族情報・直近会話のあらすじを端末内の `FlutterSecureStorage`（iOS Keychain）へ暗号化永続化し、次回セッションの `systemInstruction` 末尾へ自動注入します。
      - 非同期ツール実行（`behavior: "NON_BLOCKING"`）と割り込み信号（`interrupted: true` 時の再生キュー即クリア）に対応し、セキュアなトークン運用（API Key 直指定または Ephemeral Token `BidiGenerateContentConstrained`）の両方をサポートする。
-   - **Function Calling ツール（10種＋順次アクションキュー）**:
-     - `move_robot(direction, duration_ms, distance_cm, stop_at_obstacle_cm, speed)`
+   - **背面 LiDAR / ARKit 空間マップ探索（`ArkitSpatialPlugin.swift`）**: `AVCaptureMultiCamSession` とはハードウェア排他切替で `ARSession` を起動し、`ARMeshAnchor`（12 Pro）または平面＋特徴点（iPhone 11）から 2D 占有格子マップ（`80×80` / 0.10m/cell）を構築。8近傍 A* 経路計画（障害物膨張・見通し平滑化）と背面優先 2WD PID 追従、RoBart 流 AnnotatingCamera 番号ピン重畳映像による指示移動・ホーム原点帰還に対応する。通常移動時も背面 3 ゾーン LiDAR（左/中/右）でリアクティブ回避操舵を行う。
+   - **Function Calling ツール（14種＋順次アクションキュー）**:
+     - `move_robot(direction, duration_ms, distance_cm, stop_at_obstacle_cm, speed)`（背面 3 ゾーン LiDAR 距離返却＋6-DoF 距離到達検知）
      - `turn_angle(degrees)`（`CoreMotion` で正確旋回）
      - `run_action_sequence(steps)`（複数ステップを順番通りに FIFO キュー実行）
      - `set_follow_mode(mode)`（`off` / `face` / `person` — 会話と独立して追従切替）
@@ -125,6 +126,7 @@
      - `switch_camera_view(mode)`（`front` / `rear` / `dual_composite` 切替）
      - `set_expression(mood)`（`neutral`, `happy`, `curious`, `listening`, `speaking`, `surprised`, `sleepy`）
      - `do_happy_dance()` / `stop_robot()`
+     - `start_spatial_exploration(auto_turn_180)` / `stop_spatial_exploration(auto_turn_back)` / `navigate_to_waypoint(waypoint_id, x_m, z_m)` / `return_home()`
 
 ---
 

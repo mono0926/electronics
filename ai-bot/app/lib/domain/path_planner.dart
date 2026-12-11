@@ -1,0 +1,402 @@
+import 'dart:math' as math;
+
+import 'package:ai_bot_app/domain/motion_controller.dart';
+import 'package:ai_bot_app/domain/spatial_map.dart';
+
+/// 1 経由点への PID 追従出力結果。
+class const WaypointDriveResult({
+  required final MotorCommand command,
+  required final bool arrived,
+  required final double distanceM,
+  required final double headingErrorDeg,
+}) {
+  const new idle({
+    double distanceM = 0,
+    double headingErrorDeg = 0,
+  }) : this(
+         command: MotorCommand.stop,
+         arrived: true,
+         distanceM: distanceM,
+         headingErrorDeg: headingErrorDeg,
+       );
+}
+
+/// A* 経路計画と 6-DoF 姿勢ベースの PID 経由点追従ロジック。
+class const PathPlanner._() {
+  static double normalizeAngleRad(double rad) {
+    var a = rad % (2 * math.pi);
+    if (a > math.pi) {
+      a -= 2 * math.pi;
+    } else if (a <= -math.pi) {
+      a += 2 * math.pi;
+    }
+    return a;
+  }
+
+  /// ARKit XZ 平面上のベクトル `(dx, dz)` に対応する方位角 rad (-Z=0, +X=+pi/2) を返す。
+  static double headingRadForDelta(double dx, double dz) => math.atan2(dx, -dz);
+
+  /// 占有格子マップ上で障害物を膨張考慮した 8 近傍 A* 経路を探索し、見通し平滑化して返す。
+  static List<SpatialPoint> findPath(
+    OccupancyGrid grid, {
+    required SpatialPoint start,
+    required SpatialPoint goal,
+    double robotRadiusM = 0.14,
+  }) {
+    final safe = grid.inflateObstacles(robotRadiusM: robotRadiusM);
+    final startCell = safe.worldToGrid(start.x, start.z);
+    if (!safe.inBounds(startCell.gx, startCell.gz)) {
+      return const [];
+    }
+    final rawGoalCell = safe.worldToGrid(goal.x, goal.z);
+    final goalCell = _nearestWalkableCell(safe, rawGoalCell, maxRadius: 3);
+    if (goalCell == null) {
+      return const [];
+    }
+
+    if (startCell.gx == goalCell.gx && startCell.gz == goalCell.gz) {
+      return [
+        goalCell.gx == rawGoalCell.gx && goalCell.gz == rawGoalCell.gz
+            ? goal
+            : safe.gridToWorld(goalCell.gx, goalCell.gz),
+      ];
+    }
+
+    final total = safe.width * safe.height;
+    final gScore = List<double>.filled(total, double.infinity);
+    final cameFrom = List<int>.filled(total, -1);
+    final closed = List<bool>.filled(total, false);
+
+    final startIdx = startCell.gz * safe.width + startCell.gx;
+    final goalIdx = goalCell.gz * safe.width + goalCell.gx;
+    gScore[startIdx] = 0.0;
+
+    final open = _MinHeap()
+      ..push(
+        _HeapNode(startIdx, _octile(startCell.gx, startCell.gz, goalCell)),
+      );
+
+    const dirs = <(int dx, int dz, double stepCost)>[
+      (1, 0, 1.0),
+      (-1, 0, 1.0),
+      (0, 1, 1.0),
+      (0, -1, 1.0),
+      (1, 1, 1.41421356),
+      (1, -1, 1.41421356),
+      (-1, 1, 1.41421356),
+      (-1, -1, 1.41421356),
+    ];
+
+    var expanded = 0;
+    var found = false;
+    while (open.isNotEmpty && expanded < 6400) {
+      final current = open.pop();
+      final currIdx = current.index;
+      if (closed[currIdx]) {
+        continue;
+      }
+      if (currIdx == goalIdx) {
+        found = true;
+        break;
+      }
+      closed[currIdx] = true;
+      expanded++;
+
+      final cx = currIdx % safe.width;
+      final cz = currIdx ~/ safe.width;
+
+      for (final (dx, dz, stepCost) in dirs) {
+        final nx = cx + dx;
+        final nz = cz + dz;
+        if (!safe.inBounds(nx, nz)) {
+          continue;
+        }
+        final nIdx = nz * safe.width + nx;
+        if (closed[nIdx]) {
+          continue;
+        }
+        final cellVal = safe.cellAt(nx, nz);
+        if (cellVal == OccupancyGrid.cellOccupied) {
+          continue;
+        }
+        // 斜め移動時の障害物コーナーすり抜けを禁止
+        if (dx != 0 && dz != 0) {
+          if (safe.cellAt(cx + dx, cz) == OccupancyGrid.cellOccupied ||
+              safe.cellAt(cx, cz + dz) == OccupancyGrid.cellOccupied) {
+            continue;
+          }
+        }
+        // 未知領域は通行可能扱いより高コストにして既知フリー空間を優先
+        final terrainMult = cellVal == OccupancyGrid.cellUnknown ? 2.4 : 1.0;
+        final proximityCost = _obstacleProximityPenalty(safe, nx, nz);
+        final tentative =
+            gScore[currIdx] + stepCost * terrainMult + proximityCost;
+        if (tentative < gScore[nIdx]) {
+          cameFrom[nIdx] = currIdx;
+          gScore[nIdx] = tentative;
+          final f = tentative + _octile(nx, nz, goalCell);
+          open.push(_HeapNode(nIdx, f));
+        }
+      }
+    }
+
+    if (!found) {
+      return const [];
+    }
+
+    final rawPts = <SpatialPoint>[];
+    var trace = goalIdx;
+    while (trace != -1 && trace != startIdx) {
+      final gx = trace % safe.width;
+      final gz = trace ~/ safe.width;
+      rawPts.add(safe.gridToWorld(gx, gz));
+      trace = cameFrom[trace];
+    }
+    if (rawPts.isEmpty) {
+      return const [];
+    }
+    final forwardPts = rawPts.reversed.toList();
+    // 元のゴール座標が安全セル内なら最終点として採用
+    if (goalCell.gx == rawGoalCell.gx && goalCell.gz == rawGoalCell.gz) {
+      forwardPts[forwardPts.length - 1] = goal;
+    }
+    return _smoothPath(safe, start, forwardPts);
+  }
+
+  /// 現在の 6-DoF 姿勢と目標経由点から左右モーター指令（後ろ向き LiDAR 主体対応）を算出する。
+  static WaypointDriveResult computeWaypointDriveCommand({
+    required SpatialPose pose,
+    required SpatialPoint target,
+    required int maxSpeedPct,
+    bool driveRearFirst = true,
+    int frontDistanceMm = 0xFFFF,
+    int rearDistanceMm = 0xFFFF,
+    int rearLeftMm = 0xFFFF,
+    int rearCenterMm = 0xFFFF,
+    int rearRightMm = 0xFFFF,
+    double arrivalToleranceM = 0.12,
+  }) {
+    final dx = target.x - pose.x;
+    final dz = target.z - pose.z;
+    final distM = math.sqrt(dx * dx + dz * dz);
+    if (distM <= arrivalToleranceM) {
+      return WaypointDriveResult(
+        command: MotorCommand.stop,
+        arrived: true,
+        distanceM: distM,
+        headingErrorDeg: 0,
+      );
+    }
+
+    final activeYaw = driveRearFirst ? pose.rearYawRad : pose.frontYawRad;
+    final desiredYaw = headingRadForDelta(dx, dz);
+    final headingErrRad = normalizeAngleRad(desiredYaw - activeYaw);
+    final headingErrDeg = headingErrRad * 180.0 / math.pi;
+
+    // 方位誤差 35° 超はその場旋回（並進しないため障害物前からの離脱転回を許可）
+    if (headingErrRad.abs() > 35.0 * math.pi / 180.0) {
+      final spin = MotionController.computeTurnVelocity(
+        headingErrDeg,
+        maxSpeedPct: maxSpeedPct,
+      );
+      return WaypointDriveResult(
+        command: spin,
+        arrived: false,
+        distanceM: distM,
+        headingErrorDeg: headingErrDeg,
+      );
+    }
+
+    // 進行方向側の近接障害物停止ガード（並進開始前 200mm 以下）
+    final leadingDistMm = driveRearFirst ? rearDistanceMm : frontDistanceMm;
+    if (leadingDistMm > 0 && leadingDistMm < 200) {
+      return WaypointDriveResult(
+        command: MotorCommand.stop,
+        arrived: false,
+        distanceM: distM,
+        headingErrorDeg: headingErrDeg,
+      );
+    }
+
+    final linearNorm = (distM / 0.45).clamp(0.32, 0.78);
+    final alignment = math.max(0.25, math.cos(headingErrRad));
+    final v = linearNorm * alignment * maxSpeedPct;
+    final forwardSign = driveRearFirst ? -1.0 : 1.0;
+
+    final reactiveBias = driveRearFirst
+        ? MotionController.computeReactiveRearAvoidanceBias(
+            leftMm: rearLeftMm,
+            centerMm: rearCenterMm,
+            rightMm: rearRightMm,
+          )
+        : 0;
+    final turnP =
+        (headingErrRad * 0.95 * maxSpeedPct * 0.55) + reactiveBias * 0.5;
+    final cappedTurn = turnP.clamp(
+      -maxSpeedPct * 0.45,
+      maxSpeedPct * 0.45,
+    );
+
+    // 剛体 2WD: ω_cw = (v_L - v_R)/B のため前進・後退どちらでも +cappedTurn で右(時計回り)旋回
+    final left = (forwardSign * v + cappedTurn).round().clamp(
+      -maxSpeedPct,
+      maxSpeedPct,
+    );
+    final right = (forwardSign * v - cappedTurn).round().clamp(
+      -maxSpeedPct,
+      maxSpeedPct,
+    );
+    return WaypointDriveResult(
+      command: MotorCommand(left, right),
+      arrived: false,
+      distanceM: distM,
+      headingErrorDeg: headingErrDeg,
+    );
+  }
+
+  static ({int gx, int gz})? _nearestWalkableCell(
+    OccupancyGrid safe,
+    ({int gx, int gz}) center, {
+    required int maxRadius,
+  }) {
+    if (safe.inBounds(center.gx, center.gz) &&
+        safe.cellAt(center.gx, center.gz) != OccupancyGrid.cellOccupied) {
+      return center;
+    }
+    ({int gx, int gz})? best;
+    var bestDist = double.infinity;
+    for (var dz = -maxRadius; dz <= maxRadius; dz++) {
+      for (var dx = -maxRadius; dx <= maxRadius; dx++) {
+        final gx = center.gx + dx;
+        final gz = center.gz + dz;
+        if (!safe.inBounds(gx, gz)) {
+          continue;
+        }
+        if (safe.cellAt(gx, gz) == OccupancyGrid.cellOccupied) {
+          continue;
+        }
+        final d = (dx * dx + dz * dz).toDouble();
+        if (d < bestDist) {
+          bestDist = d;
+          best = (gx: gx, gz: gz);
+        }
+      }
+    }
+    return best;
+  }
+
+  static double _octile(int x0, int z0, ({int gx, int gz}) goal) {
+    final dx = (goal.gx - x0).abs();
+    final dz = (goal.gz - z0).abs();
+    final hi = math.max(dx, dz);
+    final lo = math.min(dx, dz);
+    return (hi - lo) + 1.41421356 * lo;
+  }
+
+  static double _obstacleProximityPenalty(OccupancyGrid safe, int gx, int gz) {
+    const n4 = <(int, int)>[(1, 0), (-1, 0), (0, 1), (0, -1)];
+    for (final (dx, dz) in n4) {
+      if (safe.cellAt(gx + dx, gz + dz) == OccupancyGrid.cellOccupied) {
+        return 0.45;
+      }
+    }
+    return 0;
+  }
+
+  static List<SpatialPoint> _smoothPath(
+    OccupancyGrid safe,
+    SpatialPoint start,
+    List<SpatialPoint> pts,
+  ) {
+    if (pts.length <= 1) {
+      return pts;
+    }
+    final result = <SpatialPoint>[];
+    var anchor = start;
+    var i = 0;
+    while (i < pts.length) {
+      var furthest = i;
+      for (var j = pts.length - 1; j > i; j--) {
+        if (_hasClearLineOfSight(safe, anchor, pts[j])) {
+          furthest = j;
+          break;
+        }
+      }
+      result.add(pts[furthest]);
+      anchor = pts[furthest];
+      i = furthest + 1;
+    }
+    return result;
+  }
+
+  static bool _hasClearLineOfSight(
+    OccupancyGrid safe,
+    SpatialPoint a,
+    SpatialPoint b,
+  ) {
+    final dx = b.x - a.x;
+    final dz = b.z - a.z;
+    final dist = math.sqrt(dx * dx + dz * dz);
+    final steps = math.max(1, (dist / (safe.cellSizeM * 0.25)).ceil());
+    for (var i = 1; i <= steps; i++) {
+      final t = i / steps;
+      final g = safe.worldToGrid(a.x + dx * t, a.z + dz * t);
+      if (safe.cellAt(g.gx, g.gz) == OccupancyGrid.cellOccupied) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+final class const _HeapNode(final int index, final double fScore);
+
+final class _MinHeap() {
+  final List<_HeapNode> _items = <_HeapNode>[];
+
+  bool get isNotEmpty => _items.isNotEmpty;
+
+  void push(_HeapNode node) {
+    _items.add(node);
+    var idx = _items.length - 1;
+    while (idx > 0) {
+      final parent = (idx - 1) >> 1;
+      if (_items[idx].fScore >= _items[parent].fScore) {
+        break;
+      }
+      final tmp = _items[parent];
+      _items[parent] = _items[idx];
+      _items[idx] = tmp;
+      idx = parent;
+    }
+  }
+
+  _HeapNode pop() {
+    final top = _items.first;
+    final last = _items.removeLast();
+    if (_items.isNotEmpty) {
+      _items[0] = last;
+      var idx = 0;
+      final n = _items.length;
+      while (true) {
+        final left = idx * 2 + 1;
+        final right = left + 1;
+        var smallest = idx;
+        if (left < n && _items[left].fScore < _items[smallest].fScore) {
+          smallest = left;
+        }
+        if (right < n && _items[right].fScore < _items[smallest].fScore) {
+          smallest = right;
+        }
+        if (smallest == idx) {
+          break;
+        }
+        final tmp = _items[idx];
+        _items[idx] = _items[smallest];
+        _items[smallest] = tmp;
+        idx = smallest;
+      }
+    }
+    return top;
+  }
+}

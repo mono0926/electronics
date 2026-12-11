@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
+import 'package:ai_bot_app/data/arkit_spatial_service.dart';
 import 'package:ai_bot_app/data/ble_robot_service.dart';
 import 'package:ai_bot_app/data/dual_camera_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
@@ -12,13 +14,19 @@ import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
+import 'package:ai_bot_app/domain/path_planner.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/domain/spatial_map.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+
+final arkitSpatialServiceProvider = Provider<ArkitSpatialService>(
+  (ref) => ArkitSpatialService(),
+);
 
 final bleServiceProvider = Provider<BleRobotService>((ref) {
   final svc = BleRobotService();
@@ -58,6 +66,7 @@ final class const _DriveAction({
   required final int leftPct,
   required final int rightPct,
   required final int durationMs,
+  final int? distanceCm,
   final int? stopAtObstacleMm,
   final bool checkRear = false,
 }) extends _QueuedAction;
@@ -74,6 +83,7 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<String>? _bleErrSub;
   StreamSubscription<BotTelemetry>? _telemSub;
   StreamSubscription<FaceDetectionResult>? _visionSub;
+  StreamSubscription<ArkitSpatialUpdate>? _spatialSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
   StreamSubscription<Uint8List>? _micSub;
   StreamSubscription<double>? _outputLevelSub;
@@ -88,6 +98,11 @@ class RobotController() extends Notifier<RobotUiState> {
   double? _targetYawDeg;
   Timer? _turnTimeoutTimer;
   int _sequenceEpoch = 0;
+  int _navEpoch = 0;
+  int _spatialEpoch = 0;
+  bool _isNavigating = false;
+  bool _isStartingSpatial = false;
+  OccupancyGrid? _latestSpatialGrid;
 
   final Queue<_QueuedAction> _actionQueue = Queue<_QueuedAction>();
   bool _isDrainingQueue = false;
@@ -119,11 +134,13 @@ class RobotController() extends Notifier<RobotUiState> {
   RobotUiState build() {
     final camera = ref.read(dualCameraServiceProvider);
     final audio = ref.read(liveAudioServiceProvider);
-    ref.onDispose(() => _cleanup(camera, audio));
+    final spatial = ref.read(arkitSpatialServiceProvider);
+    ref.onDispose(() => _cleanup(camera, audio, spatial));
     unawaited(_initialize());
     return RobotUiState.initial();
   }
 
+  ArkitSpatialService get _spatial => ref.read(arkitSpatialServiceProvider);
   BleRobotService get _ble => ref.read(bleServiceProvider);
   DualCameraService get _camera => ref.read(dualCameraServiceProvider);
   LiveAudioService get _audio => ref.read(liveAudioServiceProvider);
@@ -161,6 +178,7 @@ class RobotController() extends Notifier<RobotUiState> {
       state = state.copyWith(telemetry: telem);
     });
     _visionSub = _camera.visionStream.listen(_onFaceUpdated);
+    _spatialSub = _spatial.spatialStream.listen(_onSpatialUpdated);
     _outputLevelSub = _audio.outputLevelStream.listen((rawLevel) {
       final level = rawLevel.clamp(0.0, 1.0);
       if (level == 0.0 && state.speechLevel == 0.0) {
@@ -223,6 +241,13 @@ class RobotController() extends Notifier<RobotUiState> {
     );
 
     if (!kIsWeb) {
+      final spatialSupported = await _spatial.isSupported();
+      if (!ref.mounted) {
+        return;
+      }
+      state = state.copyWith(
+        spatial: state.spatial.copyWith(isSupported: spatialSupported),
+      );
       await _startCameraIfPermitted(loadedSettings);
     }
   }
@@ -254,6 +279,7 @@ class RobotController() extends Notifier<RobotUiState> {
         if (!ref.mounted ||
             state.liveConnected ||
             state.followMode != FollowMode.off ||
+            state.spatial.isActive ||
             _isDrainingQueue) {
           return;
         }
@@ -402,6 +428,7 @@ class RobotController() extends Notifier<RobotUiState> {
   /// 手動操作ボタン用：追従・AI連続動作キューを中断して即座に手動駆動する。
   Future<void> manualDrive(int leftPct, int rightPct) async {
     _cancelQueuedActions();
+    _cancelSpatialNavigation();
     if (state.followMode != FollowMode.off || state.isSearchingTarget) {
       state = state.copyWith(
         followMode: FollowMode.off,
@@ -414,6 +441,7 @@ class RobotController() extends Notifier<RobotUiState> {
   Future<void> emergencyStop() async {
     unawaited(HapticFeedback.heavyImpact());
     _cancelQueuedActions();
+    _cancelSpatialNavigation();
     await sendMotor(0, 0, emergencyStop: true);
     state = state.copyWith(
       mode: RobotMode.idle,
@@ -435,7 +463,11 @@ class RobotController() extends Notifier<RobotUiState> {
   /// 会話接続を切らずに追従モード（off / face / person）だけを独立切替する。
   Future<void> setFollowMode(FollowMode nextMode) async {
     if (nextMode != FollowMode.off) {
+      if (state.spatial.isActive) {
+        await stopSpatialExploration();
+      }
       _cancelQueuedActions();
+      _cancelSpatialNavigation();
       _lastTargetSeenAt = DateTime.now();
     } else {
       await sendMotor(0, 0);
@@ -546,6 +578,9 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> setCameraMode(CameraCaptureMode mode) async {
+    if (state.spatial.isActive) {
+      await stopSpatialExploration();
+    }
     state = state.copyWith(cameraMode: mode);
     if (mode == CameraCaptureMode.rearUltraWide) {
       await _camera.switchCamera('rear');
@@ -557,6 +592,7 @@ class RobotController() extends Notifier<RobotUiState> {
   /// ジャイロを使って指定角度（例: +180° / -90°）だけその場旋回する（外部API）。
   Future<void> turnByDegrees(double degrees) async {
     _cancelQueuedActions();
+    _cancelSpatialNavigation();
     await _performGyroTurn(_sequenceEpoch, degrees);
   }
 
@@ -626,6 +662,7 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> doHappyDance() async {
     _cancelQueuedActions();
+    _cancelSpatialNavigation();
     await _performHappyDance(_sequenceEpoch);
   }
 
@@ -657,6 +694,7 @@ class RobotController() extends Notifier<RobotUiState> {
     if (actions.isEmpty) {
       return;
     }
+    _cancelSpatialNavigation();
     _actionQueue.addAll(actions);
     state = state.copyWith(queuedActionCount: _actionQueue.length);
     if (_isDrainingQueue) {
@@ -693,12 +731,27 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> _performTimedDrive(int epoch, _DriveAction drive) async {
-    await sendMotor(drive.leftPct, drive.rightPct);
+    final useSpatialDist =
+        drive.distanceCm != null &&
+        drive.distanceCm! > 0 &&
+        state.spatial.isActive &&
+        state.spatial.pose.trackingState == SpatialTrackingState.normal;
+    final startX = state.spatial.pose.x;
+    final startZ = state.spatial.pose.z;
+    final targetDistM = (drive.distanceCm ?? 0) / 100.0;
+
+    var lastLeft = drive.leftPct;
+    var lastRight = drive.rightPct;
+    await sendMotor(lastLeft, lastRight);
     const pollMs = 50;
     var elapsedMs = 0;
     while (elapsedMs < drive.durationMs &&
         epoch == _sequenceEpoch &&
         ref.mounted) {
+      if (useSpatialDist &&
+          state.spatial.pose.distanceTo(startX, startZ) >= targetDistM) {
+        break;
+      }
       final stopMm = drive.stopAtObstacleMm;
       if (stopMm != null) {
         final dist = drive.checkRear
@@ -706,6 +759,20 @@ class RobotController() extends Notifier<RobotUiState> {
             : state.telemetry.frontMm;
         if (dist <= stopMm) {
           break;
+        }
+      }
+      if (drive.checkRear && state.face.hasRearLidarDepth) {
+        final bias = MotionController.computeReactiveRearAvoidanceBias(
+          leftMm: state.face.rearDepthLeftMm,
+          centerMm: state.face.rearDepthCenterMm,
+          rightMm: state.face.rearDepthRightMm,
+        );
+        final nextL = (drive.leftPct + bias).clamp(-100, 100);
+        final nextR = (drive.rightPct - bias).clamp(-100, 100);
+        if (nextL != lastLeft || nextR != lastRight) {
+          lastLeft = nextL;
+          lastRight = nextR;
+          await sendMotor(nextL, nextR);
         }
       }
       final slice = (drive.durationMs - elapsedMs).clamp(1, pollMs);
@@ -835,8 +902,12 @@ class RobotController() extends Notifier<RobotUiState> {
         if (!_live.isConnected) {
           return;
         }
-        final jpeg = await _camera.captureJpeg(mode: state.cameraMode);
-        if (jpeg != null) {
+        final jpeg = state.spatial.isActive && !state.spatial.isDemoSimulated
+            ? await _spatial.captureAnnotatedJpeg(
+                waypoints: state.spatial.candidateWaypoints,
+              )
+            : await _camera.captureJpeg(mode: state.cameraMode);
+        if (jpeg != null && ref.mounted && _live.isConnected) {
           _live.sendVideoFrameJpeg(jpeg);
         }
       });
@@ -955,6 +1026,7 @@ class RobotController() extends Notifier<RobotUiState> {
       leftPct: l,
       rightPct: r,
       durationMs: effectiveDuration,
+      distanceCm: distanceCm,
       stopAtObstacleMm: stopAtObstacleCm != null ? stopAtObstacleCm * 10 : null,
       checkRear: direction == 'backward',
     );
@@ -981,8 +1053,12 @@ class RobotController() extends Notifier<RobotUiState> {
           'queued': true,
           'moved': dir,
           'duration_ms': action.durationMs,
-          if (state.face.hasRearLidarDepth)
+          if (state.face.hasRearLidarDepth) ...{
             'rear_lidar_mm': state.face.rearDepthMinMm,
+            'rear_lidar_left_mm': state.face.rearDepthLeftMm,
+            'rear_lidar_center_mm': state.face.rearDepthCenterMm,
+            'rear_lidar_right_mm': state.face.rearDepthRightMm,
+          },
         };
       case 'turn_angle':
         final deg = ((call.args['degrees'] as num?)?.toDouble() ?? 180.0).clamp(
@@ -1080,6 +1156,52 @@ class RobotController() extends Notifier<RobotUiState> {
       case 'stop_robot':
         await emergencyStop();
         result = {'stopped': true};
+      case 'start_spatial_exploration':
+        final autoTurn180 = call.args['auto_turn_180'] as bool? ?? true;
+        final ok = await startSpatialExploration(autoTurn180: autoTurn180);
+        result = {
+          'started': ok,
+          'lidar_mesh_active': state.spatial.lidarMeshActive,
+          'demo_simulated': state.spatial.isDemoSimulated,
+          'waypoints': [
+            for (final w in state.spatial.candidateWaypoints)
+              {
+                'id': w.id,
+                'x_m': double.parse(w.x.toStringAsFixed(2)),
+                'z_m': double.parse(w.z.toStringAsFixed(2)),
+                'distance_m': double.parse(w.distanceM.toStringAsFixed(2)),
+                'bearing_deg': w.bearingDeg.round(),
+              },
+          ],
+        };
+      case 'stop_spatial_exploration':
+        final autoTurnBack = call.args['auto_turn_back'] as bool? ?? false;
+        await stopSpatialExploration(autoTurnBack: autoTurnBack);
+        result = {'stopped': true};
+      case 'navigate_to_waypoint':
+        final wpId = (call.args['waypoint_id'] as num?)?.toInt();
+        final xM = (call.args['x_m'] as num?)?.toDouble();
+        final zM = (call.args['z_m'] as num?)?.toDouble();
+        var ok = false;
+        if (wpId != null) {
+          ok = await navigateToWaypoint(wpId);
+        } else if (xM != null && zM != null) {
+          ok = await navigateToWorldPoint(xM, zM);
+        }
+        result = {
+          'navigating': ok,
+          'waypoint_count': state.spatial.plannedPath.length,
+          if (state.spatial.activeGoal != null) ...{
+            'goal_x_m': state.spatial.activeGoal!.x,
+            'goal_z_m': state.spatial.activeGoal!.z,
+          },
+        };
+      case 'return_home':
+        final ok = await returnHome();
+        result = {
+          'returning_home': ok,
+          'waypoint_count': state.spatial.plannedPath.length,
+        };
       default:
         result = {'error': 'unknown tool ${call.name}'};
     }
@@ -1129,7 +1251,9 @@ class RobotController() extends Notifier<RobotUiState> {
     } else if (prevDemo != next.demoMode) {
       _ble.setDemoMode(next.demoMode);
     }
-    if (prevDual != next.dualCameraEnabled && !kIsWeb) {
+    if (prevDual != next.dualCameraEnabled &&
+        !kIsWeb &&
+        !state.spatial.isActive) {
       await _startCameraIfPermitted(next);
     }
   }
@@ -1213,8 +1337,448 @@ class RobotController() extends Notifier<RobotUiState> {
       ? 'デモモード待機中（画面タップで会話・テスト可）'
       : 'BLE 実機モード（${BleProtocol.deviceName}）';
 
-  void _cleanup(DualCameraService camera, LiveAudioService audio) {
+  void _onSpatialUpdated(ArkitSpatialUpdate update) {
+    if (!ref.mounted ||
+        !state.spatial.isActive ||
+        state.spatial.isDemoSimulated) {
+      return;
+    }
+    final grid = update.grid ?? _latestSpatialGrid;
+    if (update.grid != null) {
+      _latestSpatialGrid = update.grid;
+    }
+    final waypoints =
+        grid != null &&
+            update.pose.trackingState != SpatialTrackingState.notAvailable
+        ? grid.generateCandidateWaypoints(update.pose)
+        : state.spatial.candidateWaypoints;
+    state = state.copyWith(
+      spatial: state.spatial.copyWith(
+        lidarMeshActive: update.pose.lidarMeshActive,
+        pose: update.pose,
+        grid: grid,
+        candidateWaypoints: waypoints,
+        meshAnchorCount: update.meshAnchorCount,
+      ),
+    );
+  }
+
+  /// ARKit + LiDAR 空間マップ探索モードを開始する（MultiCam とは排他切替）。
+  Future<bool> startSpatialExploration({bool autoTurn180 = true}) async {
+    if (!ref.mounted) {
+      return false;
+    }
+    if (state.spatial.isActive) {
+      return true;
+    }
+    if (_isStartingSpatial) {
+      return false;
+    }
+    _isStartingSpatial = true;
+    final mySpatialEpoch = ++_spatialEpoch;
+    try {
+      _cancelQueuedActions();
+      _cancelSpatialNavigation();
+      if (state.followMode != FollowMode.off) {
+        state = state.copyWith(
+          followMode: FollowMode.off,
+          isSearchingTarget: false,
+        );
+      }
+
+      final supported = !kIsWeb && await _spatial.isSupported();
+      if (!ref.mounted || mySpatialEpoch != _spatialEpoch) {
+        return false;
+      }
+
+      if (supported) {
+        await _camera.stop();
+        if (!ref.mounted || mySpatialEpoch != _spatialEpoch) {
+          if (ref.mounted && !state.spatial.isActive) {
+            await _startCameraIfPermitted(state.settings);
+          }
+          return false;
+        }
+        state = state.copyWith(face: FaceDetectionResult.none);
+        final started = await _spatial.start();
+        if (!ref.mounted || mySpatialEpoch != _spatialEpoch) {
+          if (started.started && !kIsWeb) {
+            await _spatial.stop();
+          }
+          if (ref.mounted && !state.spatial.isActive) {
+            await _startCameraIfPermitted(state.settings);
+          }
+          return false;
+        }
+        if (!started.started) {
+          await _startCameraIfPermitted(state.settings);
+          state = state.copyWith(
+            statusBanner: 'ARKit 空間マップの起動に失敗しました',
+          );
+          return false;
+        }
+        final initGrid = OccupancyGrid.empty();
+        _latestSpatialGrid = initGrid;
+        state = state.copyWith(
+          mood: RobotMood.curious,
+          spatial: state.spatial.copyWith(
+            isActive: true,
+            isSupported: true,
+            isDemoSimulated: false,
+            lidarMeshActive: started.lidarMeshActive,
+            pose: SpatialPose(
+              lidarMeshActive: started.lidarMeshActive,
+            ),
+            grid: initGrid,
+            plannedPath: const [],
+            candidateWaypoints: const [],
+            clearGoal: true,
+            isNavigating: false,
+            meshAnchorCount: 0,
+          ),
+          statusBanner: started.lidarMeshActive
+              ? 'ARKit LiDAR 空間探索モード稼働中'
+              : 'ARKit 空間探索モード稼働中',
+        );
+        if (autoTurn180) {
+          unawaited(_enqueueActions([const _TurnAction(180)]));
+        }
+        return true;
+      }
+
+      if (state.settings.demoMode) {
+        final demoGrid = OccupancyGrid.demoLivingRoom();
+        _latestSpatialGrid = demoGrid;
+        final frontYaw = autoTurn180 ? math.pi : 0.0;
+        final rearYaw = PathPlanner.normalizeAngleRad(frontYaw + math.pi);
+        final demoPose = SpatialPose(
+          frontYawRad: frontYaw,
+          rearYawRad: rearYaw,
+          trackingState: SpatialTrackingState.normal,
+        );
+        final waypoints = demoGrid.generateCandidateWaypoints(demoPose);
+        state = state.copyWith(
+          mood: RobotMood.curious,
+          spatial: state.spatial.copyWith(
+            isActive: true,
+            isDemoSimulated: true,
+            lidarMeshActive: false,
+            pose: demoPose,
+            grid: demoGrid,
+            plannedPath: const [],
+            candidateWaypoints: waypoints,
+            clearGoal: true,
+            isNavigating: false,
+            meshAnchorCount: 0,
+          ),
+          statusBanner: 'デモ空間探索モード稼働中（マップタップで自律移動テスト可）',
+        );
+        return true;
+      }
+
+      state = state.copyWith(
+        statusBanner: 'この端末は ARKit 空間認識に非対応です（デモモードで試行可）',
+      );
+      return false;
+    } finally {
+      _isStartingSpatial = false;
+    }
+  }
+
+  /// 空間マップ探索モードを終了し、通常の前背面 2 眼カメラへ復帰する。
+  Future<void> stopSpatialExploration({bool autoTurnBack = false}) async {
+    _spatialEpoch++;
+    _cancelQueuedActions();
+    _cancelSpatialNavigation();
+    await sendMotor(0, 0);
+    _latestSpatialGrid = null;
+    final wasActive = state.spatial.isActive || _isStartingSpatial;
+    final wasDemoSim = state.spatial.isDemoSimulated;
+    state = state.copyWith(
+      mood: state.liveConnected ? RobotMood.listening : RobotMood.neutral,
+      face: FaceDetectionResult.none,
+      spatial: state.spatial.copyWith(
+        isActive: false,
+        isDemoSimulated: false,
+        lidarMeshActive: false,
+        pose: SpatialPose.origin,
+        plannedPath: const [],
+        candidateWaypoints: const [],
+        clearGoal: true,
+        isNavigating: false,
+        meshAnchorCount: 0,
+      ),
+      statusBanner: state.liveConnected
+          ? _connectedBanner(state.settings)
+          : _defaultBanner(state.settings),
+    );
+    if (wasActive && !wasDemoSim && !kIsWeb) {
+      await _spatial.stop();
+      await _startCameraIfPermitted(state.settings);
+    }
+    if (wasActive && autoTurnBack && ref.mounted) {
+      unawaited(_enqueueActions([const _TurnAction(180)]));
+    }
+  }
+
+  /// 映像上に重畳表示されている候補番号 [waypointId] へ A* ナビゲーションする。
+  Future<bool> navigateToWaypoint(int waypointId) async {
+    if (!state.spatial.isActive) {
+      return false;
+    }
+    SpatialWaypoint? match;
+    for (final w in state.spatial.candidateWaypoints) {
+      if (w.id == waypointId) {
+        match = w;
+        break;
+      }
+    }
+    if (match == null) {
+      state = state.copyWith(
+        statusBanner: '経由点 [$waypointId] が現在の視野内に見つかりません',
+      );
+      return false;
+    }
+    final ok = await navigateToWorldPoint(
+      match.x,
+      match.z,
+      label: '経由点 [$waypointId]',
+    );
+    return ok;
+  }
+
+  /// 探索開始時のホーム原点 `(0, 0)` へ A* 経路で帰還する。
+  Future<bool> returnHome() {
+    if (!state.spatial.isActive) {
+      return Future<bool>.syncValue(false);
+    }
+    return navigateToWorldPoint(0, 0, label: 'ホーム原点 (0, 0)');
+  }
+
+  /// ワールド XZ 座標 `(x, z)` へ A* 経路を計画し 20Hz PID で自律移動する。
+  Future<bool> navigateToWorldPoint(
+    double x,
+    double z, {
+    String? label,
+  }) async {
+    if (!state.spatial.isActive) {
+      final started = await startSpatialExploration(autoTurn180: false);
+      if (!started || !ref.mounted) {
+        return false;
+      }
+    }
+    _cancelQueuedActions();
+    final epoch = ++_navEpoch;
+    final grid = state.spatial.grid ?? OccupancyGrid.empty();
+    final pose = state.spatial.pose;
+    final goal = SpatialPoint(x, z);
+    final path = PathPlanner.findPath(
+      grid,
+      start: SpatialPoint(pose.x, pose.z),
+      goal: goal,
+    );
+    if (path.isEmpty) {
+      _isNavigating = false;
+      state = state.copyWith(
+        mood: RobotMood.surprised,
+        spatial: state.spatial.copyWith(
+          isNavigating: false,
+          plannedPath: const [],
+          clearGoal: true,
+        ),
+        statusBanner: '${label ?? "指定地点"} への安全な経路が見つかりませんでした',
+      );
+      return false;
+    }
+
+    _isNavigating = true;
+    state = state.copyWith(
+      mood: RobotMood.curious,
+      spatial: state.spatial.copyWith(
+        plannedPath: path,
+        activeGoal: goal,
+        isNavigating: true,
+      ),
+      statusBanner: '${label ?? "目的地"} へ A* ナビ開始 (${path.length}点)...',
+    );
+    unawaited(_followPlannedPath(epoch, goal, path, label: label));
+    return true;
+  }
+
+  void _cancelSpatialNavigation() {
+    _navEpoch++;
+    _isNavigating = false;
+    if (state.spatial.isNavigating ||
+        state.spatial.plannedPath.isNotEmpty ||
+        state.spatial.activeGoal != null) {
+      state = state.copyWith(
+        spatial: state.spatial.copyWith(
+          isNavigating: false,
+          plannedPath: const [],
+          clearGoal: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _followPlannedPath(
+    int epoch,
+    SpatialPoint goal,
+    List<SpatialPoint> initialPath, {
+    String? label,
+  }) async {
+    const stepMs = 50;
+    const dt = stepMs / 1000.0;
+    var path = initialPath;
+    var wpIdx = 0;
+    var replanCount = 0;
+    var blockedTicks = 0;
+    var trackingLostTicks = 0;
+    var arrived = false;
+
+    while (epoch == _navEpoch &&
+        _isNavigating &&
+        ref.mounted &&
+        state.spatial.isActive) {
+      if (wpIdx >= path.length) {
+        arrived = true;
+        break;
+      }
+
+      final pose = state.spatial.pose;
+      if (!state.spatial.isDemoSimulated &&
+          pose.trackingState != SpatialTrackingState.normal) {
+        await sendMotor(0, 0);
+        trackingLostTicks++;
+        if (trackingLostTicks >= 40) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: stepMs));
+        continue;
+      }
+      trackingLostTicks = 0;
+
+      final isFinal = wpIdx == path.length - 1;
+      final res = PathPlanner.computeWaypointDriveCommand(
+        pose: pose,
+        target: path[wpIdx],
+        maxSpeedPct: state.settings.maxSpeedPercent,
+        rearDistanceMm: _effectiveRearDistanceMm,
+        frontDistanceMm: state.telemetry.frontMm,
+        rearLeftMm: state.face.hasRearLidarDepth
+            ? state.face.rearDepthLeftMm
+            : 0xFFFF,
+        rearCenterMm: state.face.hasRearLidarDepth
+            ? state.face.rearDepthCenterMm
+            : 0xFFFF,
+        rearRightMm: state.face.hasRearLidarDepth
+            ? state.face.rearDepthRightMm
+            : 0xFFFF,
+        arrivalToleranceM: isFinal ? 0.12 : 0.18,
+      );
+
+      if (res.arrived) {
+        wpIdx++;
+        blockedTicks = 0;
+        if (wpIdx >= path.length) {
+          arrived = true;
+          break;
+        }
+        continue;
+      }
+
+      if (res.command == MotorCommand.stop) {
+        await sendMotor(0, 0);
+        blockedTicks++;
+        if (blockedTicks >= 8) {
+          if (replanCount >= 3) {
+            break;
+          }
+          replanCount++;
+          blockedTicks = 0;
+          final grid = state.spatial.grid ?? OccupancyGrid.empty();
+          final replanned = PathPlanner.findPath(
+            grid,
+            start: SpatialPoint(pose.x, pose.z),
+            goal: goal,
+          );
+          if (replanned.isEmpty) {
+            break;
+          }
+          path = replanned;
+          wpIdx = 0;
+          state = state.copyWith(
+            spatial: state.spatial.copyWith(plannedPath: path),
+            statusBanner: '障害物を回避し経路を再探索中 ($replanCount/3)...',
+          );
+        }
+      } else {
+        blockedTicks = 0;
+        await sendMotor(res.command.leftPct, res.command.rightPct);
+
+        if (state.spatial.isDemoSimulated && ref.mounted) {
+          final vNorm = (res.command.leftPct + res.command.rightPct) / 200.0;
+          final wNorm = (res.command.leftPct - res.command.rightPct) / 200.0;
+          final speedMps = vNorm * 0.72;
+          final omegaRadPerSec = wNorm * 2.8;
+          final nextFrontYaw = PathPlanner.normalizeAngleRad(
+            pose.frontYawRad + omegaRadPerSec * dt,
+          );
+          final nextRearYaw = PathPlanner.normalizeAngleRad(
+            nextFrontYaw + math.pi,
+          );
+          final nextX = pose.x + math.sin(nextFrontYaw) * speedMps * dt;
+          final nextZ = pose.z - math.cos(nextFrontYaw) * speedMps * dt;
+          final nextPose = SpatialPose(
+            x: nextX,
+            y: pose.y,
+            z: nextZ,
+            frontYawRad: nextFrontYaw,
+            rearYawRad: nextRearYaw,
+            floorY: pose.floorY,
+            trackingState: SpatialTrackingState.normal,
+          );
+          final demoGrid = state.spatial.grid;
+          final nextWps = demoGrid != null
+              ? demoGrid.generateCandidateWaypoints(nextPose)
+              : state.spatial.candidateWaypoints;
+          state = state.copyWith(
+            spatial: state.spatial.copyWith(
+              pose: nextPose,
+              candidateWaypoints: nextWps,
+            ),
+          );
+        }
+      }
+
+      await Future<void>.delayed(const Duration(milliseconds: stepMs));
+    }
+
+    if (epoch == _navEpoch && ref.mounted) {
+      await sendMotor(0, 0);
+      _isNavigating = false;
+      state = state.copyWith(
+        mood: arrived ? RobotMood.happy : RobotMood.surprised,
+        spatial: state.spatial.copyWith(
+          isNavigating: false,
+          plannedPath: const [],
+          clearGoal: true,
+        ),
+        statusBanner: arrived
+            ? '${label ?? "目的地"} に到着しました'
+            : '${label ?? "目的地"} への移動を中断しました',
+      );
+    }
+  }
+
+  void _cleanup(
+    DualCameraService camera,
+    LiveAudioService audio,
+    ArkitSpatialService spatial,
+  ) {
     _liveSessionEpoch++;
+    _navEpoch++;
+    _isNavigating = false;
     _wantsLiveSession = false;
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();
@@ -1224,6 +1788,7 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_bleErrSub?.cancel());
     unawaited(_telemSub?.cancel());
     unawaited(_visionSub?.cancel());
+    unawaited(_spatialSub?.cancel());
     unawaited(_gyroSub?.cancel());
     unawaited(_micSub?.cancel());
     unawaited(_outputLevelSub?.cancel());
@@ -1232,5 +1797,6 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_liveErrSub?.cancel());
     unawaited(camera.stop());
     unawaited(audio.stopCapture());
+    unawaited(spatial.stop());
   }
 }

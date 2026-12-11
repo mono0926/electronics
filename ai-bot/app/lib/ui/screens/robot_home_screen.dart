@@ -9,6 +9,7 @@ import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/rive_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/spatial_map_overlay.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -213,6 +214,18 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                               : Colors.black54),
                   ),
                   const Spacer(),
+                  if (ui.spatial.isActive) ...[
+                    _StatusPill(
+                      icon: Icons.explore,
+                      label: ui.spatial.lidarMeshActive
+                          ? 'SLAM・LiDAR'
+                          : 'SLAM',
+                      color: ui.spatial.isNavigating
+                          ? Colors.teal
+                          : Colors.deepPurple,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (ui.followMode != FollowMode.off) ...[
                     _StatusPill(
                       icon: ui.isSearchingTarget
@@ -317,6 +330,22 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
               ),
             ),
           ),
+
+          // 空間探索モード時のみ表示する 2D 占有マップオーバーレイ
+          if (ui.spatial.isActive)
+            Positioned(
+              right: 16,
+              top: 48,
+              child: SafeArea(
+                child: SpatialMapOverlay(
+                  spatial: ui.spatial,
+                  onNavigateToPoint: (x, z) =>
+                      unawaited(ctrl.navigateToWorldPoint(x, z)),
+                  onReturnHome: () => unawaited(ctrl.returnHome()),
+                  onClose: () => unawaited(ctrl.stopSpatialExploration()),
+                ),
+              ),
+            ),
 
           // 操作・テストオーバーレイパネル
           if (_showOverlay)
@@ -456,6 +485,20 @@ class const _ControlDrawer({
                       ctrl.setFollowMode(v ? FollowMode.face : FollowMode.off),
                     ),
                   ),
+                  ChoiceChip(
+                    label: const Text('空間探索 (SLAM)'),
+                    selected: ui.spatial.isActive,
+                    onSelected: (v) => unawaited(
+                      v
+                          ? ctrl.startSpatialExploration()
+                          : ctrl.stopSpatialExploration(),
+                    ),
+                  ),
+                  if (ui.spatial.isActive)
+                    ActionChip(
+                      label: const Text('ホーム帰還'),
+                      onPressed: () => unawaited(ctrl.returnHome()),
+                    ),
                   ActionChip(
                     label: const Text('180°ターン'),
                     onPressed: () => unawaited(ctrl.turnByDegrees(180)),

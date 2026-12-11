@@ -1,6 +1,7 @@
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
+import 'package:ai_bot_app/domain/spatial_map.dart';
 
 enum FaceStyle() {
   catRive,
@@ -201,6 +202,7 @@ class const RobotUiState({
   required final int queuedActionCount,
   required final bool isBeingPetted,
   final double speechLevel = 0.0,
+  final SpatialNavigationState spatial = const SpatialNavigationState(),
   required final List<MemoryFact> memories,
   required final String userTranscript,
   required final String aiTranscript,
@@ -245,6 +247,7 @@ class const RobotUiState({
     int? queuedActionCount,
     bool? isBeingPetted,
     double? speechLevel,
+    SpatialNavigationState? spatial,
     List<MemoryFact>? memories,
     String? userTranscript,
     String? aiTranscript,
@@ -267,6 +270,7 @@ class const RobotUiState({
       queuedActionCount: queuedActionCount ?? this.queuedActionCount,
       isBeingPetted: isBeingPetted ?? this.isBeingPetted,
       speechLevel: speechLevel ?? this.speechLevel,
+      spatial: spatial ?? this.spatial,
       memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
       aiTranscript: aiTranscript ?? this.aiTranscript,

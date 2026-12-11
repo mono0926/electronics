@@ -22,5 +22,10 @@ import UIKit
     ) {
       LiveAudioPlugin.register(with: audioRegistrar)
     }
+    if let spatialRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "ArkitSpatialPlugin"
+    ) {
+      ArkitSpatialPlugin.register(with: spatialRegistrar)
+    }
   }
 }

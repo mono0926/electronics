@@ -177,6 +177,51 @@ class const MotionController._() {
     return 0xFFFF;
   }
 
+  /// 背面 LiDAR の左/中央/右 3 ゾーン距離から後退・探索時の回避旋回バイアス (-24..+24) を算出する。
+  static int computeReactiveRearAvoidanceBias({
+    required int leftMm,
+    required int centerMm,
+    required int rightMm,
+    int triggerMm = 450,
+  }) {
+    final validL = leftMm > 0 && leftMm < 5000;
+    final validC = centerMm > 0 && centerMm < 5000;
+    final validR = rightMm > 0 && rightMm < 5000;
+
+    final leftBlocked = validL && leftMm < triggerMm;
+    final rightBlocked = validR && rightMm < triggerMm;
+    final centerBlocked = validC && centerMm < triggerMm;
+
+    if (!leftBlocked && !rightBlocked && !centerBlocked) {
+      return 0;
+    }
+    if (leftBlocked && !rightBlocked) {
+      final strength = ((triggerMm - leftMm) / triggerMm * 24.0).round();
+      return strength.clamp(6, 24);
+    }
+    if (rightBlocked && !leftBlocked) {
+      final strength = ((triggerMm - rightMm) / triggerMm * 24.0).round();
+      return -strength.clamp(6, 24);
+    }
+    if (centerBlocked || (leftBlocked && rightBlocked)) {
+      final effL = validL ? leftMm : 5000;
+      final effR = validR ? rightMm : 5000;
+      if ((effL - effR).abs() < 60 && !centerBlocked) {
+        return 0;
+      }
+      final closer = math.min(
+        validC ? centerMm : 5000,
+        math.min(effL, effR),
+      );
+      final mag = ((triggerMm - closer) / triggerMm * 22.0).round().clamp(
+        6,
+        22,
+      );
+      return effR >= effL ? mag : -mag;
+    }
+    return 0;
+  }
+
   /// 左右トリム係数と速度上限を適用する。
   static MotorCommand applyLimitsAndTrim(
     MotorCommand command, {

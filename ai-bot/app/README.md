@@ -1,6 +1,6 @@
-# AI Bot Flutter App (iPhone 11) 📱🤖
+# AI Bot Flutter App (iPhone 11 / 12 Pro) 📱🤖
 
-**iPhone 11（無印）** を AI ペットロボットの「頭脳・顔・目・耳・口」にするための Flutter (iOS) アプリです。
+**iPhone 11 / 12 Pro** を AI ペットロボットの「頭脳・顔・目・耳・口・空間センサー」にするための Flutter (iOS) アプリです。
 
 ## ✨ 主な機能
 
@@ -19,8 +19,12 @@
 3. **Gemini 3.8 Live API 双方向音声会話 ＋ 端末内長期メモリ ＋ 連続アクション制御**
    - `ios/Runner/LiveAudioPlugin.swift`（`AVAudioEngine` `.voiceChat`）でハードウェアエコーキャンセル付きの 16kHz マイク送信 / 24kHz 再生を実現。
    - 会話中の大事な情報（名前・好み・約束など）や直近会話のあらすじを端末 Keychain（`flutter_secure_storage`）へ暗号化保存し、次回セッション起動時に自動注入（設定画面から一覧・個別削除・全消去可）。`contextWindowCompression` と `sessionResumption`（`GoAway` 時自動引き継ぎ）にも対応しています。
-   - 会話しながら AI が `move_robot`（時間・`distance_cm` 距離指定・障害物手前停止対応） / `turn_angle` / `run_action_sequence`（複数ステップ順次キュー実行） / `set_follow_mode` / `save_memory` / `forget_memory` / `switch_camera_view` / `set_expression` / `do_happy_dance` / `stop_robot` の 10 ツールを自律実行します。
-4. **ESP32 BLE 制御 ＋ パーツ不要のデモモード**
+   - 会話しながら AI が `move_robot`（時間・`distance_cm` 距離指定・障害物手前停止・3ゾーン LiDAR 距離報告対応） / `turn_angle` / `run_action_sequence`（複数ステップ順次キュー実行） / `set_follow_mode` / `save_memory` / `forget_memory` / `switch_camera_view` / `set_expression` / `do_happy_dance` / `stop_robot` に加え、`start_spatial_exploration` / `stop_spatial_exploration` / `navigate_to_waypoint` / `return_home` の計 **14 ツール** を自律実行します。
+   - **3ゾーン LiDAR リアクティブ回避**: 通常移動時も背面 LiDAR（左・中央・右の3ゾーン）の近接障害物を検知すると、より広い方向へ滑らかに操舵バイアスを掛けながら走行します。
+4. **RoBart 流 ARKit + LiDAR 空間マップ探索 ＆ A* 自律ナビモード**
+   - `ios/Runner/ArkitSpatialPlugin.swift` により、`AVCaptureMultiCamSession` とハードウェア排他切替で `ARSession` を起動し、iPhone 12 Pro では `ARMeshAnchor`（LiDAR メッシュ）、非 LiDAR 端末（iPhone 11）では `ARPlaneAnchor`＋`rawFeaturePoints` から `80×80`（0.10m 刻み）の 2D 占有格子マップをオンデバイス生成します。
+   - 探索中は背面空間映像へ移動候補ピン `[1], [2]...` を透視投影重畳（**AnnotatingCamera**）して Gemini Live へ送信し、UI 右上の `SpatialMapOverlay`（探索中のみ表示）からマップタップでの A* 経路計画・20Hz PID 追従・障害物再探索・**ホーム帰還** をテストできます（実機 ARKit 非対応環境でも仮想リビング `demoLivingRoom` で動作確認可能）。
+5. **ESP32 BLE 制御 ＋ パーツ不要のデモモード**
    - 部品到着前でも「デモモード ON」のまま顔アニメーション・ジャイロ・カメラ・Gemini Live API 会話テストが可能。
    - 画面向きは物理クレードルに合わせて **`landscapeRight` 固定（画面側から見て左＝ノッチ、右＝L字Lightning）** になっています。
 

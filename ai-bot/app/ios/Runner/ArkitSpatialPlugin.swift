@@ -1,0 +1,578 @@
+import ARKit
+import CoreImage
+import Flutter
+import UIKit
+import simd
+
+final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, ARSessionDelegate {
+  private let spatialQueue = DispatchQueue(label: "ai_bot.spatial.worker")
+  private let stateLock = NSLock()
+  private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+  private var session: ARSession?
+  private var eventSink: FlutterEventSink?
+  private var streamEpoch: UInt64 = 0
+
+  private var isRunningSession = false
+  private var lidarMeshActive = false
+
+  private let gridWidth = 80
+  private let gridHeight = 80
+  private let cellSizeM: Float = 0.10
+  private let originX: Float = -4.0
+  private let originZ: Float = -4.0
+  private var grid: [UInt8]
+  private var gridDirty = false
+
+  private var estimatedFloorY: Float = -0.11
+  private var lastCamY: Float = 0.0
+  private var hasFloorAnchor = false
+  private var floorAnchorId: UUID?
+  private var meshAnchorIds = Set<UUID>()
+  private var lastEventTime: CFAbsoluteTime = 0
+  private var lastGridEmitTime: CFAbsoluteTime = 0
+  private var lastSnapshotTime: CFAbsoluteTime = 0
+
+  // 最新スナップショット（AnnotatingCamera 用、ARFrame / CVPixelBuffer 自体は保持しない）
+  private var latestSnapshotImage: CGImage?
+  private var latestViewMatrix = matrix_identity_float4x4
+  private var latestProjectionMatrix = matrix_identity_float4x4
+  private var latestViewportSize = CGSize(width: 640, height: 480)
+  private var latestFloorY: Float = -0.11
+  private var latestLidarMeshActive = false
+
+  override init() {
+    self.grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
+    super.init()
+  }
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let instance = ArkitSpatialPlugin()
+    let methodChannel = FlutterMethodChannel(
+      name: "ai_bot/spatial",
+      binaryMessenger: registrar.messenger()
+    )
+    registrar.addMethodCallDelegate(instance, channel: methodChannel)
+
+    let eventChannel = FlutterEventChannel(
+      name: "ai_bot/spatial_events",
+      binaryMessenger: registrar.messenger()
+    )
+    eventChannel.setStreamHandler(instance)
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
+    -> FlutterError?
+  {
+    stateLock.lock()
+    eventSink = events
+    stateLock.unlock()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    stateLock.lock()
+    eventSink = nil
+    streamEpoch &+= 1
+    stateLock.unlock()
+    return nil
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "isSupported":
+      result(ARWorldTrackingConfiguration.isSupported)
+    case "isLiDARMeshSupported":
+      result(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh))
+    case "start":
+      startSession(result: result)
+    case "stop":
+      stopSession(result: result)
+    case "resetMap":
+      resetMap(result: result)
+    case "captureAnnotatedJpeg":
+      let args = call.arguments as? [String: Any]
+      let waypoints = args?["waypoints"] as? [[String: Any]] ?? []
+      let quality = args?["quality"] as? Double ?? 0.65
+      captureAnnotatedJpeg(waypoints: waypoints, quality: quality, result: result)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func currentEpoch() -> UInt64 {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return streamEpoch
+  }
+
+  private func emitPayload(_ payload: [String: Any], epoch expectedEpoch: UInt64) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.stateLock.lock()
+      let ok = (self.streamEpoch == expectedEpoch)
+      let sink = self.eventSink
+      self.stateLock.unlock()
+      if ok {
+        sink?(payload)
+      }
+    }
+  }
+
+  private func buildConfiguration() -> (ARWorldTrackingConfiguration, Bool) {
+    let config = ARWorldTrackingConfiguration()
+    config.worldAlignment = .gravity
+    config.planeDetection = [.horizontal]
+    var hasLiDAR = false
+    if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
+      config.sceneReconstruction = .mesh
+      hasLiDAR = true
+    }
+    if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+      config.frameSemantics.insert(.sceneDepth)
+    }
+    return (config, hasLiDAR)
+  }
+
+  private func startSession(result: @escaping FlutterResult) {
+    spatialQueue.async { [weak self] in
+      guard let self = self else { return }
+      guard ARWorldTrackingConfiguration.isSupported else {
+        DispatchQueue.main.async {
+          result(["started": false, "lidarMeshActive": false])
+        }
+        return
+      }
+
+      self.session?.delegate = nil
+      self.session?.pause()
+      let arSession = ARSession()
+      arSession.delegate = self
+      arSession.delegateQueue = self.spatialQueue
+
+      let (config, hasLiDAR) = self.buildConfiguration()
+      self.resetGridStateLocked(lidarActive: hasLiDAR)
+      self.isRunningSession = true
+      self.lidarMeshActive = hasLiDAR
+      self.session = arSession
+      arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
+
+      DispatchQueue.main.async {
+        result(["started": true, "lidarMeshActive": hasLiDAR])
+      }
+    }
+  }
+
+  private func stopSession(result: @escaping FlutterResult) {
+    spatialQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      self.isRunningSession = false
+      self.lidarMeshActive = false
+      self.session?.pause()
+      self.session?.delegate = nil
+      self.session = nil
+      self.stateLock.lock()
+      self.streamEpoch &+= 1
+      self.latestSnapshotImage = nil
+      self.latestLidarMeshActive = false
+      self.stateLock.unlock()
+      DispatchQueue.main.async { result(nil) }
+    }
+  }
+
+  private func resetMap(result: @escaping FlutterResult) {
+    spatialQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      self.resetGridStateLocked(lidarActive: self.lidarMeshActive)
+      if self.isRunningSession, let arSession = self.session {
+        let (config, hasLiDAR) = self.buildConfiguration()
+        self.lidarMeshActive = hasLiDAR
+        self.stateLock.lock()
+        self.latestLidarMeshActive = hasLiDAR
+        self.stateLock.unlock()
+        arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
+      }
+      DispatchQueue.main.async { result(nil) }
+    }
+  }
+
+  private func resetGridStateLocked(lidarActive: Bool) {
+    grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
+    gridDirty = true
+    hasFloorAnchor = false
+    floorAnchorId = nil
+    estimatedFloorY = -0.11
+    lastCamY = 0.0
+    meshAnchorIds.removeAll()
+    lastEventTime = 0
+    lastGridEmitTime = 0
+    lastSnapshotTime = 0
+    stateLock.lock()
+    streamEpoch &+= 1
+    latestSnapshotImage = nil
+    latestFloorY = -0.11
+    latestLidarMeshActive = lidarActive
+    stateLock.unlock()
+  }
+
+  // MARK: - ARSessionDelegate (serialized on spatialQueue)
+
+  func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    guard isRunningSession else { return }
+
+    let t = frame.camera.transform
+    let camX = t.columns.3.x
+    let camY = t.columns.3.y
+    let camZ = t.columns.3.z
+    lastCamY = camY
+    if !hasFloorAnchor {
+      estimatedFloorY = camY - 0.11
+    }
+
+    // ARKit カメラ (-Z 視線) の XZ 方位角 (Dart 基準: -Z=0, +X=+pi/2)
+    let rearYawRad = Double(atan2(-t.columns.2.x, t.columns.2.z))
+    let frontYawRad = Double(atan2(t.columns.2.x, -t.columns.2.z))
+
+    // ロボット足元の半径 0.12m は常に通行可能として自己スタックを防止
+    markDiskLocked(worldX: camX, worldZ: camZ, radiusM: 0.12, value: 1, overwriteOccupied: true)
+
+    // 非 LiDAR 環境（iPhone 11）向け feature points フォールバック
+    if !lidarMeshActive, let points = frame.rawFeaturePoints {
+      let count = points.__count
+      let ptr = points.__points
+      for i in stride(from: 0, to: Int(count), by: 2) {
+        let p = ptr[i]
+        let relY = p.y - estimatedFloorY
+        if relY >= 0.05 && relY <= 0.45 {
+          markCellLocked(worldX: p.x, worldZ: p.z, value: 2, overwriteOccupied: true)
+        } else if relY >= -0.06 && relY < 0.05 {
+          markCellLocked(worldX: p.x, worldZ: p.z, value: 1, overwriteOccupied: false)
+        }
+      }
+    }
+
+    let now = CFAbsoluteTimeGetCurrent()
+    if now - lastSnapshotTime >= 0.33 {
+      lastSnapshotTime = now
+      autoreleasepool {
+        let ciRaw = CIImage(cvPixelBuffer: frame.capturedImage)
+        let ext = ciRaw.extent
+        if ext.width > 0, ext.height > 0 {
+          let targetWidth: CGFloat = 640
+          let targetHeight = max(1, (targetWidth * ext.height / ext.width).rounded())
+          let viewportSize = CGSize(width: targetWidth, height: targetHeight)
+          let sx = viewportSize.width / ext.width
+          let sy = viewportSize.height / ext.height
+          let normalized = ciRaw
+            .transformed(by: CGAffineTransform(translationX: -ext.origin.x, y: -ext.origin.y))
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+          if let cgImg = ciContext.createCGImage(
+            normalized,
+            from: CGRect(origin: .zero, size: viewportSize)
+          ) {
+            let vMat = frame.camera.viewMatrix(for: .landscapeRight)
+            let pMat = frame.camera.projectionMatrix(
+              for: .landscapeRight,
+              viewportSize: viewportSize,
+              zNear: 0.05,
+              zFar: 10.0
+            )
+            stateLock.lock()
+            latestSnapshotImage = cgImg
+            latestViewMatrix = vMat
+            latestProjectionMatrix = pMat
+            latestViewportSize = viewportSize
+            latestFloorY = estimatedFloorY
+            stateLock.unlock()
+          }
+        }
+      }
+    }
+
+    guard now - lastEventTime >= 0.12 else { return }
+    lastEventTime = now
+
+    let trackingStr: String
+    switch frame.camera.trackingState {
+    case .normal:
+      trackingStr = "normal"
+    case .limited:
+      trackingStr = "limited"
+    case .notAvailable:
+      trackingStr = "notAvailable"
+    @unknown default:
+      trackingStr = "limited"
+    }
+
+    var payload: [String: Any] = [
+      "x": Double(camX),
+      "y": Double(camY),
+      "z": Double(camZ),
+      "frontYawRad": frontYawRad,
+      "rearYawRad": rearYawRad,
+      "floorY": Double(estimatedFloorY),
+      "trackingState": trackingStr,
+      "lidarMeshActive": lidarMeshActive,
+      "meshAnchorCount": meshAnchorIds.count,
+      "gridWidth": gridWidth,
+      "gridHeight": gridHeight,
+      "cellSizeM": Double(cellSizeM),
+      "originX": Double(originX),
+      "originZ": Double(originZ),
+    ]
+
+    if gridDirty && (now - lastGridEmitTime >= 0.45) {
+      lastGridEmitTime = now
+      gridDirty = false
+      payload["gridBytes"] = FlutterStandardTypedData(bytes: Data(grid))
+    }
+
+    emitPayload(payload, epoch: currentEpoch())
+  }
+
+  func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
+    processAnchorsLocked(anchors)
+  }
+
+  func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+    processAnchorsLocked(anchors)
+  }
+
+  func session(_ session: ARSession, didFailWithError error: Error) {
+    guard isRunningSession else { return }
+    let payload: [String: Any] = [
+      "x": 0.0,
+      "y": Double(lastCamY),
+      "z": 0.0,
+      "frontYawRad": 0.0,
+      "rearYawRad": Double.pi,
+      "floorY": Double(estimatedFloorY),
+      "trackingState": "notAvailable",
+      "lidarMeshActive": lidarMeshActive,
+      "meshAnchorCount": meshAnchorIds.count,
+      "gridWidth": gridWidth,
+      "gridHeight": gridHeight,
+      "cellSizeM": Double(cellSizeM),
+      "originX": Double(originX),
+      "originZ": Double(originZ),
+    ]
+    emitPayload(payload, epoch: currentEpoch())
+  }
+
+  private func processAnchorsLocked(_ anchors: [ARAnchor]) {
+    guard isRunningSession else { return }
+    for anchor in anchors {
+      if let plane = anchor as? ARPlaneAnchor, plane.alignment == .horizontal {
+        let planeY = plane.transform.columns.3.y + plane.center.y
+        // カメラ高さより低い水平面のうち最も低い平面（または同床アンカー更新）のみ採用
+        if planeY <= lastCamY - 0.04 {
+          if !hasFloorAnchor || planeY < estimatedFloorY {
+            estimatedFloorY = planeY
+            floorAnchorId = plane.identifier
+            hasFloorAnchor = true
+          } else if plane.identifier == floorAnchorId {
+            estimatedFloorY = planeY
+          }
+        }
+        // テーブル天板や椅子座面を通行可能扱いしないよう床面近傍のみを塗る
+        guard hasFloorAnchor, abs(planeY - estimatedFloorY) <= 0.05 else {
+          continue
+        }
+        let ext = plane.extent
+        let halfX = min(1.5, ext.x * 0.5)
+        let halfZ = min(1.5, ext.z * 0.5)
+        var lx = -halfX
+        while lx <= halfX {
+          var lz = -halfZ
+          while lz <= halfZ {
+            let localPt = SIMD4<Float>(plane.center.x + lx, 0, plane.center.z + lz, 1.0)
+            let worldPt = plane.transform * localPt
+            markCellLocked(worldX: worldPt.x, worldZ: worldPt.z, value: 1, overwriteOccupied: false)
+            lz += cellSizeM
+          }
+          lx += cellSizeM
+        }
+      } else if let meshAnchor = anchor as? ARMeshAnchor {
+        meshAnchorIds.insert(meshAnchor.identifier)
+        updateGridFromMeshLocked(meshAnchor)
+      }
+    }
+  }
+
+  private func updateGridFromMeshLocked(_ anchor: ARMeshAnchor) {
+    let geometry = anchor.geometry
+    let vertices = geometry.vertices
+    let packedPointSize = 3 * MemoryLayout<Float>.size
+    guard vertices.format == .float3,
+      vertices.componentsPerVector == 3,
+      vertices.count > 0,
+      vertices.stride >= packedPointSize
+    else { return }
+
+    let requiredBytes =
+      vertices.offset + vertices.stride * (vertices.count - 1) + packedPointSize
+    guard requiredBytes <= vertices.buffer.length else { return }
+
+    let rawBase = vertices.buffer.contents()
+    let floatSize = MemoryLayout<Float>.size
+    for i in stride(from: 0, to: vertices.count, by: 4) {
+      let ptr = rawBase.advanced(by: vertices.offset + vertices.stride * i)
+      let lx = ptr.loadUnaligned(as: Float.self)
+      let ly = ptr.advanced(by: floatSize).loadUnaligned(as: Float.self)
+      let lz = ptr.advanced(by: floatSize * 2).loadUnaligned(as: Float.self)
+      let localPos = SIMD3<Float>(lx, ly, lz)
+      let worldPos = anchor.transform * SIMD4<Float>(localPos, 1.0)
+      let relY = worldPos.y - estimatedFloorY
+      if relY >= 0.05 && relY <= 0.45 {
+        markCellLocked(worldX: worldPos.x, worldZ: worldPos.z, value: 2, overwriteOccupied: true)
+      } else if relY >= -0.06 && relY < 0.05 {
+        markCellLocked(worldX: worldPos.x, worldZ: worldPos.z, value: 1, overwriteOccupied: false)
+      }
+    }
+  }
+
+  private func markCellLocked(
+    worldX: Float,
+    worldZ: Float,
+    value: UInt8,
+    overwriteOccupied: Bool
+  ) {
+    let gx = Int(floor((worldX - originX) / cellSizeM))
+    let gz = Int(floor((worldZ - originZ) / cellSizeM))
+    guard gx >= 0, gx < gridWidth, gz >= 0, gz < gridHeight else { return }
+    let idx = gz * gridWidth + gx
+    let current = grid[idx]
+    if current == 2 && !overwriteOccupied {
+      return
+    }
+    if current != value {
+      grid[idx] = value
+      gridDirty = true
+    }
+  }
+
+  private func markDiskLocked(
+    worldX: Float,
+    worldZ: Float,
+    radiusM: Float,
+    value: UInt8,
+    overwriteOccupied: Bool
+  ) {
+    let steps = max(1, Int(ceil(radiusM / cellSizeM)))
+    for dz in -steps...steps {
+      for dx in -steps...steps {
+        let offX = Float(dx) * cellSizeM
+        let offZ = Float(dz) * cellSizeM
+        if offX * offX + offZ * offZ <= radiusM * radiusM {
+          markCellLocked(
+            worldX: worldX + offX,
+            worldZ: worldZ + offZ,
+            value: value,
+            overwriteOccupied: overwriteOccupied
+          )
+        }
+      }
+    }
+  }
+
+  // MARK: - RoBart AnnotatingCamera Snapshot
+
+  private func captureAnnotatedJpeg(
+    waypoints: [[String: Any]],
+    quality: Double,
+    result: @escaping FlutterResult
+  ) {
+    stateLock.lock()
+    let cgImg = latestSnapshotImage
+    let vMat = latestViewMatrix
+    let pMat = latestProjectionMatrix
+    let viewport = latestViewportSize
+    let floorY = latestFloorY
+    let lidarOn = latestLidarMeshActive
+    stateLock.unlock()
+
+    guard let image = cgImg else {
+      DispatchQueue.main.async { result(nil) }
+      return
+    }
+
+    let vpMatrix = pMat * vMat
+    spatialQueue.async {
+      let renderer = UIGraphicsImageRenderer(size: viewport)
+      let annotated = renderer.image { ctx in
+        UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: viewport))
+        let cgCtx = ctx.cgContext
+
+        // モードバッジ
+        let label: NSString = lidarOn ? " ARKit LiDAR SLAM " : " ARKit SLAM "
+        let badgeAttrs: [NSAttributedString.Key: Any] = [
+          .font: UIFont.boldSystemFont(ofSize: 13),
+          .foregroundColor: UIColor.white,
+          .backgroundColor: UIColor.systemIndigo.withAlphaComponent(0.8),
+        ]
+        label.draw(at: CGPoint(x: 10, y: 10), withAttributes: badgeAttrs)
+
+        let numAttrs: [NSAttributedString.Key: Any] = [
+          .font: UIFont.boldSystemFont(ofSize: 15),
+          .foregroundColor: UIColor.white,
+        ]
+
+        for wp in waypoints {
+          guard let idNum = wp["id"] as? Int,
+            let wx = (wp["x"] as? NSNumber)?.floatValue,
+            let wz = (wp["z"] as? NSNumber)?.floatValue
+          else { continue }
+
+          let worldPos = SIMD4<Float>(wx, floorY + 0.02, wz, 1.0)
+          let viewPos = vMat * worldPos
+          // ARKit カメラ前方は z < 0
+          guard viewPos.z < -0.15 else { continue }
+
+          let clip = vpMatrix * worldPos
+          guard abs(clip.w) > 0.0001 else { continue }
+          let ndcX = clip.x / clip.w
+          let ndcY = clip.y / clip.w
+          guard ndcX >= -0.92, ndcX <= 0.92, ndcY >= -0.92, ndcY <= 0.92 else { continue }
+
+          let px = CGFloat(ndcX * 0.5 + 0.5) * viewport.width
+          let py = CGFloat(0.5 - ndcY * 0.5) * viewport.height
+          let radius: CGFloat = 15
+          let circleRect = CGRect(
+            x: px - radius,
+            y: py - radius,
+            width: radius * 2,
+            height: radius * 2
+          )
+
+          cgCtx.setFillColor(UIColor.systemTeal.withAlphaComponent(0.88).cgColor)
+          cgCtx.fillEllipse(in: circleRect)
+          cgCtx.setStrokeColor(UIColor.white.cgColor)
+          cgCtx.setLineWidth(2.2)
+          cgCtx.strokeEllipse(in: circleRect)
+
+          let text = "\(idNum)" as NSString
+          let textSize = text.size(withAttributes: numAttrs)
+          text.draw(
+            at: CGPoint(x: px - textSize.width / 2, y: py - textSize.height / 2),
+            withAttributes: numAttrs
+          )
+        }
+      }
+
+      let data = annotated.jpegData(compressionQuality: CGFloat(quality))
+      DispatchQueue.main.async {
+        if let jpeg = data {
+          result(FlutterStandardTypedData(bytes: jpeg))
+        } else {
+          result(nil)
+        }
+      }
+    }
+  }
+}
