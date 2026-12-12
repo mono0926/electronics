@@ -122,6 +122,7 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<bool>? _liveConnSub;
   StreamSubscription<String>? _liveErrSub;
   StreamSubscription<WakeWordHit>? _wakeWordSub;
+  StreamSubscription<bool>? _wakeWordStateSub;
 
   Timer? _videoFrameTimer;
   double _integratedYawDeg = 0;
@@ -129,6 +130,9 @@ class RobotController() extends Notifier<RobotUiState> {
   Completer<void>? _turnCompleter;
   double? _targetYawDeg;
   Timer? _turnTimeoutTimer;
+  bool _turnTimedOut = false;
+  DateTime? _lastTelemetryAt;
+  static const _telemetryFreshMaxAge = Duration(milliseconds: 800);
   int _sequenceEpoch = 0;
   int _navEpoch = 0;
   int _spatialEpoch = 0;
@@ -176,6 +180,7 @@ class RobotController() extends Notifier<RobotUiState> {
   CharacterPersona? _activeWakePersona;
   String? _pendingResumptionHandle;
   Future<void> _settingsSaveQueue = Future<void>.value();
+  Future<void> _toolCallQueue = Future<void>.value();
 
   @override
   RobotUiState build() {
@@ -199,19 +204,63 @@ class RobotController() extends Notifier<RobotUiState> {
   SettingsRepository get _settingsRepo => ref.read(settingsRepositoryProvider);
   MemoryRepository get _memoryRepo => ref.read(memoryRepositoryProvider);
 
-  int get _effectiveFrontDistanceMm => MotionController.fuseFrontDistanceMm(
-    tofFrontMm: state.telemetry.frontMm,
-    trueDepthFrontMm: state.face.hasFrontTrueDepth
-        ? state.face.frontDepthMm
-        : 0xFFFF,
-  );
+  bool get _isTelemetryFresh {
+    if (state.settings.demoMode) {
+      return true;
+    }
+    final ts = _lastTelemetryAt ?? state.telemetry.receivedAt;
+    if (ts == null) {
+      return false;
+    }
+    final diff = DateTime.now().difference(ts);
+    return !diff.isNegative && diff <= _telemetryFreshMaxAge;
+  }
 
-  int get _effectiveRearDistanceMm => MotionController.fuseRearDistanceMm(
-    tofRearMm: state.telemetry.rearMm,
-    lidarRearMinMm: state.face.hasRearLidarDepth
-        ? state.face.rearDepthMinMm
-        : 0xFFFF,
-  );
+  bool get _frontSensorHealthy {
+    if (state.telemetry.isCliffBlocked || state.telemetry.isEstopActive) {
+      return false;
+    }
+    if (state.settings.demoMode) {
+      return true;
+    }
+    final tofHealthy = _isTelemetryFresh && state.telemetry.isFrontTofAvailable;
+    return tofHealthy || state.face.hasFrontTrueDepth;
+  }
+
+  bool get _rearSensorHealthy {
+    if (state.telemetry.isCliffBlocked || state.telemetry.isEstopActive) {
+      return false;
+    }
+    if (state.settings.demoMode) {
+      return true;
+    }
+    final tofHealthy = _isTelemetryFresh && state.telemetry.isRearTofAvailable;
+    return tofHealthy || state.face.hasRearLidarDepth;
+  }
+
+  int get _effectiveFrontDistanceMm {
+    final tofMm = (state.settings.demoMode || _isTelemetryFresh)
+        ? state.telemetry.frontMm
+        : 0xFFFF;
+    return MotionController.fuseFrontDistanceMm(
+      tofFrontMm: tofMm,
+      trueDepthFrontMm: state.face.hasFrontTrueDepth
+          ? state.face.frontDepthMm
+          : 0xFFFF,
+    );
+  }
+
+  int get _effectiveRearDistanceMm {
+    final tofMm = (state.settings.demoMode || _isTelemetryFresh)
+        ? state.telemetry.rearMm
+        : 0xFFFF;
+    return MotionController.fuseRearDistanceMm(
+      tofRearMm: tofMm,
+      lidarRearMinMm: state.face.hasRearLidarDepth
+          ? state.face.rearDepthMinMm
+          : 0xFFFF,
+    );
+  }
 
   Future<void> _initialize() async {
     final loadedSettings = await _settingsRepo.load();
@@ -244,6 +293,7 @@ class RobotController() extends Notifier<RobotUiState> {
             nextBanner = _defaultBanner(state.settings);
           }
         case BleConnectionStatus.disconnected:
+          _lastTelemetryAt = null;
           if (_bleBannerIsError) {
             _bleBannerIsError = false;
           } else if (!state.liveConnected &&
@@ -259,6 +309,7 @@ class RobotController() extends Notifier<RobotUiState> {
       state = state.copyWith(statusBanner: err);
     });
     _telemSub = _ble.telemetryStream.listen((telem) {
+      _lastTelemetryAt = telem.receivedAt ?? DateTime.now();
       state = state.copyWith(telemetry: telem);
     });
     _visionSub = _camera.visionStream.listen(_onFaceUpdated);
@@ -315,6 +366,18 @@ class RobotController() extends Notifier<RobotUiState> {
     _wakeWordSub = _wakeWord.events.listen(
       (hit) => unawaited(_onWakeWordHit(hit)),
     );
+    _wakeWordStateSub = _wakeWord.listeningStateStream.listen((listening) {
+      if (!ref.mounted || listening) {
+        return;
+      }
+      _activeWakePersona = null;
+      if (state.wakeWordListening) {
+        state = state.copyWith(
+          wakeWordListening: false,
+          statusBanner: 'ウェイクワード待機が中断されました（音声割り込み等）',
+        );
+      }
+    });
 
     if (!kIsWeb) {
       final initialThermal = await _thermal.currentLevel();
@@ -416,9 +479,15 @@ class RobotController() extends Notifier<RobotUiState> {
 
   void _onFaceUpdated(FaceDetectionResult face) {
     if (face.sessionInterrupted) {
+      // カメラ中断時は盲目走行を防ぐため進行中の駆動・追従を即座に安全停止する
+      _cancelQueuedActions();
+      _cancelSpatialNavigation();
+      unawaited(sendMotor(0, 0));
       state = state.copyWith(
         face: face,
-        statusBanner: '熱保護等でカメラが一時中断しました（省電力シングル切替推奨）',
+        followMode: FollowMode.off,
+        isSearchingTarget: false,
+        statusBanner: '熱保護等でカメラが一時中断したため停止しました（省電力シングル切替推奨）',
       );
       return;
     }
@@ -476,10 +545,17 @@ class RobotController() extends Notifier<RobotUiState> {
     }
 
     if (state.followMode == FollowMode.face) {
+      if (state.telemetry.isCliffBlocked || state.telemetry.isEstopActive) {
+        unawaited(sendMotor(0, 0));
+        return;
+      }
       final rawCmd = MotionController.computeFollowFace(
         face,
         maxSpeedPct: state.settings.maxSpeedPercent,
         frontDistanceMm: _effectiveFrontDistanceMm,
+        rearDistanceMm: _effectiveRearDistanceMm,
+        frontSensorHealthy: _frontSensorHealthy,
+        rearSensorHealthy: _rearSensorHealthy,
       );
       unawaited(sendMotor(rawCmd.leftPct, rawCmd.rightPct));
       if (face.detected && state.mood != RobotMood.happy) {
@@ -489,6 +565,10 @@ class RobotController() extends Notifier<RobotUiState> {
     }
 
     // FollowMode.person: 後ろ姿・全身追従＋見失い探索
+    if (state.telemetry.isCliffBlocked || state.telemetry.isEstopActive) {
+      unawaited(sendMotor(0, 0));
+      return;
+    }
     final hasTarget = face.personDetected || face.detected;
     final now = DateTime.now();
     if (hasTarget) {
@@ -511,6 +591,8 @@ class RobotController() extends Notifier<RobotUiState> {
       maxSpeedPct: state.settings.maxSpeedPercent,
       frontDistanceMm: _effectiveFrontDistanceMm,
       rearDistanceMm: _effectiveRearDistanceMm,
+      frontSensorHealthy: _frontSensorHealthy,
+      rearSensorHealthy: _rearSensorHealthy,
       lastKnownTargetX: _lastTargetCenterX,
       searchWhenLost: canSearch,
     );
@@ -864,6 +946,7 @@ class RobotController() extends Notifier<RobotUiState> {
 
     _integratedYawDeg = 0;
     _targetYawDeg = degrees;
+    _turnTimedOut = false;
     final completer = Completer<void>();
     _turnCompleter = completer;
 
@@ -873,19 +956,31 @@ class RobotController() extends Notifier<RobotUiState> {
     );
     await sendMotor(initCmd.leftPct, initCmd.rightPct);
 
+    // 目標角度に応じたタイムアウト（90°≈2.0s / 180°≈4.0s / 360°≈6.5s）
+    final timeoutMs = (degrees.abs() * 22).round().clamp(1800, 6500);
     _turnTimeoutTimer?.cancel();
     _turnTimeoutTimer = Timer(
-      const Duration(milliseconds: 2500),
-      _finishGyroTurn,
+      Duration(milliseconds: timeoutMs),
+      () => _finishGyroTurn(timedOut: true),
     );
 
     await completer.future;
+    if (_turnTimedOut && epoch == _sequenceEpoch && ref.mounted) {
+      state = state.copyWith(
+        statusBanner:
+            '${degrees.round()}° 旋回がタイムアウトしました'
+            '（実測 ${_integratedYawDeg.round()}°）',
+      );
+    }
   }
 
-  void _finishGyroTurn() {
+  void _finishGyroTurn({bool timedOut = false}) {
     _turnTimeoutTimer?.cancel();
     _turnTimeoutTimer = null;
     _targetYawDeg = null;
+    if (timedOut) {
+      _turnTimedOut = true;
+    }
     if (state.isTurning) {
       state = state.copyWith(isTurning: false);
       unawaited(sendMotor(0, 0));
@@ -982,22 +1077,34 @@ class RobotController() extends Notifier<RobotUiState> {
     await sendMotor(lastLeft, lastRight);
     const pollMs = 50;
     var elapsedMs = 0;
+    var lastRefreshMs = 0;
     while (elapsedMs < drive.durationMs &&
         epoch == _sequenceEpoch &&
         ref.mounted) {
+      // ファーム側ガード作動（段差・衝突・ESTOP）を検知したら即座に打ち切る
+      if (state.telemetry.isCliffBlocked ||
+          state.telemetry.isEstopActive ||
+          (!drive.checkRear && state.telemetry.isFrontBlocked) ||
+          (drive.checkRear && state.telemetry.isRearBlocked)) {
+        break;
+      }
       if (useSpatialDist &&
           state.spatial.pose.distanceTo(startX, startZ) >= targetDistM) {
         break;
       }
       final stopMm = drive.stopAtObstacleMm;
       if (stopMm != null) {
+        final sensorOk = drive.checkRear
+            ? _rearSensorHealthy
+            : _frontSensorHealthy;
         final dist = drive.checkRear
             ? _effectiveRearDistanceMm
             : _effectiveFrontDistanceMm;
-        if (dist <= stopMm) {
+        if (!sensorOk || dist <= stopMm) {
           break;
         }
       }
+      var refreshedThisTick = false;
       if (drive.checkRear && state.face.hasRearLidarDepth) {
         final bias = MotionController.computeReactiveRearAvoidanceBias(
           leftMm: state.face.rearDepthLeftMm,
@@ -1010,7 +1117,14 @@ class RobotController() extends Notifier<RobotUiState> {
           lastLeft = nextL;
           lastRight = nextR;
           await sendMotor(nextL, nextR);
+          lastRefreshMs = elapsedMs;
+          refreshedThisTick = true;
         }
+      }
+      // BLE 350ms コマンドリース期限を更新するため 100ms 毎に明示送信する
+      if (!refreshedThisTick && elapsedMs - lastRefreshMs >= 100) {
+        await sendMotor(lastLeft, lastRight);
+        lastRefreshMs = elapsedMs;
       }
       final slice = (drive.durationMs - elapsedMs).clamp(1, pollMs);
       await Future<void>.delayed(Duration(milliseconds: slice));
@@ -1360,8 +1474,14 @@ class RobotController() extends Notifier<RobotUiState> {
       unawaited(_reconnectLiveWithResumption());
     }
 
+    // Gemini ツール呼び出しは順序逆転（move_robot の後に stop_robot 等）を防ぐため直列実行
     for (final call in event.toolCalls) {
-      unawaited(_executeToolCall(call));
+      _toolCallQueue = _toolCallQueue.then((_) async {
+        if (!ref.mounted) {
+          return;
+        }
+        await _executeToolCall(call);
+      });
     }
   }
 
@@ -1392,6 +1512,13 @@ class RobotController() extends Notifier<RobotUiState> {
     await _ensureDesiredLivePersona(hasPendingResumption: true);
   }
 
+  static const _validMoveDirections = <String>{
+    'forward',
+    'backward',
+    'left',
+    'right',
+  };
+
   _DriveAction _buildDriveAction({
     required String direction,
     int? durationMs,
@@ -1406,11 +1533,13 @@ class RobotController() extends Notifier<RobotUiState> {
             speedPct: clampedSpeed,
           )
         : (durationMs ?? 800).clamp(200, 5000);
+    // 未知の direction は安全側（停止）へ倒す（前進フォールバック禁止）
     final (l, r) = switch (direction) {
+      'forward' => (clampedSpeed, clampedSpeed),
       'backward' => (-clampedSpeed, -clampedSpeed),
       'left' => (clampedSpeed ~/ 2, clampedSpeed),
       'right' => (clampedSpeed, clampedSpeed ~/ 2),
-      _ => (clampedSpeed, clampedSpeed),
+      _ => (0, 0),
     };
     return _DriveAction(
       leftPct: l,
@@ -1426,7 +1555,15 @@ class RobotController() extends Notifier<RobotUiState> {
     var result = <String, dynamic>{'status': 'ok'};
     switch (call.name) {
       case 'move_robot':
-        final dir = call.args['direction'] as String? ?? 'forward';
+        final rawDir = (call.args['direction'] as String?)?.trim();
+        if (rawDir == null || !_validMoveDirections.contains(rawDir)) {
+          result = {
+            'queued': false,
+            'error': 'invalid direction: ${rawDir ?? "null"}',
+          };
+          break;
+        }
+        final dir = rawDir;
         final durationMs = (call.args['duration_ms'] as num?)?.toInt();
         final distanceCm = (call.args['distance_cm'] as num?)?.toInt();
         final stopAtCm = (call.args['stop_at_obstacle_cm'] as num?)?.toInt();
@@ -1857,6 +1994,13 @@ class RobotController() extends Notifier<RobotUiState> {
     }
 
     if (shouldForceSingle) {
+      // 熱保護 critical 時は走行・追従も停止して安全に冷却休止させる
+      _cancelQueuedActions();
+      _cancelSpatialNavigation();
+      await sendMotor(0, 0);
+      if (!ref.mounted || myEpoch != _thermalEpoch) {
+        return;
+      }
       final charProfile = state.settings.faceStyle.profile;
       if (!wasForcedSingle &&
           !restartedCameraBySpatialStop &&
@@ -1871,6 +2015,8 @@ class RobotController() extends Notifier<RobotUiState> {
         }
       }
       state = state.copyWith(
+        followMode: FollowMode.off,
+        isSearchingTarget: false,
         mood: state.liveConnected ? null : RobotMood.sleepy,
         statusBanner: charProfile.thermalRestBanner,
       );
@@ -2135,7 +2281,36 @@ class RobotController() extends Notifier<RobotUiState> {
     return navigateToWorldPoint(0, 0, label: 'ホーム原点 (0, 0)');
   }
 
-  /// ワールド XZ 座標 `(x, z)` へ A* 経路を計画し 20Hz PID で自律移動する。
+  /// ARKit 空間マップをリセットし、家具移動等で残った古い占有セルをクリアする。
+  Future<void> resetSpatialMap() async {
+    _cancelSpatialNavigation();
+    await sendMotor(0, 0);
+    if (!state.spatial.isActive) {
+      return;
+    }
+    final nextGrid = state.spatial.isDemoSimulated
+        ? OccupancyGrid.demoLivingRoom()
+        : OccupancyGrid.empty();
+    _latestSpatialGrid = nextGrid;
+    if (!state.spatial.isDemoSimulated && !kIsWeb) {
+      await _spatial.resetMap();
+    }
+    if (!ref.mounted) {
+      return;
+    }
+    state = state.copyWith(
+      spatial: state.spatial.copyWith(
+        grid: nextGrid,
+        plannedPath: const [],
+        candidateWaypoints: const [],
+        clearGoal: true,
+        isNavigating: false,
+      ),
+      statusBanner: '空間マップをリセットしました',
+    );
+  }
+
+  /// ワールド XZ 座標 `(x, z)` へ A* 経路を計画し 20Hz P 制御で自律移動する。
   Future<bool> navigateToWorldPoint(
     double x,
     double z, {
@@ -2209,12 +2384,18 @@ class RobotController() extends Notifier<RobotUiState> {
   }) async {
     const stepMs = 50;
     const dt = stepMs / 1000.0;
+    const maxNavTicks = 900; // 45 秒上限タイムアウト
+    const stallWindowTicks = 60; // 3.0 秒間移動なしならスタック検知
     var path = initialPath;
     var wpIdx = 0;
     var replanCount = 0;
     var blockedTicks = 0;
     var trackingLostTicks = 0;
+    var totalTicks = 0;
+    var stallTicks = 0;
+    var stallRefPose = state.spatial.pose;
     var arrived = false;
+    var abortReason = '';
 
     while (epoch == _navEpoch &&
         _isNavigating &&
@@ -2224,6 +2405,11 @@ class RobotController() extends Notifier<RobotUiState> {
         arrived = true;
         break;
       }
+      totalTicks++;
+      if (totalTicks > maxNavTicks) {
+        abortReason = 'タイムアウト';
+        break;
+      }
 
       final pose = state.spatial.pose;
       if (!state.spatial.isDemoSimulated &&
@@ -2231,6 +2417,7 @@ class RobotController() extends Notifier<RobotUiState> {
         await sendMotor(0, 0);
         trackingLostTicks++;
         if (trackingLostTicks >= 40) {
+          abortReason = 'トラッキング低下';
           break;
         }
         await Future<void>.delayed(const Duration(milliseconds: stepMs));
@@ -2238,13 +2425,20 @@ class RobotController() extends Notifier<RobotUiState> {
       }
       trackingLostTicks = 0;
 
+      // ファーム側の崖・ESTOP・後方衝突ガード作動時は無限押し付けを防ぐ
+      if (state.telemetry.isCliffBlocked || state.telemetry.isEstopActive) {
+        await sendMotor(0, 0);
+        abortReason = '段差または緊急停止';
+        break;
+      }
+
       final isFinal = wpIdx == path.length - 1;
       final res = PathPlanner.computeWaypointDriveCommand(
         pose: pose,
         target: path[wpIdx],
         maxSpeedPct: state.settings.maxSpeedPercent,
         rearDistanceMm: _effectiveRearDistanceMm,
-        frontDistanceMm: state.telemetry.frontMm,
+        frontDistanceMm: _effectiveFrontDistanceMm,
         rearLeftMm: state.face.hasRearLidarDepth
             ? state.face.rearDepthLeftMm
             : 0xFFFF,
@@ -2254,12 +2448,16 @@ class RobotController() extends Notifier<RobotUiState> {
         rearRightMm: state.face.hasRearLidarDepth
             ? state.face.rearDepthRightMm
             : 0xFFFF,
+        leadingSensorHealthy:
+            state.spatial.isDemoSimulated || _rearSensorHealthy,
         arrivalToleranceM: isFinal ? 0.12 : 0.18,
       );
 
       if (res.arrived) {
         wpIdx++;
         blockedTicks = 0;
+        stallTicks = 0;
+        stallRefPose = pose;
         if (wpIdx >= path.length) {
           arrived = true;
           break;
@@ -2267,11 +2465,30 @@ class RobotController() extends Notifier<RobotUiState> {
         continue;
       }
 
-      if (res.command == MotorCommand.stop) {
+      final firmwareBlocked = state.telemetry.isRearBlocked;
+      final isLinearDrive = (res.command.leftPct + res.command.rightPct) != 0;
+      if (isLinearDrive && !state.spatial.isDemoSimulated) {
+        if (pose.distanceTo(stallRefPose.x, stallRefPose.z) >= 0.04) {
+          stallRefPose = pose;
+          stallTicks = 0;
+        } else {
+          stallTicks++;
+        }
+      } else {
+        stallTicks = 0;
+        stallRefPose = pose;
+      }
+
+      if (res.command == MotorCommand.stop ||
+          firmwareBlocked ||
+          stallTicks >= stallWindowTicks) {
         await sendMotor(0, 0);
-        blockedTicks++;
+        blockedTicks = stallTicks >= stallWindowTicks ? 8 : blockedTicks + 1;
+        stallTicks = 0;
+        stallRefPose = pose;
         if (blockedTicks >= 8) {
           if (replanCount >= 3) {
+            abortReason = '障害物・スタック';
             break;
           }
           replanCount++;
@@ -2283,6 +2500,7 @@ class RobotController() extends Notifier<RobotUiState> {
             goal: goal,
           );
           if (replanned.isEmpty) {
+            abortReason = '迂回経路なし';
             break;
           }
           path = replanned;
@@ -2346,7 +2564,8 @@ class RobotController() extends Notifier<RobotUiState> {
         ),
         statusBanner: arrived
             ? '${label ?? "目的地"} に到着しました'
-            : '${label ?? "目的地"} への移動を中断しました',
+            : '${label ?? "目的地"} への移動を中断しました'
+                  '${abortReason.isNotEmpty ? "（$abortReason）" : ""}',
       );
     }
   }
@@ -2382,6 +2601,7 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_liveConnSub?.cancel());
     unawaited(_liveErrSub?.cancel());
     unawaited(_wakeWordSub?.cancel());
+    unawaited(_wakeWordStateSub?.cancel());
     unawaited(camera.stop());
     unawaited(audio.stopCapture());
     unawaited(spatial.stop());

@@ -21,11 +21,28 @@ class const MotorCommand(final int leftPct, final int rightPct) {
 
 /// 顔追従・ジャイロ旋回・トリム適用などの純粋計算ロジック。
 class const MotionController._() {
+  static bool _isDistanceUsable({
+    required int distanceMm,
+    required bool? sensorHealthy,
+  }) {
+    if (sensorHealthy == false) {
+      return false;
+    }
+    if (distanceMm > 0 && distanceMm < 0xFFFF) {
+      return true;
+    }
+    // 0xFFFF（2m超の開放空間）はセンサー健全性が明示確認できている場合のみ安全とみなす
+    return sensorHealthy == true && distanceMm == 0xFFFF;
+  }
+
   /// 前面カメラの顔バウンディングボックスから左右モーター指令を計算する。
   static MotorCommand computeFollowFace(
     FaceDetectionResult face, {
     required int maxSpeedPct,
     int frontDistanceMm = 0xFFFF,
+    int rearDistanceMm = 0xFFFF,
+    bool? frontSensorHealthy,
+    bool? rearSensorHealthy,
   }) {
     if (!face.detected) {
       return MotorCommand.stop;
@@ -35,12 +52,21 @@ class const MotionController._() {
     final errorX = face.centerX - 0.5;
     final turn = errorX.abs() < 0.08 ? 0.0 : errorX * 1.4;
 
-    // 顔サイズが大きい（近い）場合は近づきすぎない
+    final frontUsable = _isDistanceUsable(
+      distanceMm: frontDistanceMm,
+      sensorHealthy: frontSensorHealthy,
+    );
+    final rearUsable = _isDistanceUsable(
+      distanceMm: rearDistanceMm,
+      sensorHealthy: rearSensorHealthy,
+    );
+
+    // 顔サイズが大きい（近い）場合は近づきすぎない（センサー異常・無効時は fail-closed で並進禁止）
     var forward = 0.0;
-    if (frontDistanceMm > 320) {
+    if (frontUsable && frontDistanceMm > 320) {
       if (face.width < 0.24) {
         forward = 0.55;
-      } else if (face.width > 0.42) {
+      } else if (face.width > 0.42 && rearUsable && rearDistanceMm > 280) {
         forward = -0.35;
       }
     }
@@ -59,6 +85,8 @@ class const MotionController._() {
     required int maxSpeedPct,
     int frontDistanceMm = 0xFFFF,
     int rearDistanceMm = 0xFFFF,
+    bool? frontSensorHealthy,
+    bool? rearSensorHealthy,
     int targetStopMm = 380,
     int targetSlowMm = 650,
     double lastKnownTargetX = 0.5,
@@ -84,9 +112,21 @@ class const MotionController._() {
     final errorX = targetX - 0.5;
     final turn = errorX.abs() < 0.07 ? 0.0 : errorX * 1.5;
 
+    final frontUsable = _isDistanceUsable(
+      distanceMm: frontDistanceMm,
+      sensorHealthy: frontSensorHealthy,
+    );
+    final rearUsable = _isDistanceUsable(
+      distanceMm: rearDistanceMm,
+      sensorHealthy: rearSensorHealthy,
+    );
+
     var forward = 0.0;
-    if (frontDistanceMm < 190) {
-      if (rearDistanceMm > 280) {
+    if (!frontUsable) {
+      // 距離センサー無効／陳腐化時は fail-closed で並進を禁止（向き合わせ旋回のみ許可）
+      forward = 0.0;
+    } else if (frontDistanceMm < 190) {
+      if (rearUsable && rearDistanceMm > 280) {
         forward = -0.25;
       }
     } else if (frontDistanceMm < 260) {

@@ -6,8 +6,11 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
     - 下部シャーシ・上部カバー・専用クレードル・底面スキッドの 4 パーツを生成する
       (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_hardware.step)。
-    - iPhone 12 Pro クレードルは背面3眼＋LiDARバンプ完全回避・上辺サイドボタン非接触フック・
-      下辺マナー/音量ボタン逃げ溝（1.6mm深さ、溝下肉厚2.0mm確保）を備える。
+    - iPhone 12 Pro クレードルは左右 X 方向脱落防止エンドストッパー（幅 154.4mm / 壁厚 3.2mm /
+      高さ Z=24mm: 背面3眼+LiDARバンプ Z>=36.6・L字Lightning Z≈30..45 を完全回避）・
+      上辺サイドボタン非接触フック・下辺マナー/音量ボタン逃げ溝（1.6mm深さ、溝下肉厚2.0mm確保）を備える。
+    - 下部シャーシは BASE_H=58mm（基板棚上 35.5mm 確保）・TTモーター M3 ボルト頭 1.4mm 逃げ座ぐり・
+      水平前後 VL53L0X 45°セルフサポート落とし込み U ポケット・下向き段差防止 VL53L0X ホルダ×2 を一体化。
     - 座標系（右手系・組立時基準）:
         +X : ロボット右側（画面側から見て左＝ノッチ側）
         -X : ロボット左側（画面側から見て右＝L字Lightning側）
@@ -43,12 +46,12 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
         ・bottom / top / hardware : 無効 (なし / Z=0 完全フラット造形)
         ・cradle : ツリーサポート (自動 / tree(auto)) ※ 上部フック等の最小限部分のみ
 
-印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Bambu PETG HF）:
-    - ai_bot_bottom.step: 印刷時間 約4時間57分（開始準備込 / 純造形 約4時間49分）、フィラメント使用量 215.71g（70.06m / 270層 / サポートなし）
-    - ai_bot_top.step: 印刷時間 約2時間20分（開始準備込 / 純造形 約2時間13分）、フィラメント使用量 90.28g（34層 / サポートなし）
-    - ai_bot_cradle.step: 印刷時間 約2時間17分（開始準備込 / 純造形 2時間10分）、フィラメント使用量 49.25g（439層 / ツリーサポート有効）
-    - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.58g（75層 / サポートなし）
-    - 4パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間26分）、フィラメント使用量 358.82g
+印刷統計（Bambu Studio 02.09.02.65 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Bambu PETG HF）:
+    - ai_bot_bottom.step: 印刷時間 約5時間24分（開始準備込 / 純造形 約5時間17分）、フィラメント使用量 240.32g（78.06m / 290層 / サポートなし）
+    - ai_bot_top.step: 印刷時間 約2時間20分（開始準備込 / 純造形 約2時間13分）、フィラメント使用量 90.24g（29.31m / 34層 / サポートなし）
+    - ai_bot_cradle.step: 印刷時間 約2時間37分（開始準備込 / 純造形 約2時間29分）、フィラメント使用量 60.59g（19.68m / 439層 / ツリーサポート有効）
+    - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.59g（1.16m / 75層 / サポートなし）
+    - 4パーツ合計: 印刷時間 約10時間43分（開始準備込 / 純造形 約10時間13分）、フィラメント使用量 394.74g（128.21m）
 
 履歴とプロンプト経緯:
     - 詳細は同ディレクトリの history.md を参照。
@@ -105,11 +108,11 @@ LAYER_H = 0.20
 # シャーシ基本外形（0.4mmノズル・0.20mmピッチの整数倍に最適化）
 CHASSIS_DIA = 188.0          # 丸型バンパー外径
 RADIUS = CHASSIS_DIA / 2.0   # 94.0mm
-BASE_H = 54.0                # 下部シャーシ高さ (270層)
+BASE_H = 58.0                # 下部シャーシ高さ (290層: 基板棚上 35.5mm の縦クリアランス確保)
 TOP_H = 4.4                  # 上部カバー板厚 (22層)
 WALL_T = 2.8                 # 外周壁厚 (7ライン)
 FLOOR_T = 3.0                # 底板厚 (15層)
-WHEEL_WALL_T = 3.2           # ホイールハウス内壁厚 (8ライン)
+WHEEL_WALL_T = 4.0           # ホイールハウス内壁厚 (10ライン: M3ボルト頭 1.4mm 座ぐり込)
 RIM_CHAMFER = 1.2            # Z=0外周の45°面取り（象の足防止＋ラグ引っ掛かり防止）
 
 # PETG 嵌合クリアランス＆蓋リップ
@@ -136,8 +139,10 @@ TT_MOUNT_NUB_Y = -11.0       # ギヤボックス側面の位置決め丸ボス�
 TT_MOUNT_NUB_D = 5.4         # 位置決め丸ボス逃げ穴径
 WHEEL_DIA = 65.0
 WHEEL_W = 25.0
-WHEEL_INNER_X = 61.0
-WHEEL_OUTER_WALL = WHEEL_INNER_X + WHEEL_WALL_T   # 64.2mm
+WHEEL_INNER_X = 60.4
+WHEEL_OUTER_WALL = WHEEL_INNER_X + WHEEL_WALL_T   # 64.4mm
+TT_BOLT_COUNTERBORE_D = 6.6  # M3なべねじ(5.5mm)/DIN912(5.5mm)頭逃げ長穴幅
+TT_BOLT_COUNTERBORE_DEPTH = 1.4  # タイヤ側壁からの座ぐり深さ (残肉厚 2.6mm)
 WHEEL_WELL_HALF_Y = 36.5     # ホイールハウスY半長 (開口Y長 73.0mm)
 BULKHEAD_T = 2.8             # ホイールハウス前後泥除け隔壁厚
 
@@ -160,17 +165,23 @@ IPHONE_T = 8.3               # 実寸 7.4 + 0.9mm (保護ガラス余裕込)
 IPHONE_TILT_DEG = 18.0
 CRADLE_TILT_ORIGIN = (0.0, -2.0, 7.5)
 CRADLE_CLAMP_W = 52.0        # 背面3眼+LiDARバンプ (X≈+38..+71mm) から12mm以上離隔
-CRADLE_TRAY_W = 114.0        # X=-57..+57mm 左右対称、音量ボタン帯の両側で水平2点支持
+CRADLE_END_WALL_T = 3.2      # 左右X方向脱落防止エンドストッパー肉厚 (0.4mm×8ライン)
+CRADLE_END_WALL_H = 24.0     # エンドストッパー上端Z (カメラバンプZ≥36.6 / Lightning Z≈30..45を完全回避)
+CRADLE_TRAY_W = IPHONE_W + 2.0 * CRADLE_END_WALL_T  # 154.4mm (X=-77.2..+77.2mm, 左右エンド壁一体)
 CRADLE_TRAY_BOTTOM_Z = -1.6  # ボタン逃げ溝下も2.0mm(10層)肉厚を確保
 CRADLE_FRONT_LIP_W = 70.0
 CRADLE_HOOK_W = 34.0         # X=-23..+11mm (上辺サイドボタン X≈+15.3..+31.3mm と完全非接触)
 CRADLE_HOOK_X = -6.0
 CRADLE_BUTTON_RELIEF = (6.0, 50.0, 1.6)  # 下辺マナー/音量ボタン帯 (X≈+9..+48mm) に1.6mm逃げ溝
 
-# ToF センサー (GY-VL53L0XV2) 窓サイズ & スイッチ (115740)
+# 水平 ToF センサー (GY-VL53L0XV2: 基板実寸 13.3×10.5mm) 窓 & 落とし込みポケット
 TOF_WIN_W = 14.0
 TOF_WIN_H = 10.0
 TOF_WIN_Z = 26.0
+HORIZ_TOF_PCB_X = 14.0       # 基板落とし込みポケット X 内幅
+HORIZ_TOF_PCB_Y = 3.6        # 基板落とし込みポケット Y 内厚 (2.5mm基板＋裏はんだ余裕)
+HORIZ_TOF_WALL_T = 2.4       # ポケット側壁・背壁厚 (0.4mm×6ライン)
+HORIZ_TOF_POCKET_H = 12.0    # ポケット高さ (Z=20.4..32.4mm)
 
 # 玄関段差防止・下向き ToF センサー (GY-VL53L0XV2 × 2, 基板実寸 13.3×10.5mm)
 CLIFF_TOF_X = 28.0           # +X 側配置（スキッド/キャスター/背面SWと完全非干渉）
@@ -183,8 +194,9 @@ CLIFF_SHELF_X = 10.8         # 受け棚間の X 開口幅（片側 1.6mm 受け
 CLIFF_WALL_T = 2.8           # ホルダ外壁厚 (0.4mm × 7ライン)
 CLIFF_HOLDER_H = 29.0        # ホルダ総高さ（ポケット深さ 5.0mm、上蓋リップ非干渉）
 
+# 背面電源スイッチ (ミヤマ DS-850K-S-ON-K: 公称パネル穴 13.0×19.2mm + PETG収縮余裕 0.4mm)
 SW_CUT_W = 13.4
-SW_CUT_H = 19.4
+SW_CUT_H = 19.6
 SW_OFFSET_X = -28.0
 SW_CENTER_Z = 26.0
 
@@ -281,6 +293,7 @@ def build_bottom_chassis():
                         mode=Mode.SUBTRACT,
                     )
                 # TT モーター M3 縦2穴長穴 (Y = -20.6 ± 2.5mm, Z = TT_SHAFT_Z ± 8.75mm)
+                # タイヤ内面とのボルト頭干渉を防ぐため、ホイール側壁面に 1.4mm 座ぐり逃げを追加
                 for sz in (-1.0, 1.0):
                     slot_z = TT_SHAFT_Z + sz * (TT_MOUNT_Z_PITCH / 2.0)
                     with Locations(Plane(origin=(sx * wall_cx, TT_MOUNT_Y, slot_z),
@@ -288,6 +301,16 @@ def build_bottom_chassis():
                         with BuildSketch():
                             SlotOverall(8.0, M3_CLEAR_D)
                         extrude(amount=WHEEL_WALL_T + 4.0, both=True, mode=Mode.SUBTRACT)
+                    cb_x = sx * (WHEEL_OUTER_WALL - TT_BOLT_COUNTERBORE_DEPTH / 2.0 + 0.2)
+                    with Locations(Plane(origin=(cb_x, TT_MOUNT_Y, slot_z),
+                                         x_dir=(0, 1, 0), z_dir=(1, 0, 0))):
+                        with BuildSketch():
+                            SlotOverall(11.2, TT_BOLT_COUNTERBORE_D)
+                        extrude(
+                            amount=(TT_BOLT_COUNTERBORE_DEPTH + 0.4) / 2.0,
+                            both=True,
+                            mode=Mode.SUBTRACT,
+                        )
             add(w_wall.part)
 
             # TT モーター底面サドル（非対称長手配置）＋ 内側ガイドリブ
@@ -345,8 +368,14 @@ def build_bottom_chassis():
                 with Locations((cx - sx * 1.5, sy * 49.5, PCB_SHELF_Z)):
                     Box(3.0, 3.0, 3.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
-        # 7. 前後 VL53L0X ToF センサー窓くり抜き & 垂直ガイドレール
+        # 7. 前後 水平 VL53L0X (13.3×10.5mm) 窓 & 45°セルフサポート落とし込み Uポケット
+        pocket_outer_w = HORIZ_TOF_PCB_X + 2.0 * HORIZ_TOF_WALL_T  # 18.8mm
+        pocket_depth_y = HORIZ_TOF_PCB_Y + HORIZ_TOF_WALL_T        # 6.0mm
+        pocket_bottom_z = TOF_WIN_Z - 5.6                          # 20.4mm
+        pocket_top_z = pocket_bottom_z + HORIZ_TOF_POCKET_H        # 32.4mm
+        wall_inner_r = RADIUS - WALL_T                             # 91.2mm
         for sy in (1.0, -1.0):
+            # 外壁側 14×10mm 光学窓くり抜き
             with Locations((0.0, sy * (RADIUS - WALL_T / 2.0), TOF_WIN_Z)):
                 Box(
                     TOF_WIN_W,
@@ -355,12 +384,49 @@ def build_bottom_chassis():
                     align=(Align.CENTER, Align.CENTER, Align.CENTER),
                     mode=Mode.SUBTRACT,
                 )
-            inner_y = sy * (RADIUS - WALL_T - 2.3)
-            for sx in (-1.0, 1.0):
-                with Locations((sx * 12.2, inner_y, FLOOR_T)):
-                    Box(3.0, 4.8, 28.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            # 内壁から 45° テーパーで立ち上がるサポート不要ポケット本体 (内壁に重ねて一体化)
+            y_wall = sy * (wall_inner_r + 0.6)
+            y_in = sy * (wall_inner_r - pocket_depth_y)
+            pts = [
+                (y_wall, pocket_bottom_z - pocket_depth_y - 2.0),
+                (y_in, pocket_bottom_z - 2.0),
+                (y_in, pocket_top_z),
+                (y_wall, pocket_top_z),
+            ]
+            with BuildPart(mode=Mode.PRIVATE) as h_pocket:
+                with BuildSketch(Plane(origin=(0, 0, 0), x_dir=(0, 1, 0), z_dir=(1, 0, 0))):
+                    Polygon(*pts)
+                extrude(amount=pocket_outer_w / 2.0, both=True)
+                # 外筒 R=RADIUS-0.2 の内側へクリップ
+                Cylinder(
+                    radius=RADIUS - 0.2,
+                    height=BASE_H,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.INTERSECT,
+                )
+            add(h_pocket.part)
+            # 基板落とし込みキャビティ (14.0 × 3.6mm, Z = pocket_bottom_z .. pocket_top_z + 1)
+            cav_y = sy * (wall_inner_r - HORIZ_TOF_PCB_Y / 2.0 + 0.1)
+            with Locations((0.0, cav_y, pocket_bottom_z)):
+                Box(
+                    HORIZ_TOF_PCB_X,
+                    HORIZ_TOF_PCB_Y + 0.4,
+                    HORIZ_TOF_POCKET_H + 1.0,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.SUBTRACT,
+                )
+            # 背面 5 線リボン引き出しスリット (幅 6.4mm)
+            slit_y = sy * (wall_inner_r - HORIZ_TOF_PCB_Y - HORIZ_TOF_WALL_T / 2.0)
+            with Locations((0.0, slit_y, pocket_bottom_z + 2.0)):
+                Box(
+                    6.4,
+                    HORIZ_TOF_WALL_T + 2.0,
+                    HORIZ_TOF_POCKET_H,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.SUBTRACT,
+                )
 
-        # 8. 背面電源ロッカースイッチ穴 (ミヤマ DS-850K-S-ON-K: 13.4 x 19.4mm)
+        # 8. 背面電源ロッカースイッチ穴 (ミヤマ DS-850K-S-ON-K: 公称 13.0×19.2mm + 0.4mm余裕)
         with Locations((SW_OFFSET_X, -(RADIUS - WALL_T / 2.0), SW_CENTER_Z)):
             Box(
                 SW_CUT_W,
@@ -556,12 +622,27 @@ def build_iphone_cradle():
         extrude(amount=back_t + 2.0, both=True, mode=Mode.SUBTRACT)
 
         # 下受けトレイ U字断面 (local Z = tray_bottom_z..+9, Y = -(pt+10)/2..+(pt+10)/2)
+        # 左右端 (|X| = IPHONE_W/2 .. CRADLE_TRAY_W/2) に X方向脱落防止エンドストッパーを一体造形
         tray_h = 9.0 - tray_bottom_z
         tray_center_z = (tray_bottom_z + 9.0) / 2.0
         with Locations((0.0, 0.0, tray_center_z)):
             Box(tray_w, pt + 10.0, tray_h, align=(Align.CENTER, Align.CENTER, Align.CENTER))
+        # 左右エンドストッパー壁 (Z = tray_bottom_z .. CRADLE_END_WALL_H=24.0mm)
+        # +X側: 背面カメラバンプ (Z>=36.6) を完全回避 / -X側: L字Lightning (Z≈30..45) を完全回避
+        end_wall_cx = IPHONE_W / 2.0 + CRADLE_END_WALL_T / 2.0
+        end_wall_depth_y = pt + 7.2
+        end_wall_h = CRADLE_END_WALL_H - tray_bottom_z
+        for sx in (-1.0, 1.0):
+            with Locations((sx * end_wall_cx, 0.0, tray_bottom_z)):
+                Box(
+                    CRADLE_END_WALL_T,
+                    end_wall_depth_y,
+                    end_wall_h,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+        # iPhone 本体幅 (IPHONE_W=148.0mm) のみくり抜くことで左右 3.2mm エンド壁を確実に残す
         with Locations((0.0, 0.0, 2.0)):
-            Box(tray_w + 4.0, pt, 12.0, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+            Box(IPHONE_W, pt, 24.0, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
         with Locations(((x_min + x_max) / 2.0, 0.0, 2.0 - relief_depth)):
             Box(
                 x_max - x_min,
@@ -605,10 +686,10 @@ def build_iphone_cradle():
             extrude(amount=24.0, both=True)
         add(gusset.part)
 
-        # 4. iPhone 挿入空間のクリアランス確保（フランジ/ガセットとの干渉を完全に除去）
+        # 4. iPhone 挿入空間のクリアランス確保（フランジ/ガセットとの干渉を完全に除去、左右エンド壁は保持）
         with Locations(tilt_loc * Pos(0.0, 0.0, 2.0)):
             Box(
-                160.0,
+                IPHONE_W,
                 pt,
                 ph,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),

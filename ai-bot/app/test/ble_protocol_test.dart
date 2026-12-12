@@ -555,6 +555,88 @@ void main() {
         await fakeLive.dispose();
       },
     );
+
+    test(
+      'BleRobotService keep-alive expires stale motor command to (0,0) and resets across disconnect/reconnect',
+      () async {
+        var fakeNow = DateTime(2026, 12, 13, 8);
+        final written = <Uint8List>[];
+        final svc = BleRobotService(
+          clock: () => fakeNow,
+          commandLeaseDuration: const Duration(milliseconds: 200),
+          keepAliveInterval: const Duration(milliseconds: 25),
+        );
+        addTearDown(svc.dispose);
+
+        svc.connectForTest(
+          onWrite: (payload) async {
+            written.add(Uint8List.fromList(payload));
+          },
+        );
+
+        await svc.sendMotor(leftPct: 60, rightPct: 60);
+        expect(written.last[1], 60);
+        expect(written.last[2], 60);
+
+        // リース期限内 (100ms): keep-alive は最新指令を維持
+        fakeNow = fakeNow.add(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(written.last[1], 60);
+        expect(written.last[2], 60);
+
+        // リース期限超過 (250ms > 200ms): 自動で (0, 0) へ安全減衰
+        fakeNow = fakeNow.add(const Duration(milliseconds: 150));
+        await Future<void>.delayed(const Duration(milliseconds: 45));
+        expect(written.last[1], 0);
+        expect(written.last[2], 0);
+
+        // 走行中に切断 -> 再接続しても旧指令は絶対に蘇生しない
+        await svc.sendMotor(leftPct: 75, rightPct: 75);
+        expect(written.last[1], 75);
+        svc.simulateLinkDisconnectForTest();
+        written.clear();
+
+        svc.connectForTest(
+          onWrite: (payload) async {
+            written.add(Uint8List.fromList(payload));
+          },
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(written, isNotEmpty);
+        for (final pkt in written) {
+          expect(pkt[1], 0);
+          expect(pkt[2], 0);
+        }
+      },
+    );
+
+    test(
+      'BotTelemetry decodes degraded/stale flags2 and tracks freshness',
+      () {
+        final t0 = DateTime(2026, 12, 13, 8);
+        final raw = Uint8List.fromList([
+          0xFF, 0xFF, // front=0xFFFF
+          0x2C, 0x01, // rear=300mm
+          BleProtocol.flagRearTofOk,
+          BleProtocol.flag2CliffFrontOk |
+              BleProtocol.flag2DegradedSpeed |
+              BleProtocol.flag2TofStaleErr,
+          0x0A, 0x00,
+        ]);
+        final telem = BleProtocol.decodeTelemetry(raw, receivedAt: t0);
+        expect(telem, isNotNull);
+        expect(telem!.isDegradedSpeed, isTrue);
+        expect(telem.hasTofStaleError, isTrue);
+        expect(
+          telem.isFresh(now: t0.add(const Duration(milliseconds: 500))),
+          isTrue,
+        );
+        expect(
+          telem.isFresh(now: t0.add(const Duration(milliseconds: 1000))),
+          isFalse,
+        );
+      },
+    );
   });
 }
 

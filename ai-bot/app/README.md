@@ -29,7 +29,7 @@
    - **3ゾーン LiDAR リアクティブ回避**: 通常移動時も背面 LiDAR（左・中央・右の3ゾーン）の近接障害物を検知すると、より広い方向へ滑らかに操舵バイアスを掛けながら走行します。
 5. **RoBart 流 ARKit + LiDAR 空間マップ探索 ＆ A* 自律ナビモード**
    - `ios/Runner/ArkitSpatialPlugin.swift` により、`AVCaptureMultiCamSession` とハードウェア排他切替で `ARSession` を起動し、iPhone 12 Pro の **`ARMeshAnchor`（LiDAR メッシュ）**（および未取得時の平面・特徴点補完）から `80×80`（0.10m 刻み）の 2D 占有格子マップをオンデバイス生成します。
-   - 探索中は背面空間映像へ移動候補ピン `[1], [2]...` を透視投影重畳（**AnnotatingCamera**）して Gemini Live へ送信し、UI 右上の `SpatialMapOverlay`（探索中のみ表示）からマップタップでの A* 経路計画・20Hz PID 追従・障害物再探索・**ホーム帰還** をテストできます（実機 ARKit 非対応環境でも仮想リビング `demoLivingRoom` で動作確認可能）。
+   - 探索中は背面空間映像へ移動候補ピン `[1], [2]...` を透視投影重畳（**AnnotatingCamera**）して Gemini Live へ送信し、UI 右上の `SpatialMapOverlay`（探索中のみ表示）からマップタップでの A* 経路計画・20Hz P 制御追従・障害物再探索・**ホーム帰還** をテストできます（実機 ARKit 非対応環境でも仮想リビング `demoLivingRoom` で動作確認可能）。
 6. **ESP32 BLE 制御 ＋ パーツ不要のデモモード**
    - 部品到着前でも「デモモード ON」のまま顔アニメーション・ジャイロ・カメラ・Gemini Live API 会話テストが可能。
    - 画面向きは物理クレードルに合わせて **`landscapeRight` 固定（画面側から見て左＝ノッチ、右＝L字Lightning）** になっています。

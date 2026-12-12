@@ -39,5 +39,16 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
+    # permission_handler_apple が CocoaPods 経路でビルドされる場合にも
+    # カメラ・マイク・Bluetooth・音声認識権限が確実に有効化されるよう明示定義
+    target.build_configurations.each do |config|
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= [
+        '$(inherited)',
+        'PERMISSION_CAMERA=1',
+        'PERMISSION_MICROPHONE=1',
+        'PERMISSION_BLUETOOTH=1',
+        'PERMISSION_SPEECH_RECOGNIZER=1',
+      ]
+    end
   end
 end

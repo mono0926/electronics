@@ -29,6 +29,8 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private var hasFloorAnchor = false
   private var floorAnchorId: UUID?
   private var meshAnchorIds = Set<UUID>()
+  private var meshAnchorOccupiedCells: [UUID: Set<Int>] = [:]
+  private var lifecycleObservers: [NSObjectProtocol] = []
   private var lastEventTime: CFAbsoluteTime = 0
   private var lastGridEmitTime: CFAbsoluteTime = 0
   private var lastSnapshotTime: CFAbsoluteTime = 0
@@ -46,6 +48,32 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   override init() {
     self.grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
     super.init()
+    let nc = NotificationCenter.default
+    lifecycleObservers.append(
+      nc.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.resumeSessionIfNeeded()
+      }
+    )
+  }
+
+  deinit {
+    let nc = NotificationCenter.default
+    for obs in lifecycleObservers {
+      nc.removeObserver(obs)
+    }
+  }
+
+  private func resumeSessionIfNeeded() {
+    spatialQueue.async { [weak self] in
+      guard let self = self, self.isRunningSession, let arSession = self.session else { return }
+      let (config, hasLiDAR) = self.buildConfiguration()
+      self.lidarMeshActive = hasLiDAR
+      arSession.run(config, options: [])
+    }
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -139,9 +167,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       config.sceneReconstruction = .mesh
       hasLiDAR = true
     }
-    if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
-      config.frameSemantics.insert(.sceneDepth)
-    }
+    // sceneDepth は未使用のため無効化し、LiDAR 深度フレーム生成による発熱・電力を削減
     return (config, hasLiDAR)
   }
 
@@ -221,6 +247,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     estimatedFloorY = -0.11
     lastCamY = 0.0
     meshAnchorIds.removeAll()
+    meshAnchorOccupiedCells.removeAll()
     lastEventTime = 0
     lastGridEmitTime = 0
     lastSnapshotTime = 0
@@ -355,6 +382,34 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     processAnchorsLocked(anchors)
   }
 
+  func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+    guard isRunningSession else { return }
+    var removedCells = Set<Int>()
+    for anchor in anchors {
+      if anchor.identifier == floorAnchorId {
+        hasFloorAnchor = false
+        floorAnchorId = nil
+      }
+      if let prevCells = meshAnchorOccupiedCells.removeValue(forKey: anchor.identifier) {
+        removedCells.formUnion(prevCells)
+      }
+      meshAnchorIds.remove(anchor.identifier)
+    }
+    clearReleasedOccupiedCellsLocked(removedCells)
+  }
+
+  private func clearReleasedOccupiedCellsLocked(_ candidateIndices: Set<Int>) {
+    guard !candidateIndices.isEmpty else { return }
+    for idx in candidateIndices {
+      guard idx >= 0 && idx < grid.count && grid[idx] == 2 else { continue }
+      let stillOccupied = meshAnchorOccupiedCells.values.contains { $0.contains(idx) }
+      if !stillOccupied {
+        grid[idx] = 1
+        gridDirty = true
+      }
+    }
+  }
+
   func session(_ session: ARSession, didFailWithError error: Error) {
     guard isRunningSession else { return }
     let payload: [String: Any] = [
@@ -432,6 +487,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
     let rawBase = vertices.buffer.contents()
     let floatSize = MemoryLayout<Float>.size
+    var newOccupied = Set<Int>()
     for i in stride(from: 0, to: vertices.count, by: 4) {
       let ptr = rawBase.advanced(by: vertices.offset + vertices.stride * i)
       let lx = ptr.loadUnaligned(as: Float.self)
@@ -441,11 +497,20 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       let worldPos = anchor.transform * SIMD4<Float>(localPos, 1.0)
       let relY = worldPos.y - estimatedFloorY
       if relY >= 0.05 && relY <= 0.45 {
+        let gx = Int(floor((worldPos.x - originX) / cellSizeM))
+        let gz = Int(floor((worldPos.z - originZ) / cellSizeM))
+        if gx >= 0 && gx < gridWidth && gz >= 0 && gz < gridHeight {
+          newOccupied.insert(gz * gridWidth + gx)
+        }
         markCellLocked(worldX: worldPos.x, worldZ: worldPos.z, value: 2, overwriteOccupied: true)
       } else if relY >= -0.06 && relY < 0.05 {
         markCellLocked(worldX: worldPos.x, worldZ: worldPos.z, value: 1, overwriteOccupied: false)
       }
     }
+    let prevOccupied = meshAnchorOccupiedCells[anchor.identifier] ?? Set<Int>()
+    meshAnchorOccupiedCells[anchor.identifier] = newOccupied
+    let released = prevOccupied.subtracting(newOccupied)
+    clearReleasedOccupiedCellsLocked(released)
   }
 
   private func markCellLocked(

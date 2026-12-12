@@ -12,6 +12,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private let visionQueue = DispatchQueue(label: "ai_bot.camera.vision")
   private let depthQueue = DispatchQueue(label: "ai_bot.camera.depth")
   private let telephotoQueue = DispatchQueue(label: "ai_bot.camera.telephoto")
+  private let encodeQueue = DispatchQueue(label: "ai_bot.camera.encode", qos: .userInitiated)
   private let frameLock = NSLock()
   private let depthLock = NSLock()
   private let stateLock = NSLock()
@@ -108,7 +109,13 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   }
 
   private var lastVisionTimestamp: CFAbsoluteTime = 0
+  private var lastFrontSnapshotTs: CFAbsoluteTime = 0
+  private var lastRearSnapshotTs: CFAbsoluteTime = 0
+  private let snapshotMinIntervalSec: CFAbsoluteTime = 0.18
   private var visionBusy = false
+  private var sessionShouldRun = false
+  private var desiredDualCamera = true
+  private var pressureObservations: [NSKeyValueObservation] = []
 
   private var rearDepthMinMm = 0xFFFF
   private var rearDepthLeftMm = 0xFFFF
@@ -141,8 +148,34 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         queue: .main
       ) { [weak self] _ in
         self?.emitSessionInterruption(interrupted: false)
+        self?.resumeSessionIfNeeded()
       }
     )
+    interruptionObservers.append(
+      nc.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.resumeSessionIfNeeded()
+      }
+    )
+  }
+
+  private func resumeSessionIfNeeded() {
+    sessionQueue.async { [weak self] in
+      guard let self = self, self.sessionShouldRun else { return }
+      if let session = self.captureSession {
+        if !session.isRunning {
+          session.startRunning()
+        }
+      } else {
+        _ = self.startSessionLocked(
+          dualCamera: self.desiredDualCamera,
+          preferred: self.preferredCamera
+        )
+      }
+    }
   }
 
   deinit {
@@ -365,6 +398,8 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   @discardableResult
   private func startSessionLocked(dualCamera: Bool, preferred: String) -> Bool {
     teardownSessionLocked()
+    sessionShouldRun = true
+    desiredDualCamera = dualCamera
     preferredCamera = preferred
 
     if dualCamera, AVCaptureMultiCamSession.isMultiCamSupported {
@@ -404,6 +439,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
 
   private func stopSession(result: @escaping FlutterResult) {
     sessionQueue.async { [weak self] in
+      self?.sessionShouldRun = false
       self?.teardownSessionLocked()
       DispatchQueue.main.async { result(nil) }
     }
@@ -439,6 +475,8 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   }
 
   private func teardownSessionLocked() {
+    pressureObservations.forEach { $0.invalidate() }
+    pressureObservations.removeAll()
     if let session = captureSession, session.isRunning {
       session.stopRunning()
     }
@@ -464,6 +502,28 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     depthLock.unlock()
   }
 
+  private func applyFrameRateCapLocked(to device: AVCaptureDevice, maxFps: Double = 15.0) {
+    let ranges = device.activeFormat.videoSupportedFrameRateRanges
+    guard let bestRange = ranges.first(where: { $0.minFrameRate <= maxFps && maxFps <= $0.maxFrameRate })
+      ?? ranges.min(by: { $0.minFrameRate < $1.minFrameRate })
+    else { return }
+    let clampedFps = max(bestRange.minFrameRate, min(maxFps, bestRange.maxFrameRate))
+    let minDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, Int32(clampedFps.rounded()))))
+    device.activeVideoMinFrameDuration = minDuration
+  }
+
+  private func observeSystemPressureLocked(for device: AVCaptureDevice) {
+    let obs = device.observe(\.systemPressureState, options: [.new]) { [weak self] _, change in
+      guard let self = self, let level = change.newValue?.level else { return }
+      if level == .serious || level == .critical || level == .shutdown {
+        DispatchQueue.main.async {
+          self.emitSessionInterruption(interrupted: true)
+        }
+      }
+    }
+    pressureObservations.append(obs)
+  }
+
   @discardableResult
   private func configureMultiCamFormat(
     device: AVCaptureDevice,
@@ -486,7 +546,9 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     do {
       try device.lockForConfiguration()
       device.activeFormat = chosen
+      applyFrameRateCapLocked(to: device, maxFps: 15.0)
       device.unlockForConfiguration()
+      observeSystemPressureLocked(for: device)
       return !chosen.supportedDepthDataFormats.isEmpty
     } catch {
       return false
@@ -507,7 +569,9 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     do {
       try device.lockForConfiguration()
       device.activeFormat = chosen
+      applyFrameRateCapLocked(to: device, maxFps: 15.0)
       device.unlockForConfiguration()
+      observeSystemPressureLocked(for: device)
       return true
     } catch {
       return false
@@ -699,6 +763,13 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       depthConfigured = configureDepthFormat(for: cam)
     } else if session.canSetSessionPreset(.vga640x480) {
       session.sessionPreset = .vga640x480
+      if (try? cam.lockForConfiguration()) != nil {
+        applyFrameRateCapLocked(to: cam, maxFps: 15.0)
+        cam.unlockForConfiguration()
+      }
+      observeSystemPressureLocked(for: cam)
+    } else {
+      observeSystemPressureLocked(for: cam)
     }
 
     guard session.canAddInput(input) else {
@@ -788,11 +859,28 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     from connection: AVCaptureConnection
   ) {
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-    let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-    guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
 
     let currentFront = frontOutput
     let isFront = (output === currentFront)
+    let now = CFAbsoluteTimeGetCurrent()
+    let shouldRunVision = isFront || (!isDualActive && currentFront == nil)
+    let visionDue =
+      shouldRunVision && !visionBusy && (now - lastVisionTimestamp) >= visionMinIntervalSec
+    let snapshotDue = isFront
+      ? (now - lastFrontSnapshotTs) >= snapshotMinIntervalSec
+      : (now - lastRearSnapshotTs) >= snapshotMinIntervalSec
+
+    // Vision 実行・スナップショット更新のどちらも不要なフレームは CGImage 変換をスキップし発熱を削減
+    guard visionDue || snapshotDue else { return }
+
+    let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+    guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
+
+    if isFront {
+      lastFrontSnapshotTs = now
+    } else {
+      lastRearSnapshotTs = now
+    }
     frameLock.lock()
     if isFront {
       latestFrontImage = cgImage
@@ -801,15 +889,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     }
     frameLock.unlock()
 
-    // 前面フレーム（または単眼アクティブカメラ）でのみ Vision 顔・全身検出を実行（サーマル適応スロットル対応）
-    let shouldRunVision = isFront || (!isDualActive && currentFront == nil)
-    if shouldRunVision {
-      let now = CFAbsoluteTimeGetCurrent()
-      if !visionBusy && (now - lastVisionTimestamp) >= visionMinIntervalSec {
-        lastVisionTimestamp = now
-        visionBusy = true
-        runVisionDetection(on: cgImage, isFront: isFront)
-      }
+    if visionDue {
+      lastVisionTimestamp = now
+      visionBusy = true
+      runVisionDetection(on: cgImage, isFront: isFront)
     }
   }
 
@@ -1050,46 +1133,56 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     quality: Double,
     result: @escaping FlutterResult
   ) {
-    frameLock.lock()
-    let front = latestFrontImage
-    let rear = latestRearImage
-    frameLock.unlock()
+    // リサイズ・合成・JPEG エンコードを専用バックグラウンドキューへ逃がしメインスレッド詰まりを解消
+    encodeQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      self.frameLock.lock()
+      let front = self.latestFrontImage
+      let rear = self.latestRearImage
+      self.frameLock.unlock()
 
-    let imageToEncode: UIImage?
-    switch mode {
-    case "front":
-      if let img = front ?? rear {
-        imageToEncode = resizeImage(UIImage(cgImage: img), maxWidth: CGFloat(maxWidth))
-      } else {
-        imageToEncode = nil
+      let imageToEncode: UIImage?
+      switch mode {
+      case "front":
+        if let img = front ?? rear {
+          imageToEncode = self.resizeImage(UIImage(cgImage: img), maxWidth: CGFloat(maxWidth))
+        } else {
+          imageToEncode = nil
+        }
+      case "rear":
+        if let img = rear ?? front {
+          imageToEncode = self.resizeImage(UIImage(cgImage: img), maxWidth: CGFloat(maxWidth))
+        } else {
+          imageToEncode = nil
+        }
+      default: // "composite"
+        if let f = front, let r = rear {
+          imageToEncode = self.composeSideBySide(
+            front: UIImage(cgImage: f),
+            rear: UIImage(cgImage: r),
+            totalWidth: CGFloat(maxWidth)
+          )
+        } else if let single = front ?? rear {
+          imageToEncode = self.resizeImage(UIImage(cgImage: single), maxWidth: CGFloat(maxWidth))
+        } else {
+          imageToEncode = nil
+        }
       }
-    case "rear":
-      if let img = rear ?? front {
-        imageToEncode = resizeImage(UIImage(cgImage: img), maxWidth: CGFloat(maxWidth))
-      } else {
-        imageToEncode = nil
+
+      guard let uiImg = imageToEncode,
+        let data = uiImg.jpegData(compressionQuality: CGFloat(quality))
+      else {
+        DispatchQueue.main.async { result(nil) }
+        return
       }
-    default: // "composite"
-      if let f = front, let r = rear {
-        imageToEncode = composeSideBySide(
-          front: UIImage(cgImage: f),
-          rear: UIImage(cgImage: r),
-          totalWidth: CGFloat(maxWidth)
-        )
-      } else if let single = front ?? rear {
-        imageToEncode = resizeImage(UIImage(cgImage: single), maxWidth: CGFloat(maxWidth))
-      } else {
-        imageToEncode = nil
+      let typed = FlutterStandardTypedData(bytes: data)
+      DispatchQueue.main.async {
+        result(typed)
       }
     }
-
-    guard let uiImg = imageToEncode,
-      let data = uiImg.jpegData(compressionQuality: CGFloat(quality))
-    else {
-      result(nil)
-      return
-    }
-    result(FlutterStandardTypedData(bytes: data))
   }
 
   private func resizeImage(_ image: UIImage, maxWidth: CGFloat) -> UIImage {

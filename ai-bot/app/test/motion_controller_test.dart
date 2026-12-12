@@ -228,5 +228,76 @@ void main() {
         0xFFFF,
       );
     });
+
+    test(
+      'computeFollowFace & computeFollowPerson fail-closed on invalid/stale distance',
+      () {
+        const centeredSmallFace = FaceDetectionResult(
+          detected: true,
+          centerX: 0.5,
+          centerY: 0.5,
+          width: 0.14,
+          height: 0.16,
+          dualCameraActive: true,
+          activeCamera: 'front',
+        );
+        // 無効距離 0xFFFF (センサー健全性未確認) は前進せず停止
+        expect(
+          MotionController.computeFollowFace(
+            centeredSmallFace,
+            maxSpeedPct: 70,
+          ),
+          MotorCommand.stop,
+        );
+        // センサー健全性 false (テレメトリ陳腐化) は過去値 800mm でも前進しない
+        expect(
+          MotionController.computeFollowFace(
+            centeredSmallFace,
+            maxSpeedPct: 70,
+            frontDistanceMm: 800,
+            frontSensorHealthy: false,
+          ),
+          MotorCommand.stop,
+        );
+        // センサー健全かつ開放空間 (0xFFFF) なら前進許可
+        final openSpaceFaceCmd = MotionController.computeFollowFace(
+          centeredSmallFace,
+          maxSpeedPct: 70,
+          frontSensorHealthy: true,
+        );
+        expect(openSpaceFaceCmd.leftPct, greaterThan(0));
+        expect(openSpaceFaceCmd.rightPct, greaterThan(0));
+
+        const centeredFarPerson = FaceDetectionResult(
+          detected: false,
+          centerX: 0.5,
+          centerY: 0.5,
+          width: 0,
+          height: 0,
+          personDetected: true,
+          personWidth: 0.20,
+          personHeight: 0.45,
+          dualCameraActive: true,
+          activeCamera: 'front',
+        );
+        // 無効距離 0xFFFF で全身追従が盲目的に 0.78 前進しないこと
+        expect(
+          MotionController.computeFollowPerson(
+            centeredFarPerson,
+            maxSpeedPct: 70,
+          ),
+          MotorCommand.stop,
+        );
+        // 至近距離でも後方センサー無効時は盲目的に後退しないこと
+        expect(
+          MotionController.computeFollowPerson(
+            centeredFarPerson,
+            maxSpeedPct: 70,
+            frontDistanceMm: 150,
+          ),
+          MotorCommand.stop,
+        );
+      },
+    );
   });
 }

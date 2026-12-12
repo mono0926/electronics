@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 class const DiscoveredBotDevice({
@@ -26,6 +27,10 @@ class BleRobotService({
   final Future<void> Function()? stopScanFn,
   final Duration adapterReadyTimeout = const Duration(seconds: 15),
   final Duration scanTimeout = const Duration(seconds: 6),
+  final Duration commandLeaseDuration = const Duration(milliseconds: 350),
+  final Duration keepAliveInterval = const Duration(milliseconds: 100),
+  final DateTime Function()? clock,
+  final Future<void> Function(Uint8List payload)? writePayloadFn,
 }) {
   final _statusController = StreamController<BleConnectionStatus>.broadcast();
   final _telemetryController = StreamController<BotTelemetry>.broadcast();
@@ -55,10 +60,48 @@ class BleRobotService({
   int _lastLeftPct = 0;
   int _lastRightPct = 0;
   bool _lastEstop = false;
+  bool _lastBypassTofGuard = false;
+  DateTime? _lastCommandAt;
+  Future<void> Function(Uint8List payload)? _testWriteFn;
   bool _demoMode = true;
   bool _disposed = false;
   int _demoTicks = 0;
   int _scanEpoch = 0;
+
+  DateTime _now() => (clock ?? DateTime.now)();
+
+  void _resetLatchedCommand() {
+    _lastLeftPct = 0;
+    _lastRightPct = 0;
+    _lastEstop = false;
+    _lastBypassTofGuard = false;
+    _lastCommandAt = null;
+  }
+
+  /// テスト専用：仮想 BLE トランスポートで接続状態を確立し keep-alive を開始する。
+  @visibleForTesting
+  void connectForTest({
+    required Future<void> Function(Uint8List payload) onWrite,
+  }) {
+    _demoMode = false;
+    _demoTimer?.cancel();
+    _resetLatchedCommand();
+    _testWriteFn = onWrite;
+    _updateStatus(BleConnectionStatus.connected);
+    _startKeepAlive();
+  }
+
+  /// テスト専用：BLE リンク切断を模擬し、保持指令を安全リセットする。
+  @visibleForTesting
+  void simulateLinkDisconnectForTest() {
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+    _cmdChar = null;
+    _telemChar = null;
+    _testWriteFn = null;
+    _resetLatchedCommand();
+    _updateStatus(BleConnectionStatus.disconnected);
+  }
 
   void setDemoMode(bool enabled) {
     _demoMode = enabled;
@@ -99,7 +142,10 @@ class BleRobotService({
               BleProtocol.flagFrontTofOk |
               BleProtocol.flagRearTofOk |
               (_lastEstop ? BleProtocol.flagEstopActive : 0),
+          safetyFlags2:
+              BleProtocol.flag2CliffFrontOk | BleProtocol.flag2CliffRearOk,
           uptime100ms: (_demoTicks * 2) & 0xFFFF,
+          receivedAt: _now(),
         ),
       );
     });
@@ -283,6 +329,7 @@ class BleRobotService({
 
   Future<void> connect(BluetoothDevice device) async {
     _demoMode = false;
+    _resetLatchedCommand();
     _scanEpoch++;
     _abortActiveWaits();
     _demoTimer?.cancel();
@@ -296,8 +343,10 @@ class BleRobotService({
     _connSub = device.connectionState.listen((state) {
       if (state == BluetoothConnectionState.disconnected && !_demoMode) {
         _keepAliveTimer?.cancel();
+        _keepAliveTimer = null;
         _cmdChar = null;
         _telemChar = null;
+        _resetLatchedCommand();
         _updateStatus(BleConnectionStatus.disconnected);
       }
     });
@@ -329,13 +378,18 @@ class BleRobotService({
         await _telemChar!.setNotifyValue(true);
         await _telemSub?.cancel();
         _telemSub = _telemChar!.onValueReceived.listen((bytes) {
-          final parsed = BleProtocol.decodeTelemetry(bytes);
+          final parsed = BleProtocol.decodeTelemetry(
+            bytes,
+            receivedAt: _now(),
+          );
           if (parsed != null) {
             _telemetryController.add(parsed);
           }
         });
       }
 
+      // 再接続直後に旧指令が蘇生しないよう必ずゼロへ初期化してから開始
+      _resetLatchedCommand();
       _updateStatus(BleConnectionStatus.connected);
       _startKeepAlive();
     } on Object catch (e) {
@@ -346,16 +400,33 @@ class BleRobotService({
 
   void _startKeepAlive() {
     _keepAliveTimer?.cancel();
-    _keepAliveTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      if (_status == BleConnectionStatus.connected) {
-        unawaited(
-          _writeRaw(
-            leftPct: _lastLeftPct,
-            rightPct: _lastRightPct,
-            emergencyStop: _lastEstop,
-          ),
-        );
+    _keepAliveTimer = Timer.periodic(keepAliveInterval, (_) {
+      if (_status != BleConnectionStatus.connected) {
+        return;
       }
+      final lastAt = _lastCommandAt;
+      final isFresh =
+          lastAt != null && _now().difference(lastAt) <= commandLeaseDuration;
+      if (!isFresh) {
+        // 鮮度期限切れ: 明示更新がないまま再送を続けるとファーム側ウォッチドッグを
+        // 無効化してしまうため、安全側 (0, 0) へ自動フォールバックする
+        _lastLeftPct = 0;
+        _lastRightPct = 0;
+        _lastBypassTofGuard = false;
+        _lastCommandAt = null;
+        unawaited(
+          _writeRaw(leftPct: 0, rightPct: 0, emergencyStop: _lastEstop),
+        );
+        return;
+      }
+      unawaited(
+        _writeRaw(
+          leftPct: _lastLeftPct,
+          rightPct: _lastRightPct,
+          emergencyStop: _lastEstop,
+          bypassTofGuard: _lastBypassTofGuard,
+        ),
+      );
     });
   }
 
@@ -365,9 +436,11 @@ class BleRobotService({
     bool emergencyStop = false,
     bool bypassTofGuard = false,
   }) async {
-    _lastLeftPct = leftPct.clamp(-100, 100);
-    _lastRightPct = rightPct.clamp(-100, 100);
+    _lastLeftPct = emergencyStop ? 0 : leftPct.clamp(-100, 100);
+    _lastRightPct = emergencyStop ? 0 : rightPct.clamp(-100, 100);
     _lastEstop = emergencyStop;
+    _lastBypassTofGuard = !emergencyStop && bypassTofGuard;
+    _lastCommandAt = _now();
     if (_demoMode || _status != BleConnectionStatus.connected) {
       return;
     }
@@ -375,7 +448,7 @@ class BleRobotService({
       leftPct: _lastLeftPct,
       rightPct: _lastRightPct,
       emergencyStop: emergencyStop,
-      bypassTofGuard: bypassTofGuard,
+      bypassTofGuard: _lastBypassTofGuard,
     );
   }
 
@@ -385,16 +458,23 @@ class BleRobotService({
     bool emergencyStop = false,
     bool bypassTofGuard = false,
   }) async {
-    final char = _cmdChar;
-    if (char == null) {
-      return;
-    }
     final payload = BleProtocol.encodeCommand(
       leftPct: leftPct,
       rightPct: rightPct,
       emergencyStop: emergencyStop,
       bypassTofGuard: bypassTofGuard,
     );
+    final customWrite = _testWriteFn ?? writePayloadFn;
+    if (customWrite != null) {
+      try {
+        await customWrite(payload);
+      } on Object catch (_) {}
+      return;
+    }
+    final char = _cmdChar;
+    if (char == null) {
+      return;
+    }
     try {
       await char.write(
         payload,
@@ -408,6 +488,8 @@ class BleRobotService({
   Future<void> disconnect() async {
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
+    _resetLatchedCommand();
+    _testWriteFn = null;
     await _telemSub?.cancel();
     _telemSub = null;
     await _connSub?.cancel();

@@ -571,11 +571,16 @@ class const _ControlDrawer({
                           : ctrl.stopSpatialExploration(),
                     ),
                   ),
-                  if (ui.spatial.isActive)
+                  if (ui.spatial.isActive) ...[
                     ActionChip(
                       label: const Text('ホーム帰還'),
                       onPressed: () => unawaited(ctrl.returnHome()),
                     ),
+                    ActionChip(
+                      label: const Text('マップリセット'),
+                      onPressed: () => unawaited(ctrl.resetSpatialMap()),
+                    ),
+                  ],
                   ActionChip(
                     label: const Text('180°ターン'),
                     onPressed: () => unawaited(ctrl.turnByDegrees(180)),
@@ -640,13 +645,44 @@ class const _HoldDriveButton({
   required final IconData icon,
   required final VoidCallback onPress,
   required final VoidCallback onRelease,
-}) extends StatelessWidget {
+}) extends StatefulWidget {
+  @override
+  State<_HoldDriveButton> createState() => _HoldDriveButtonState();
+}
+
+class _HoldDriveButtonState() extends State<_HoldDriveButton> {
+  Timer? _repeatTimer;
+
+  void _startHold() {
+    _repeatTimer?.cancel();
+    widget.onPress();
+    // BLE 350ms コマンドリースを押下中のみ定期更新する（UI フリーズ時は自動停止）
+    _repeatTimer = Timer.periodic(
+      const Duration(milliseconds: 120),
+      (_) => widget.onPress(),
+    );
+  }
+
+  void _endHold() {
+    if (_repeatTimer != null) {
+      _repeatTimer?.cancel();
+      _repeatTimer = null;
+      widget.onRelease();
+    }
+  }
+
+  @override
+  void dispose() {
+    _endHold();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTapDown: (_) => onPress(),
-      onTapUp: (_) => onRelease(),
-      onTapCancel: onRelease,
+      onTapDown: (_) => _startHold(),
+      onTapUp: (_) => _endHold(),
+      onTapCancel: _endHold,
       child: Container(
         margin: const EdgeInsets.all(2),
         padding: const EdgeInsets.all(10),
@@ -654,7 +690,7 @@ class const _HoldDriveButton({
           color: Colors.white24,
           borderRadius: BorderRadius.circular(10),
         ),
-        child: Icon(icon, color: Colors.white, size: 22),
+        child: Icon(widget.icon, color: Colors.white, size: 22),
       ),
     );
   }

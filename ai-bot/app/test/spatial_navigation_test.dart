@@ -904,6 +904,160 @@ void main() {
         await fakeAudio.dispose();
       },
     );
+
+    test(
+      'PathPlanner snaps obstacle start, guards bounds & unhealthy sensor',
+      () {
+        final grid = OccupancyGrid.empty(width: 20, height: 20);
+        // 中央 (10,10) 付近に単一障害物セルを置き、start が膨張領域内に入る状況を作る
+        grid.cells[10 * grid.width + 10] = OccupancyGrid.cellOccupied;
+        final path = PathPlanner.findPath(
+          grid,
+          start: grid.gridToWorld(10, 10),
+          goal: grid.gridToWorld(15, 15),
+        );
+        expect(path, isNotEmpty);
+
+        // 全周囲が障害物で脱出不能なら空経路
+        final trapped = OccupancyGrid.empty(width: 10, height: 10);
+        trapped.cells.fillRange(
+          0,
+          trapped.cells.length,
+          OccupancyGrid.cellOccupied,
+        );
+        expect(
+          PathPlanner.findPath(
+            trapped,
+            start: trapped.gridToWorld(5, 5),
+            goal: trapped.gridToWorld(8, 8),
+          ),
+          isEmpty,
+        );
+
+        // センサー不健全時は前方・後方障害物が遠くても fail-closed 停止 (rearYaw=0 -> -Z 方向)
+        final drive = PathPlanner.computeWaypointDriveCommand(
+          pose: const SpatialPose(
+            trackingState: SpatialTrackingState.normal,
+          ),
+          target: const SpatialPoint(0, -1),
+          maxSpeedPct: 60,
+          leadingSensorHealthy: false,
+        );
+        expect(drive.command, MotorCommand.stop);
+        expect(drive.arrived, isFalse);
+      },
+    );
+
+    test(
+      'RobotController handles camera interrupt, tool order & unknown dir',
+      () async {
+        final binding = TestWidgetsFlutterBinding.ensureInitialized();
+        const sensorsCh = MethodChannel(
+          'dev.fluttercommunity.plus/sensors/method',
+        );
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          sensorsCh,
+          (_) async => null,
+        );
+        addTearDown(
+          () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            sensorsCh,
+            null,
+          ),
+        );
+
+        final log = <String>[];
+        final fakeCamera = _FakeDualCameraService(log);
+        final fakeSpatial = _FakeArkitSpatialService(log);
+        final fakeAudio = _FakeLiveAudioService();
+        final fakeLive = _FakeGeminiLiveService();
+        final fakeBle = _FakeBleRobotService();
+        final memRepo = MemoryRepository(InMemoryKeyValueStore());
+
+        final container = ProviderContainer(
+          overrides: [
+            dualCameraServiceProvider.overrideWithValue(fakeCamera),
+            arkitSpatialServiceProvider.overrideWithValue(fakeSpatial),
+            liveAudioServiceProvider.overrideWithValue(fakeAudio),
+            geminiLiveServiceProvider.overrideWithValue(fakeLive),
+            bleServiceProvider.overrideWithValue(fakeBle),
+            memoryRepositoryProvider.overrideWithValue(memRepo),
+          ],
+        );
+        addTearDown(() async {
+          container.dispose();
+          await fakeCamera.dispose();
+          await fakeSpatial.dispose();
+          await fakeAudio.dispose();
+          await fakeLive.dispose();
+          await fakeBle.dispose();
+        });
+
+        final ctrl = container.read(robotControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        // 1. 追従中にカメラ中断が起きたら追従OFFかつ即停止指令を送る
+        await ctrl.setFollowMode(FollowMode.face);
+        expect(
+          container.read(robotControllerProvider).followMode,
+          FollowMode.face,
+        );
+        fakeBle.motorLog.clear();
+        fakeCamera.emitFace(
+          const FaceDetectionResult(
+            detected: false,
+            centerX: 0.5,
+            centerY: 0.5,
+            width: 0,
+            height: 0,
+            dualCameraActive: false,
+            activeCamera: 'front',
+            sessionInterrupted: true,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(
+          container.read(robotControllerProvider).followMode,
+          FollowMode.off,
+        );
+        expect(fakeBle.motorLog, isNotEmpty);
+        expect(fakeBle.motorLog.last.left, 0);
+        expect(fakeBle.motorLog.last.right, 0);
+
+        // 2. 未知 direction は前進せずエラー返却
+        fakeBle.motorLog.clear();
+        fakeLive.emitToolCall(
+          id: 'bad-dir',
+          name: 'move_robot',
+          args: const {'direction': 'sideways_fly'},
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(
+          fakeLive.toolResponses.last.result['queued'],
+          isFalse,
+        );
+        expect(fakeBle.motorLog, isEmpty);
+
+        // 3. 同一イベント内の move_robot -> stop_robot が直列実行され最終状態が停止になる
+        fakeLive.emitToolCalls([
+          const GeminiToolCall(
+            id: 'seq-1',
+            name: 'move_robot',
+            args: {'direction': 'forward', 'duration_ms': 400},
+          ),
+          const GeminiToolCall(
+            id: 'seq-2',
+            name: 'stop_robot',
+            args: {},
+          ),
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(fakeBle.motorLog, isNotEmpty);
+        expect(fakeBle.motorLog.last.estop, isTrue);
+        expect(fakeBle.motorLog.last.left, 0);
+        expect(fakeBle.motorLog.last.right, 0);
+      },
+    );
   });
 }
 
@@ -1031,6 +1185,10 @@ class _FakeGeminiLiveService() extends GeminiLiveService {
     );
   }
 
+  void emitToolCalls(List<GeminiToolCall> calls) {
+    _eventsCtrl.add(GeminiLiveServerEvent(toolCalls: calls));
+  }
+
   @override
   Future<bool> connect({
     String apiKey = '',
@@ -1072,8 +1230,8 @@ class _FakeBleRobotService() extends BleRobotService {
   final _statusCtrl = StreamController<BleConnectionStatus>.broadcast();
   final _errCtrl = StreamController<String>.broadcast();
   final _telemCtrl = StreamController<BotTelemetry>.broadcast();
-  final List<({int left, int right, bool estop})> motorLog =
-      <({int left, int right, bool estop})>[];
+  final List<({int left, int right, bool estop, bool bypass})> motorLog =
+      <({int left, int right, bool estop, bool bypass})>[];
 
   void emitTelemetry(BotTelemetry telem) => _telemCtrl.add(telem);
 
@@ -1096,7 +1254,12 @@ class _FakeBleRobotService() extends BleRobotService {
     bool bypassTofGuard = false,
     bool emergencyStop = false,
   }) async {
-    motorLog.add((left: leftPct, right: rightPct, estop: emergencyStop));
+    motorLog.add((
+      left: leftPct,
+      right: rightPct,
+      estop: emergencyStop,
+      bypass: bypassTofGuard,
+    ));
   }
 
   @override

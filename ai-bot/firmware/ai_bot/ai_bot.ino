@@ -20,6 +20,7 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include <Adafruit_VL53L0X.h>
+#include <esp_task_wdt.h>
 
 // ============================================================================
 // ピンアサイン (ai-bot/hardware/wiring.md と完全一致)
@@ -97,10 +98,14 @@ constexpr uint32_t BLE_WATCHDOG_MS      = 500;  // コマンド途絶で自動�
 constexpr uint32_t RAMP_INTERVAL_MS     = 20;   // ソフトスタート周期
 constexpr int      RAMP_MAX_STEP        = 10;   // 1周期あたりの最大変化量 (%)
 constexpr uint32_t TOF_READ_INTERVAL_MS = 50;   // ToF 読取周期 (20Hz)
+constexpr uint32_t TOF_STALE_MS         = 400;  // ToF 未更新・I2C固着検知タイムアウト (ms)
+constexpr uint32_t SHORT_BRAKE_MS       = 150;  // 崖・ESTOP時の短絡ブレーキ保持時間 (ms)
+constexpr uint32_t WDT_TIMEOUT_SEC      = 3;    // ESP32 タスクウォッチドッグ (秒)
 constexpr uint32_t TELEM_INTERVAL_MS    = 100;  // Notify 周期 (10Hz)
 constexpr uint16_t OBSTACLE_STOP_MM     = 150;  // 衝突ガード距離 (mm)
 constexpr uint16_t CLIFF_STOP_MM        = 90;   // 玄関段差ガード距離 (mm: 平坦床~40mm)
 constexpr uint16_t TOF_INVALID_MM       = 0xFFFF;
+constexpr int      DEGRADED_MAX_PCT     = 40;   // センサー欠落時の安全デグレード上限速度 (%)
 
 // テレメトリ safety_flags (Byte 4) ビット定義
 constexpr uint8_t FLAG_FRONT_BLOCKED = (1 << 0);
@@ -115,10 +120,36 @@ constexpr uint8_t FLAG_CLIFF_REAR    = (1 << 7);
 // テレメトリ safety_flags2 (Byte 5) ビット定義
 constexpr uint8_t FLAG2_CLIFF_FRONT_OK = (1 << 0);
 constexpr uint8_t FLAG2_CLIFF_REAR_OK  = (1 << 1);
+constexpr uint8_t FLAG2_DEGRADED_SPEED = (1 << 2); // いずれかのToF未接続で安全低速制限中
+constexpr uint8_t FLAG2_TOF_STALE_ERR  = (1 << 3); // 初期化済みToFのI2C固着/エラー検知
 
 // コマンド flags ビット定義
 constexpr uint8_t CMD_FLAG_ESTOP       = (1 << 0);
 constexpr uint8_t CMD_FLAG_BYPASS_TOF  = (1 << 1);
+
+enum class TofReadResult : uint8_t {
+  kNotReady = 0,
+  kValid,
+  kOutOfRange,
+  kError,
+};
+
+struct TofSensorState {
+  bool     available   = false;
+  bool     healthy     = false;
+  uint16_t distMm      = TOF_INVALID_MM;
+  uint32_t lastOkMs    = 0;
+};
+
+// Arduino .ino 自動プロトタイプ巻き上げ対策の明示宣言
+void initSingleToF(
+    const char* label,
+    int xshutPin,
+    uint8_t targetAddr,
+    Adafruit_VL53L0X& sensor,
+    TofSensorState& st);
+TofReadResult readSingleToF(Adafruit_VL53L0X& sensor, uint16_t& outMm);
+void pollSingleToF(Adafruit_VL53L0X& sensor, TofSensorState& st, uint32_t now);
 
 // ============================================================================
 // グローバル状態
@@ -127,15 +158,11 @@ Adafruit_VL53L0X loxFront;
 Adafruit_VL53L0X loxRear;
 Adafruit_VL53L0X loxCliffFront;
 Adafruit_VL53L0X loxCliffRear;
-bool frontTofAvailable      = false;
-bool rearTofAvailable       = false;
-bool cliffFrontAvailable    = false;
-bool cliffRearAvailable     = false;
 
-uint16_t frontDistMm      = TOF_INVALID_MM;
-uint16_t rearDistMm       = TOF_INVALID_MM;
-uint16_t cliffFrontDistMm = TOF_INVALID_MM;
-uint16_t cliffRearDistMm  = TOF_INVALID_MM;
+TofSensorState frontTof;
+TofSensorState rearTof;
+TofSensorState cliffFrontTof;
+TofSensorState cliffRearTof;
 
 volatile int8_t  targetLeftPct  = 0;
 volatile int8_t  targetRightPct = 0;
@@ -144,8 +171,9 @@ volatile uint32_t lastCmdMs     = 0;
 volatile bool    bleConnected   = false;
 volatile bool    estopRequested = false;
 
-int currentLeftPct  = 0;
-int currentRightPct = 0;
+int      currentLeftPct  = 0;
+int      currentRightPct = 0;
+uint32_t brakeUntilMs    = 0; // >0 かつ now < brakeUntilMs の間は短絡ブレーキを保持
 
 uint8_t safetyFlags  = 0;
 uint8_t safetyFlags2 = 0;
@@ -178,17 +206,44 @@ void applyMotorChannel(int in1Pin, int in2Pin, int pwmPin, uint8_t ledcCh, int p
   writePwmPin(pwmPin, ledcCh, duty);
 }
 
-void hardStopMotors() {
-  portENTER_CRITICAL(&cmdMux);
-  targetLeftPct   = 0;
-  targetRightPct  = 0;
-  estopRequested  = false;
-  portEXIT_CRITICAL(&cmdMux);
+// TB6612FNG 短絡ブレーキ (IN1=IN2=HIGH, STBY=HIGH) で急制動する
+void engageShortBrake(uint32_t now) {
+  currentLeftPct  = 0;
+  currentRightPct = 0;
+  digitalWrite(PIN_AIN1, HIGH);
+  digitalWrite(PIN_AIN2, HIGH);
+  digitalWrite(PIN_BIN1, HIGH);
+  digitalWrite(PIN_BIN2, HIGH);
+  writePwmPin(PIN_PWMA, LEDC_CH_LEFT, 0);
+  writePwmPin(PIN_PWMB, LEDC_CH_RIGHT, 0);
+  digitalWrite(PIN_STBY, HIGH);
+  brakeUntilMs = now + SHORT_BRAKE_MS;
+  if (brakeUntilMs == 0) {
+    brakeUntilMs = 1; // 0 は未ブレーキ哨兵値のため回避
+  }
+}
+
+void releaseMotorsToStandby() {
+  brakeUntilMs    = 0;
   currentLeftPct  = 0;
   currentRightPct = 0;
   applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, 0);
   applyMotorChannel(PIN_BIN1, PIN_BIN2, PIN_PWMB, LEDC_CH_RIGHT, 0);
   digitalWrite(PIN_STBY, LOW);
+}
+
+void hardStopMotors(bool useShortBrake = true) {
+  const bool wasMoving = (currentLeftPct != 0 || currentRightPct != 0);
+  portENTER_CRITICAL(&cmdMux);
+  targetLeftPct   = 0;
+  targetRightPct  = 0;
+  estopRequested  = false;
+  portEXIT_CRITICAL(&cmdMux);
+  if (useShortBrake && wasMoving) {
+    engageShortBrake(millis());
+  } else {
+    releaseMotorsToStandby();
+  }
 }
 
 int stepToward(int current, int target, int maxStep) {
@@ -209,6 +264,9 @@ class BotServerCallbacks : public BLEServerCallbacks {
     (void)pServer;
     portENTER_CRITICAL(&cmdMux);
     bleConnected   = true;
+    targetLeftPct  = 0;
+    targetRightPct = 0;
+    cmdFlags       = 0;
     lastCmdMs      = millis();
     estopRequested = false;
     portEXIT_CRITICAL(&cmdMux);
@@ -259,8 +317,33 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
 };
 
 // ============================================================================
-// ToF センサー (VL53L0X × 4: 水平前後 + 下向き前後) 初期化＆読取
+// ToF センサー (VL53L0X × 4: 水平前後 + 下向き前後) 初期化＆非ブロッキング読取
 // ============================================================================
+void initSingleToF(
+    const char* label,
+    int xshutPin,
+    uint8_t targetAddr,
+    Adafruit_VL53L0X& sensor,
+    TofSensorState& st) {
+  digitalWrite(xshutPin, HIGH);
+  delay(20);
+  if (sensor.begin(targetAddr, false, &Wire)) {
+    st.available = true;
+    st.healthy   = true;
+    st.distMm    = TOF_INVALID_MM;
+    st.lastOkMs  = millis();
+    sensor.startRangeContinuous(TOF_READ_INTERVAL_MS);
+    Serial.printf("[ToF] %s VL53L0X OK (0x%02X)\n", label, targetAddr);
+  } else {
+    // 失敗時は XSHUT を LOW に戻し、0x29 残留による後続センサーとの競合を防止
+    digitalWrite(xshutPin, LOW);
+    st.available = false;
+    st.healthy   = false;
+    st.distMm    = TOF_INVALID_MM;
+    Serial.printf("[ToF] %s VL53L0X NOT FOUND (XSHUT held LOW)\n", label);
+  }
+}
+
 void initToFSensors() {
   pinMode(PIN_XSHUT_FRONT, OUTPUT);
   pinMode(PIN_XSHUT_REAR, OUTPUT);
@@ -274,100 +357,67 @@ void initToFSensors() {
   digitalWrite(PIN_XSHUT_CLIFF_REAR, LOW);
   delay(20);
 
-  // 1) Front 水平を先に起動し 0x30 へリマップ
-  digitalWrite(PIN_XSHUT_FRONT, HIGH);
-  delay(20);
-  if (loxFront.begin(ADDR_VL53_FRONT, false, &Wire)) {
-    frontTofAvailable = true;
-    loxFront.startRangeContinuous();
-    Serial.println("[ToF] Front VL53L0X OK (0x30)");
-  } else {
-    Serial.println("[ToF] Front VL53L0X NOT FOUND (continuing gracefully)");
-  }
-
-  // 2) Rear 水平を起動し 0x31 へリマップ
-  digitalWrite(PIN_XSHUT_REAR, HIGH);
-  delay(20);
-  if (loxRear.begin(ADDR_VL53_REAR, false, &Wire)) {
-    rearTofAvailable = true;
-    loxRear.startRangeContinuous();
-    Serial.println("[ToF] Rear VL53L0X OK (0x31)");
-  } else {
-    Serial.println("[ToF] Rear VL53L0X NOT FOUND (continuing gracefully)");
-  }
-
-  // 3) Cliff Front (前下向き) を起動し 0x32 へリマップ
-  digitalWrite(PIN_XSHUT_CLIFF_FRONT, HIGH);
-  delay(20);
-  if (loxCliffFront.begin(ADDR_VL53_CLIFF_FRONT, false, &Wire)) {
-    cliffFrontAvailable = true;
-    loxCliffFront.startRangeContinuous();
-    Serial.println("[ToF] CliffFront VL53L0X OK (0x32)");
-  } else {
-    Serial.println("[ToF] CliffFront VL53L0X NOT FOUND (continuing gracefully)");
-  }
-
-  // 4) Cliff Rear (後下向き) を起動し 0x33 へリマップ
-  digitalWrite(PIN_XSHUT_CLIFF_REAR, HIGH);
-  delay(20);
-  if (loxCliffRear.begin(ADDR_VL53_CLIFF_REAR, false, &Wire)) {
-    cliffRearAvailable = true;
-    loxCliffRear.startRangeContinuous();
-    Serial.println("[ToF] CliffRear VL53L0X OK (0x33)");
-  } else {
-    Serial.println("[ToF] CliffRear VL53L0X NOT FOUND (continuing gracefully)");
-  }
+  initSingleToF("Front",      PIN_XSHUT_FRONT,       ADDR_VL53_FRONT,       loxFront,      frontTof);
+  initSingleToF("Rear",       PIN_XSHUT_REAR,        ADDR_VL53_REAR,        loxRear,       rearTof);
+  initSingleToF("CliffFront", PIN_XSHUT_CLIFF_FRONT, ADDR_VL53_CLIFF_FRONT, loxCliffFront, cliffFrontTof);
+  initSingleToF("CliffRear",  PIN_XSHUT_CLIFF_REAR,  ADDR_VL53_CLIFF_REAR,  loxCliffRear,  cliffRearTof);
 }
 
-bool readSingleToF(Adafruit_VL53L0X& sensor, uint16_t& outMm) {
+TofReadResult readSingleToF(Adafruit_VL53L0X& sensor, uint16_t& outMm) {
   if (!sensor.isRangeComplete()) {
-    return false; // 計測未完了時は前回値を維持
+    return TofReadResult::kNotReady;
   }
-  uint16_t mm = sensor.readRange();
-  if (sensor.timeoutOccurred() || mm == 0 || mm > 2000) {
-    outMm = TOF_INVALID_MM; // 障害物が範囲外へ離れた場合はクリア
-    return true;
+  if (sensor.Status != VL53L0X_ERROR_NONE) {
+    return TofReadResult::kError;
+  }
+  // 連続測距用の非ブロッキング読取 (readRangeResult) を使用
+  const uint16_t mm = sensor.readRangeResult();
+  if (sensor.Status != VL53L0X_ERROR_NONE) {
+    return TofReadResult::kError;
+  }
+  const uint8_t rangeStatus = sensor.readRangeStatus();
+  if (rangeStatus == 4 || mm == 0 || mm > 2000 || mm == TOF_INVALID_MM) {
+    outMm = TOF_INVALID_MM; // 正常測距かつ 2m 超の開放空間 / 段差
+    return TofReadResult::kOutOfRange;
   }
   outMm = mm;
-  return true;
+  return TofReadResult::kValid;
 }
 
-void updateToFSensors() {
-  if (frontTofAvailable) {
-    uint16_t d = TOF_INVALID_MM;
-    if (readSingleToF(loxFront, d)) {
-      frontDistMm = d;
-    }
-  } else {
-    frontDistMm = TOF_INVALID_MM;
+void pollSingleToF(Adafruit_VL53L0X& sensor, TofSensorState& st, uint32_t now) {
+  if (!st.available) {
+    st.healthy = false;
+    st.distMm  = TOF_INVALID_MM;
+    return;
   }
+  uint16_t d = TOF_INVALID_MM;
+  const TofReadResult res = readSingleToF(sensor, d);
+  switch (res) {
+    case TofReadResult::kValid:
+    case TofReadResult::kOutOfRange:
+      st.distMm   = d;
+      st.lastOkMs = now;
+      st.healthy  = true;
+      break;
+    case TofReadResult::kError:
+      st.healthy = false;
+      st.distMm  = TOF_INVALID_MM;
+      break;
+    case TofReadResult::kNotReady:
+      // 計測未完了が TOF_STALE_MS 以上続いたら I2C 固着/凍結とみなし異常扱い
+      if (now - st.lastOkMs > TOF_STALE_MS) {
+        st.healthy = false;
+        st.distMm  = TOF_INVALID_MM;
+      }
+      break;
+  }
+}
 
-  if (rearTofAvailable) {
-    uint16_t d = TOF_INVALID_MM;
-    if (readSingleToF(loxRear, d)) {
-      rearDistMm = d;
-    }
-  } else {
-    rearDistMm = TOF_INVALID_MM;
-  }
-
-  if (cliffFrontAvailable) {
-    uint16_t d = TOF_INVALID_MM;
-    if (readSingleToF(loxCliffFront, d)) {
-      cliffFrontDistMm = d;
-    }
-  } else {
-    cliffFrontDistMm = TOF_INVALID_MM;
-  }
-
-  if (cliffRearAvailable) {
-    uint16_t d = TOF_INVALID_MM;
-    if (readSingleToF(loxCliffRear, d)) {
-      cliffRearDistMm = d;
-    }
-  } else {
-    cliffRearDistMm = TOF_INVALID_MM;
-  }
+void updateToFSensors(uint32_t now) {
+  pollSingleToF(loxFront,      frontTof,      now);
+  pollSingleToF(loxRear,       rearTof,       now);
+  pollSingleToF(loxCliffFront, cliffFrontTof, now);
+  pollSingleToF(loxCliffRear,  cliffRearTof,  now);
 }
 
 // ============================================================================
@@ -417,10 +467,14 @@ void handleSerialCommands() {
         break;
       case 't': // ToF & 状態表示
         Serial.printf(
-            "[STATUS] BLE=%d Front=%umm Rear=%umm CliffF=%umm CliffR=%umm "
+            "[STATUS] BLE=%d Front=%umm(ok=%d) Rear=%umm(ok=%d) "
+            "CliffF=%umm(ok=%d) CliffR=%umm(ok=%d) "
             "L=%d R=%d Flags=0x%02X Flags2=0x%02X\n",
-            bleConnected ? 1 : 0, frontDistMm, rearDistMm,
-            cliffFrontDistMm, cliffRearDistMm,
+            bleConnected ? 1 : 0,
+            frontTof.distMm, frontTof.healthy ? 1 : 0,
+            rearTof.distMm, rearTof.healthy ? 1 : 0,
+            cliffFrontTof.distMm, cliffFrontTof.healthy ? 1 : 0,
+            cliffRearTof.distMm, cliffRearTof.healthy ? 1 : 0,
             currentLeftPct, currentRightPct, safetyFlags, safetyFlags2);
         break;
       default:
@@ -446,11 +500,29 @@ void setup() {
 
   setupPwmPin(PIN_PWMA, LEDC_CH_LEFT);
   setupPwmPin(PIN_PWMB, LEDC_CH_RIGHT);
-  hardStopMotors();
+  hardStopMotors(false);
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   Wire.setClock(400000);
+  Wire.setTimeOut(50); // I2C バス固着による loop ハング防止
   initToFSensors();
+
+  // ESP32 タスクウォッチドッグ (TWDT) 有効化 (Core 2.x / 3.x 両対応)
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+  esp_task_wdt_config_t wdtCfg = {
+      .timeout_ms = WDT_TIMEOUT_SEC * 1000,
+      .idle_core_mask = 0,
+      .trigger_panic = true,
+  };
+  esp_err_t wdtErr = esp_task_wdt_reconfigure(&wdtCfg);
+  if (wdtErr == ESP_ERR_INVALID_STATE) {
+    esp_task_wdt_init(&wdtCfg);
+  }
+  esp_task_wdt_add(NULL);
+#else
+  esp_task_wdt_init(WDT_TIMEOUT_SEC, true);
+  esp_task_wdt_add(NULL);
+#endif
 
   BLEDevice::init(DEVICE_NAME);
   BLEServer* pServer = BLEDevice::createServer();
@@ -478,6 +550,7 @@ void setup() {
 }
 
 void loop() {
+  esp_task_wdt_reset();
   const uint32_t now = millis();
 
   // 緊急停止・切断要求は Core 1 の loop 先頭で最優先実行
@@ -486,7 +559,7 @@ void loop() {
   doEstop = estopRequested;
   portEXIT_CRITICAL(&cmdMux);
   if (doEstop) {
-    hardStopMotors();
+    hardStopMotors(true);
   }
 
   handleSerialCommands();
@@ -495,10 +568,10 @@ void loop() {
   static uint32_t lastTofMs = 0;
   if (now - lastTofMs >= TOF_READ_INTERVAL_MS) {
     lastTofMs = now;
-    updateToFSensors();
+    updateToFSensors(now);
   }
 
-  // 2. 制御ループ（20ms 周期: ウォッチドッグ + 衝突ガード + ソフトスタート）
+  // 2. 制御ループ（20ms 周期: ウォッチドッグ + 衝突/段差ガード + 短絡ブレーキ + ソフトスタート）
   static uint32_t lastRampMs = 0;
   if (now - lastRampMs >= RAMP_INTERVAL_MS) {
     lastRampMs = now;
@@ -513,12 +586,23 @@ void loop() {
     const bool     snapTestAct   = serialTestActive;
     portEXIT_CRITICAL(&cmdMux);
 
+    const bool anyMissingSensor =
+        !frontTof.available || !rearTof.available ||
+        !cliffFrontTof.available || !cliffRearTof.available;
+    const bool anyStaleError =
+        (frontTof.available && !frontTof.healthy) ||
+        (rearTof.available && !rearTof.healthy) ||
+        (cliffFrontTof.available && !cliffFrontTof.healthy) ||
+        (cliffRearTof.available && !cliffRearTof.healthy);
+
     uint8_t flags  = 0;
     uint8_t flags2 = 0;
-    if (frontTofAvailable)      flags  |= FLAG_FRONT_TOF_OK;
-    if (rearTofAvailable)       flags  |= FLAG_REAR_TOF_OK;
-    if (cliffFrontAvailable)    flags2 |= FLAG2_CLIFF_FRONT_OK;
-    if (cliffRearAvailable)     flags2 |= FLAG2_CLIFF_REAR_OK;
+    if (frontTof.healthy)      flags  |= FLAG_FRONT_TOF_OK;
+    if (rearTof.healthy)       flags  |= FLAG_REAR_TOF_OK;
+    if (cliffFrontTof.healthy) flags2 |= FLAG2_CLIFF_FRONT_OK;
+    if (cliffRearTof.healthy)  flags2 |= FLAG2_CLIFF_REAR_OK;
+    if (anyMissingSensor)      flags2 |= FLAG2_DEGRADED_SPEED;
+    if (anyStaleError)         flags2 |= FLAG2_TOF_STALE_ERR;
 
     int effTargetL = 0;
     int effTargetR = 0;
@@ -543,41 +627,67 @@ void loop() {
       effTargetR = snapTargetR;
     }
 
-    // 衝突ガード（直進/後退成分に対してブロック、その場旋回は許可）
-    const bool bypassTof = (snapCmdFlags & CMD_FLAG_BYPASS_TOF) != 0;
-    const int  linearSum = effTargetL + effTargetR;
+    // いずれかの ToF センサー欠落時は安全デグレード運転（最高速度を DEGRADED_MAX_PCT へ制限）
+    if (anyMissingSensor) {
+      effTargetL = constrain(effTargetL, -DEGRADED_MAX_PCT, DEGRADED_MAX_PCT);
+      effTargetR = constrain(effTargetR, -DEGRADED_MAX_PCT, DEGRADED_MAX_PCT);
+    }
+
+    // 目標指令と実運動方向の双方で並進方向を判定（前進減速中に後退指令が来ても安全側維持）
+    const bool bypassTof    = (snapCmdFlags & CMD_FLAG_BYPASS_TOF) != 0;
+    const int  targetLinear = effTargetL + effTargetR;
+    const int  actualLinear = currentLeftPct + currentRightPct;
+    const bool forwardMotion = (targetLinear > 0) || (actualLinear > 0);
+    const bool rearMotion    = (targetLinear < 0) || (actualLinear < 0);
+
+    // 水平衝突ガード（近接 < 150mm または初期化済みセンサーの凍結/エラーで fail-closed 停止）
+    bool obstacleBrakeNow = false;
+    const bool frontHazard =
+        (frontTof.healthy && frontTof.distMm < OBSTACLE_STOP_MM) ||
+        (frontTof.available && !frontTof.healthy);
+    const bool rearHazard =
+        (rearTof.healthy && rearTof.distMm < OBSTACLE_STOP_MM) ||
+        (rearTof.available && !rearTof.healthy);
     if (!bypassTof) {
-      if (linearSum > 0 && frontDistMm < OBSTACLE_STOP_MM) {
+      if (forwardMotion && frontHazard) {
         effTargetL = 0;
         effTargetR = 0;
         flags |= FLAG_FRONT_BLOCKED;
-      } else if (linearSum < 0 && rearDistMm < OBSTACLE_STOP_MM) {
+        if (actualLinear > 0) {
+          obstacleBrakeNow = true;
+        }
+      } else if (rearMotion && rearHazard) {
         effTargetL = 0;
         effTargetR = 0;
         flags |= FLAG_REAR_BLOCKED;
+        if (actualLinear < 0) {
+          obstacleBrakeNow = true;
+        }
       }
     }
 
-    // 玄関段差（崖）ガード：BYPASS_TOF でも絶対にバイパス不可・即ゼロ停止
+    // 玄関段差（崖）ガード：BYPASS_TOF でも絶対にバイパス不可・凍結エラーも即段差扱い
     const bool cliffFrontTriggered =
-        cliffFrontAvailable && (cliffFrontDistMm > CLIFF_STOP_MM);
+        cliffFrontTof.available &&
+        (!cliffFrontTof.healthy || cliffFrontTof.distMm > CLIFF_STOP_MM);
     const bool cliffRearTriggered =
-        cliffRearAvailable && (cliffRearDistMm > CLIFF_STOP_MM);
-    bool cliffStoppedNow = false;
+        cliffRearTof.available &&
+        (!cliffRearTof.healthy || cliffRearTof.distMm > CLIFF_STOP_MM);
+    bool cliffBrakeNow = false;
     if (cliffFrontTriggered) {
       flags |= FLAG_CLIFF_FRONT;
-      if (linearSum > 0) {
+      if (forwardMotion) {
         effTargetL = 0;
         effTargetR = 0;
-        cliffStoppedNow = true;
+        cliffBrakeNow = true;
       }
     }
     if (cliffRearTriggered) {
       flags |= FLAG_CLIFF_REAR;
-      if (linearSum < 0) {
+      if (rearMotion) {
         effTargetL = 0;
         effTargetR = 0;
-        cliffStoppedNow = true;
+        cliffBrakeNow = true;
       }
     }
 
@@ -585,24 +695,40 @@ void loop() {
     safetyFlags2 = flags2;
 
     if ((flags & FLAG_ESTOP_ACTIVE) != 0) {
-      hardStopMotors();
-    } else if (cliffStoppedNow) {
-      currentLeftPct  = 0;
-      currentRightPct = 0;
-      digitalWrite(PIN_STBY, LOW);
-      applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, 0);
-      applyMotorChannel(PIN_BIN1, PIN_BIN2, PIN_PWMB, LEDC_CH_RIGHT, 0);
+      hardStopMotors(true);
+    } else if (cliffBrakeNow || obstacleBrakeNow) {
+      if (currentLeftPct != 0 || currentRightPct != 0) {
+        engageShortBrake(now);
+      } else if (brakeUntilMs != 0 && static_cast<int32_t>(now - brakeUntilMs) < 0) {
+        // 短絡ブレーキ保持継続
+      } else {
+        releaseMotorsToStandby();
+      }
+    } else if (brakeUntilMs != 0 && static_cast<int32_t>(now - brakeUntilMs) < 0) {
+      // 短絡ブレーキ残り時間（新規の安全な反対方向コマンドが来るまで保持）
+      if (effTargetL == 0 && effTargetR == 0) {
+        // ブレーキ保持継続
+      } else {
+        // 安全な反対方向（崖から離脱する後退等）への駆動開始時はブレーキ解除
+        brakeUntilMs = 0;
+        currentLeftPct  = stepToward(0, effTargetL, RAMP_MAX_STEP);
+        currentRightPct = stepToward(0, effTargetR, RAMP_MAX_STEP);
+        digitalWrite(PIN_STBY, HIGH);
+        applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, currentLeftPct);
+        applyMotorChannel(PIN_BIN1, PIN_BIN2, PIN_PWMB, LEDC_CH_RIGHT, currentRightPct);
+      }
     } else {
+      brakeUntilMs = 0;
       currentLeftPct  = stepToward(currentLeftPct, effTargetL, RAMP_MAX_STEP);
       currentRightPct = stepToward(currentRightPct, effTargetR, RAMP_MAX_STEP);
 
       if (currentLeftPct == 0 && currentRightPct == 0) {
-        digitalWrite(PIN_STBY, LOW);
+        releaseMotorsToStandby();
       } else {
         digitalWrite(PIN_STBY, HIGH);
+        applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, currentLeftPct);
+        applyMotorChannel(PIN_BIN1, PIN_BIN2, PIN_PWMB, LEDC_CH_RIGHT, currentRightPct);
       }
-      applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, currentLeftPct);
-      applyMotorChannel(PIN_BIN1, PIN_BIN2, PIN_PWMB, LEDC_CH_RIGHT, currentRightPct);
     }
   }
 
@@ -612,10 +738,10 @@ void loop() {
     lastTelemMs = now;
     uint8_t packet[8];
     uint16_t uptime100ms = static_cast<uint16_t>((now / 100) & 0xFFFF);
-    packet[0] = static_cast<uint8_t>(frontDistMm & 0xFF);
-    packet[1] = static_cast<uint8_t>((frontDistMm >> 8) & 0xFF);
-    packet[2] = static_cast<uint8_t>(rearDistMm & 0xFF);
-    packet[3] = static_cast<uint8_t>((rearDistMm >> 8) & 0xFF);
+    packet[0] = static_cast<uint8_t>(frontTof.distMm & 0xFF);
+    packet[1] = static_cast<uint8_t>((frontTof.distMm >> 8) & 0xFF);
+    packet[2] = static_cast<uint8_t>(rearTof.distMm & 0xFF);
+    packet[3] = static_cast<uint8_t>((rearTof.distMm >> 8) & 0xFF);
     packet[4] = safetyFlags;
     packet[5] = safetyFlags2;
     packet[6] = static_cast<uint8_t>(uptime100ms & 0xFF);
@@ -625,8 +751,9 @@ void loop() {
   }
 
   // 4. ステータス LED 更新
-  if (safetyFlags & (FLAG_FRONT_BLOCKED | FLAG_REAR_BLOCKED | FLAG_ESTOP_ACTIVE |
-                     FLAG_CLIFF_FRONT | FLAG_CLIFF_REAR)) {
+  if ((safetyFlags & (FLAG_FRONT_BLOCKED | FLAG_REAR_BLOCKED | FLAG_ESTOP_ACTIVE |
+                      FLAG_CLIFF_FRONT | FLAG_CLIFF_REAR)) ||
+      (safetyFlags2 & FLAG2_TOF_STALE_ERR)) {
     digitalWrite(PIN_STATUS_LED, ((now / 120) % 2) == 0 ? HIGH : LOW);
   } else if (bleConnected) {
     digitalWrite(PIN_STATUS_LED, HIGH);

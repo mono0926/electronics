@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
 
-/// 1 経由点への PID 追従出力結果。
+/// 1 経由点への P 制御追従出力結果。
 class const WaypointDriveResult({
   required final MotorCommand command,
   required final bool arrived,
@@ -21,7 +21,7 @@ class const WaypointDriveResult({
        );
 }
 
-/// A* 経路計画と 6-DoF 姿勢ベースの PID 経由点追従ロジック。
+/// A* 経路計画と 6-DoF 姿勢ベースの P 制御経由点追従ロジック。
 class const PathPlanner._() {
   static double normalizeAngleRad(double rad) {
     var a = rad % (2 * math.pi);
@@ -44,8 +44,12 @@ class const PathPlanner._() {
     double robotRadiusM = 0.14,
   }) {
     final safe = grid.inflateObstacles(robotRadiusM: robotRadiusM);
-    final startCell = safe.worldToGrid(start.x, start.z);
-    if (!safe.inBounds(startCell.gx, startCell.gz)) {
+    final rawStartCell = safe.worldToGrid(start.x, start.z);
+    if (!safe.inBounds(rawStartCell.gx, rawStartCell.gz)) {
+      return const [];
+    }
+    final startCell = _nearestWalkableCell(safe, rawStartCell, maxRadius: 3);
+    if (startCell == null) {
       return const [];
     }
     final rawGoalCell = safe.worldToGrid(goal.x, goal.z);
@@ -174,6 +178,7 @@ class const PathPlanner._() {
     int rearLeftMm = 0xFFFF,
     int rearCenterMm = 0xFFFF,
     int rearRightMm = 0xFFFF,
+    bool? leadingSensorHealthy,
     double arrivalToleranceM = 0.12,
   }) {
     final dx = target.x - pose.x;
@@ -207,9 +212,10 @@ class const PathPlanner._() {
       );
     }
 
-    // 進行方向側の近接障害物停止ガード（並進開始前 200mm 以下）
+    // 進行方向側の近接障害物停止ガード（並進開始前 200mm 以下・またはセンサー異常時は fail-closed 停止）
     final leadingDistMm = driveRearFirst ? rearDistanceMm : frontDistanceMm;
-    if (leadingDistMm > 0 && leadingDistMm < 200) {
+    if (leadingSensorHealthy == false ||
+        (leadingDistMm > 0 && leadingDistMm < 200)) {
       return WaypointDriveResult(
         command: MotorCommand.stop,
         arrived: false,
@@ -341,7 +347,8 @@ class const PathPlanner._() {
     for (var i = 1; i <= steps; i++) {
       final t = i / steps;
       final g = safe.worldToGrid(a.x + dx * t, a.z + dz * t);
-      if (safe.cellAt(g.gx, g.gz) == OccupancyGrid.cellOccupied) {
+      if (!safe.inBounds(g.gx, g.gz) ||
+          safe.cellAt(g.gx, g.gz) == OccupancyGrid.cellOccupied) {
         return false;
       }
     }

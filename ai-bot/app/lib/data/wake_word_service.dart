@@ -112,15 +112,24 @@ class WakeWordService() {
   static const _eventChannel = EventChannel('ai_bot/wake_word_events');
 
   Stream<WakeWordHit>? _events;
+  final _listeningStateController = StreamController<bool>.broadcast();
   bool _isListening = false;
 
   bool get isListening => _isListening;
+  Stream<bool> get listeningStateStream => _listeningStateController.stream;
 
   Stream<WakeWordHit> get events {
     return _events ??= _eventChannel
         .receiveBroadcastStream()
         .map((raw) {
           if (raw is! Map<Object?, Object?>) {
+            return null;
+          }
+          if (raw['type'] == 'stopped') {
+            _isListening = false;
+            if (!_listeningStateController.isClosed) {
+              _listeningStateController.add(false);
+            }
             return null;
           }
           final keyword = (raw['keyword'] as String? ?? '').trim();
@@ -186,5 +195,8 @@ class WakeWordService() {
     }
   }
 
-  Future<void> dispose() => stopListening();
+  Future<void> dispose() async {
+    await stopListening();
+    await _listeningStateController.close();
+  }
 }

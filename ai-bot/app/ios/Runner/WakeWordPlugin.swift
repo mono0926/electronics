@@ -1,6 +1,7 @@
 import AVFoundation
 import Flutter
 import Speech
+import UIKit
 
 @objc final class WakeWordPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var eventSink: FlutterEventSink?
@@ -17,6 +18,32 @@ import Speech
   private var listeningEpoch: UInt64 = 0
   private var currentKeywords: [String] = []
   private var currentLocaleId = "ja-JP"
+  private var consecutiveRestartFailures = 0
+  private let maxRestartFailures = 5
+  private var observers: [NSObjectProtocol] = []
+
+  override init() {
+    super.init()
+    let nc = NotificationCenter.default
+    observers.append(
+      nc.addObserver(
+        forName: AVAudioSession.interruptionNotification,
+        object: AVAudioSession.sharedInstance(),
+        queue: nil
+      ) { [weak self] note in
+        self?.handleAudioInterruption(note)
+      }
+    )
+    observers.append(
+      nc.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        self?.handleDidBecomeActive()
+      }
+    )
+  }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = WakeWordPlugin()
@@ -34,8 +61,50 @@ import Speech
   }
 
   deinit {
+    let nc = NotificationCenter.default
+    for obs in observers {
+      nc.removeObserver(obs)
+    }
     queue.sync {
       stopInternal(deactivateSession: false)
+    }
+  }
+
+  private func handleAudioInterruption(_ note: Notification) {
+    guard let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+      let type = AVAudioSession.InterruptionType(rawValue: typeValue)
+    else { return }
+    queue.async { [weak self] in
+      guard let self, self.isListening else { return }
+      switch type {
+      case .began:
+        self.cancelRecognitionTaskOnly()
+      case .ended:
+        self.consecutiveRestartFailures = 0
+        self.scheduleRestart(epoch: self.listeningEpoch, delaySec: 0.4)
+      @unknown default:
+        break
+      }
+    }
+  }
+
+  private func handleDidBecomeActive() {
+    queue.async { [weak self] in
+      guard let self, self.isListening else { return }
+      if self.audioEngine?.isRunning != true {
+        self.consecutiveRestartFailures = 0
+        self.scheduleRestart(epoch: self.listeningEpoch, delaySec: 0.3)
+      }
+    }
+  }
+
+  private func emitStoppedEvent(reason: String) {
+    let payload: [String: String] = [
+      "type": "stopped",
+      "reason": reason,
+    ]
+    DispatchQueue.main.async { [weak self] in
+      self?.eventSink?(payload)
     }
   }
 
@@ -132,8 +201,13 @@ import Speech
     currentLocaleId = localeId
     speechRecognizer = recognizer
     isListening = true
+    consecutiveRestartFailures = 0
 
-    return beginRecognitionSession()
+    if !beginRecognitionSession() {
+      stopInternal(deactivateSession: true)
+      return false
+    }
+    return true
   }
 
   private func beginRecognitionSession() -> Bool {
@@ -210,10 +284,26 @@ import Speech
       }
 
       scheduleRotationTimer(epoch: epoch)
+      consecutiveRestartFailures = 0
       return true
     } catch {
-      stopInternal(deactivateSession: true)
+      cancelRecognitionTaskOnly()
       return false
+    }
+  }
+
+  private func attemptRecoveryOrStop(epoch: UInt64, reason: String) {
+    guard epoch == listeningEpoch, isListening else { return }
+    if beginRecognitionSession() {
+      return
+    }
+    consecutiveRestartFailures += 1
+    if consecutiveRestartFailures <= maxRestartFailures {
+      let backoff = min(8.0, 0.5 * pow(2.0, Double(consecutiveRestartFailures - 1)))
+      scheduleRestart(epoch: listeningEpoch, delaySec: backoff)
+    } else {
+      stopInternal(deactivateSession: true)
+      emitStoppedEvent(reason: reason)
     }
   }
 
@@ -223,21 +313,21 @@ import Speech
     timer.schedule(deadline: .now() + 50.0)
     timer.setEventHandler { [weak self] in
       guard let self, epoch == self.listeningEpoch, self.isListening else { return }
-      _ = self.beginRecognitionSession()
+      self.attemptRecoveryOrStop(epoch: epoch, reason: "rotation_failed")
     }
     timer.resume()
     rotationTimer = timer
   }
 
-  private func scheduleRestart(epoch: UInt64) {
+  private func scheduleRestart(epoch: UInt64, delaySec: Double = 0.4) {
     restartWorkItem?.cancel()
     cancelRecognitionTaskOnly()
     let item = DispatchWorkItem { [weak self] in
       guard let self, epoch == self.listeningEpoch, self.isListening else { return }
-      _ = self.beginRecognitionSession()
+      self.attemptRecoveryOrStop(epoch: epoch, reason: "restart_failed")
     }
     restartWorkItem = item
-    queue.asyncAfter(deadline: .now() + 0.4, execute: item)
+    queue.asyncAfter(deadline: .now() + delaySec, execute: item)
   }
 
   private func cancelRecognitionTaskOnly() {

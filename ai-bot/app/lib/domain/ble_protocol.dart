@@ -23,6 +23,8 @@ class BleProtocol._() {
 
   static const int flag2CliffFrontOk = 1 << 0;
   static const int flag2CliffRearOk = 1 << 1;
+  static const int flag2DegradedSpeed = 1 << 2;
+  static const int flag2TofStaleErr = 1 << 3;
 
   static const int invalidDistanceMm = 0xFFFF;
 
@@ -51,7 +53,10 @@ class BleProtocol._() {
   }
 
   /// ESP32 -> iPhone テレメトリ (8 Bytes, Little Endian) をパースする。
-  static BotTelemetry? decodeTelemetry(List<int> bytes) {
+  static BotTelemetry? decodeTelemetry(
+    List<int> bytes, {
+    DateTime? receivedAt,
+  }) {
     if (bytes.length < 8) {
       return null;
     }
@@ -67,6 +72,7 @@ class BleProtocol._() {
       safetyFlags: safetyFlags,
       safetyFlags2: safetyFlags2,
       uptime100ms: uptime100ms,
+      receivedAt: receivedAt ?? DateTime.now(),
     );
   }
 }
@@ -78,6 +84,7 @@ class const BotTelemetry({
   required final int safetyFlags,
   final int safetyFlags2 = 0,
   required final int uptime100ms,
+  final DateTime? receivedAt,
 }) {
   static const empty = BotTelemetry(
     frontMm: BleProtocol.invalidDistanceMm,
@@ -103,6 +110,23 @@ class const BotTelemetry({
       (safetyFlags2 & BleProtocol.flag2CliffFrontOk) != 0;
   bool get isCliffRearTofAvailable =>
       (safetyFlags2 & BleProtocol.flag2CliffRearOk) != 0;
+  bool get isDegradedSpeed =>
+      (safetyFlags2 & BleProtocol.flag2DegradedSpeed) != 0;
+  bool get hasTofStaleError =>
+      (safetyFlags2 & BleProtocol.flag2TofStaleErr) != 0;
+
+  /// テレメトリが直近 [maxAge] 以内に受信された新鮮なデータかどうかを返す。
+  bool isFresh({
+    DateTime? now,
+    Duration maxAge = const Duration(milliseconds: 800),
+  }) {
+    final ts = receivedAt;
+    if (ts == null) {
+      return false;
+    }
+    final diff = (now ?? DateTime.now()).difference(ts);
+    return !diff.isNegative && diff <= maxAge;
+  }
 
   String get frontDisplay =>
       frontMm == BleProtocol.invalidDistanceMm ? '---' : '${frontMm}mm';
