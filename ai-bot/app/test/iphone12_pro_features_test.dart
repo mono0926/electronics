@@ -44,6 +44,14 @@ void main() {
       expect(nom.visionFps, greaterThan(fair.visionFps));
       expect(fair.visionFps, greaterThan(serious.visionFps));
       expect(serious.visionFps, greaterThan(crit.visionFps));
+      expect(nom.effectiveLiveVideoIntervalSec(spatialActive: false), 2);
+      expect(fair.effectiveLiveVideoIntervalSec(spatialActive: false), 2);
+      expect(serious.effectiveLiveVideoIntervalSec(spatialActive: false), 3);
+      expect(crit.effectiveLiveVideoIntervalSec(spatialActive: false), 4);
+      expect(nom.effectiveLiveVideoIntervalSec(spatialActive: true), 1);
+      expect(fair.effectiveLiveVideoIntervalSec(spatialActive: true), 1);
+      expect(serious.effectiveLiveVideoIntervalSec(spatialActive: true), 2);
+      expect(crit.effectiveLiveVideoIntervalSec(spatialActive: true), 4);
       expect(nom.showThermalPill, isFalse);
       expect(fair.showThermalPill, isFalse);
       expect(serious.showThermalPill, isTrue);
@@ -713,6 +721,138 @@ void main() {
           envB.container.read(robotControllerProvider).liveConnected,
           isTrue,
         );
+      },
+    );
+
+    test(
+      'auto-disconnects idle Live session, extends on speech, '
+      'keeps spatial alive',
+      () async {
+        final binding = TestWidgetsFlutterBinding.ensureInitialized();
+        installChannelMocks(binding);
+
+        Future<
+          ({
+            ProviderContainer container,
+            _FakeThermalMonitorService thermal,
+            _FakeDualCameraService cam,
+            _FakeArkitSpatialService spatial,
+            _FakeLiveAudioService audio,
+            _FakeGeminiLiveService live,
+          })
+        >
+        createController({bool spatialSupported = false}) async {
+          final fakeHaptics = _FakeHapticsService();
+          final fakeThermal = _FakeThermalMonitorService();
+          final fakeCam = _FakeDualCameraService();
+          final fakeSpatial = _FakeArkitSpatialService(
+            supported: spatialSupported,
+          );
+          final fakeAudio = _FakeLiveAudioService();
+          final fakeLive = _FakeGeminiLiveService();
+          final memRepo = MemoryRepository(InMemoryKeyValueStore());
+
+          final container = ProviderContainer(
+            overrides: [
+              hapticsServiceProvider.overrideWithValue(fakeHaptics),
+              thermalMonitorServiceProvider.overrideWithValue(fakeThermal),
+              dualCameraServiceProvider.overrideWithValue(fakeCam),
+              arkitSpatialServiceProvider.overrideWithValue(fakeSpatial),
+              liveAudioServiceProvider.overrideWithValue(fakeAudio),
+              geminiLiveServiceProvider.overrideWithValue(fakeLive),
+              memoryRepositoryProvider.overrideWithValue(memRepo),
+              liveIdleTimeoutProvider.overrideWithValue(
+                const Duration(milliseconds: 120),
+              ),
+            ],
+          )..read(robotControllerProvider);
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+          await container
+              .read(robotControllerProvider.notifier)
+              .updateSettings(
+                container
+                    .read(robotControllerProvider)
+                    .settings
+                    .copyWith(apiKey: 'dummy'),
+              );
+          return (
+            container: container,
+            thermal: fakeThermal,
+            cam: fakeCam,
+            spatial: fakeSpatial,
+            audio: fakeAudio,
+            live: fakeLive,
+          );
+        }
+
+        // 1) 通常 Live 接続後、発話なし放置で自動切断され省エネ待機バナーが出る
+        final env1 = await createController();
+        addTearDown(() async {
+          await env1.thermal.dispose();
+          await env1.cam.dispose();
+          await env1.spatial.dispose();
+          await env1.audio.dispose();
+          await env1.live.dispose();
+          env1.container.dispose();
+        });
+        final ctrl1 = env1.container.read(robotControllerProvider.notifier);
+        expect(await ctrl1.startLiveSession(), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(
+          env1.container.read(robotControllerProvider).liveConnected,
+          isTrue,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 130));
+        final idleState = env1.container.read(robotControllerProvider);
+        expect(idleState.liveConnected, isFalse);
+        expect(idleState.statusBanner, contains('省エネ待機に戻りました'));
+
+        // 2) ユーザー発話があればタイマー延長され、直後には切れない
+        final env2 = await createController();
+        addTearDown(() async {
+          await env2.thermal.dispose();
+          await env2.cam.dispose();
+          await env2.spatial.dispose();
+          await env2.audio.dispose();
+          await env2.live.dispose();
+          env2.container.dispose();
+        });
+        final ctrl2 = env2.container.read(robotControllerProvider.notifier);
+        expect(await ctrl2.startLiveSession(), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+        env2.live.emitEvent(
+          const GeminiLiveServerEvent(inputTranscription: 'おはよう'),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(
+          env2.container.read(robotControllerProvider).liveConnected,
+          isTrue,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(
+          env2.container.read(robotControllerProvider).liveConnected,
+          isFalse,
+        );
+
+        // 3) 空間探索中は無会話でもタイマー満了時に切断されず再アームされる
+        final env3 = await createController(spatialSupported: true);
+        addTearDown(() async {
+          await env3.thermal.dispose();
+          await env3.cam.dispose();
+          await env3.spatial.dispose();
+          await env3.audio.dispose();
+          await env3.live.dispose();
+          env3.container.dispose();
+        });
+        final ctrl3 = env3.container.read(robotControllerProvider.notifier);
+        expect(await ctrl3.startLiveSession(), isTrue);
+        expect(await ctrl3.startSpatialExploration(autoTurn180: false), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 170));
+        expect(
+          env3.container.read(robotControllerProvider).liveConnected,
+          isTrue,
+        );
+        await ctrl3.stopSpatialExploration();
       },
     );
   });

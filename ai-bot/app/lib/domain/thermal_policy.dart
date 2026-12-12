@@ -13,6 +13,7 @@ class const ThermalAdaptationProfile({
   required final double spatialEventIntervalSec,
   required final double spatialGridIntervalSec,
   required final int liveVideoIntervalSec,
+  required final int liveSpatialVideoIntervalSec,
   required final int liveJpegMaxWidth,
   required final double liveJpegQuality,
   required final bool forceSingleCamera,
@@ -20,6 +21,9 @@ class const ThermalAdaptationProfile({
   required final bool showThermalPill,
 }) {
   double get visionMinIntervalSec => 1.0 / visionFps;
+
+  int effectiveLiveVideoIntervalSec({required bool spatialActive}) =>
+      spatialActive ? liveSpatialVideoIntervalSec : liveVideoIntervalSec;
 }
 
 /// 3D プリント筐体内の連続稼働を想定したサーマル自動適応ポリシー。
@@ -38,7 +42,8 @@ class const ThermalPolicy._() {
           visionFps: 15,
           spatialEventIntervalSec: 0.12,
           spatialGridIntervalSec: 0.45,
-          liveVideoIntervalSec: 1,
+          liveVideoIntervalSec: 2,
+          liveSpatialVideoIntervalSec: 1,
           liveJpegMaxWidth: 768,
           liveJpegQuality: 0.70,
           forceSingleCamera: false,
@@ -50,7 +55,8 @@ class const ThermalPolicy._() {
           visionFps: 10,
           spatialEventIntervalSec: 0.16,
           spatialGridIntervalSec: 0.60,
-          liveVideoIntervalSec: 1,
+          liveVideoIntervalSec: 2,
+          liveSpatialVideoIntervalSec: 1,
           liveJpegMaxWidth: 640,
           liveJpegQuality: 0.65,
           forceSingleCamera: false,
@@ -62,7 +68,8 @@ class const ThermalPolicy._() {
           visionFps: 4,
           spatialEventIntervalSec: 0.25,
           spatialGridIntervalSec: 0.90,
-          liveVideoIntervalSec: 2,
+          liveVideoIntervalSec: 3,
+          liveSpatialVideoIntervalSec: 2,
           liveJpegMaxWidth: 480,
           liveJpegQuality: 0.55,
           forceSingleCamera: false,
@@ -75,6 +82,7 @@ class const ThermalPolicy._() {
           spatialEventIntervalSec: 0.50,
           spatialGridIntervalSec: 1.50,
           liveVideoIntervalSec: 4,
+          liveSpatialVideoIntervalSec: 4,
           liveJpegMaxWidth: 384,
           liveJpegQuality: 0.45,
           forceSingleCamera: true,

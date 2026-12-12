@@ -75,6 +75,10 @@ final petLiveIdleTimeoutProvider = Provider<Duration>(
   (ref) => const Duration(seconds: 60),
 );
 
+final liveIdleTimeoutProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 180),
+);
+
 final robotControllerProvider = NotifierProvider<RobotController, RobotUiState>(
   RobotController.new,
 );
@@ -133,6 +137,7 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Timer? _petResetTimer;
   Timer? _petLiveIdleTimer;
+  Timer? _liveIdleTimer;
   Timer? _smileResetTimer;
   Timer? _idleTimer;
   DateTime _lastActivityAt = DateTime.now();
@@ -264,6 +269,7 @@ class RobotController() extends Notifier<RobotUiState> {
         _petTriggeredLive = false;
         _petLiveIdleTimer?.cancel();
         _petLiveIdleTimer = null;
+        _cancelLiveIdleTimer();
       } else {
         _connectedLivePersona ??= state.settings.faceStyle.persona;
       }
@@ -564,6 +570,7 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> emergencyStop() async {
     unawaited(_haptics.play(PetHapticPattern.shiver));
+    _cancelLiveIdleTimer();
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     await sendMotor(0, 0, emergencyStop: true);
@@ -705,6 +712,7 @@ class RobotController() extends Notifier<RobotUiState> {
       if (_petTriggeredLive) {
         _armPetLiveIdleTimer();
       }
+      _armLiveIdleTimer();
       if (_lastPetCueSentAt == null ||
           now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4)) {
         _lastPetCueSentAt = now;
@@ -728,6 +736,38 @@ class RobotController() extends Notifier<RobotUiState> {
         unawaited(stopLiveSession());
       }
     });
+  }
+
+  void _armLiveIdleTimer() {
+    _liveIdleTimer?.cancel();
+    _liveIdleTimer = Timer(ref.read(liveIdleTimeoutProvider), () {
+      unawaited(_disconnectLiveForIdle());
+    });
+  }
+
+  void _cancelLiveIdleTimer() {
+    _liveIdleTimer?.cancel();
+    _liveIdleTimer = null;
+  }
+
+  Future<void> _disconnectLiveForIdle() async {
+    if (!ref.mounted || !_live.isConnected || !_wantsLiveSession) {
+      return;
+    }
+    if (state.spatial.isActive || _isDrainingQueue || _isNavigating) {
+      _armLiveIdleTimer();
+      return;
+    }
+    await stopLiveSession();
+    await Future<void>.delayed(Duration.zero);
+    if (ref.mounted &&
+        !state.liveConnected &&
+        !_wantsLiveSession &&
+        !_isStartingLive) {
+      state = state.copyWith(
+        statusBanner: 'しばらく会話がなかったため省エネ待機に戻りました',
+      );
+    }
   }
 
   Future<void> _startPetTriggeredLiveSession(String cue) async {
@@ -1074,6 +1114,7 @@ class RobotController() extends Notifier<RobotUiState> {
       });
 
       _restartLiveVideoTimer();
+      _armLiveIdleTimer();
       return true;
     } finally {
       _isStartingLive = false;
@@ -1087,8 +1128,11 @@ class RobotController() extends Notifier<RobotUiState> {
       return;
     }
     final profile = ThermalPolicy.forLevel(state.thermalLevel);
+    final intervalSec = profile.effectiveLiveVideoIntervalSec(
+      spatialActive: state.spatial.isActive,
+    );
     _videoFrameTimer = Timer.periodic(
-      Duration(seconds: profile.liveVideoIntervalSec),
+      Duration(seconds: intervalSec),
       (_) async {
         if (!ref.mounted || !_live.isConnected) {
           return;
@@ -1124,6 +1168,7 @@ class RobotController() extends Notifier<RobotUiState> {
     _petTriggeredLive = false;
     _petLiveIdleTimer?.cancel();
     _petLiveIdleTimer = null;
+    _cancelLiveIdleTimer();
     _liveConnectionHadError = false;
     _connectedLivePersona = null;
     _pendingResumptionHandle = null;
@@ -1148,11 +1193,20 @@ class RobotController() extends Notifier<RobotUiState> {
       unawaited(_audio.playPcm24k(chunk));
     }
 
+    var hasConversationActivity =
+        event.audioChunks.isNotEmpty ||
+        event.turnComplete ||
+        event.toolCalls.isNotEmpty;
+
     if (event.inputTranscription != null) {
-      if (_petTriggeredLive && event.inputTranscription!.trim().isNotEmpty) {
+      final hasUserText = event.inputTranscription!.trim().isNotEmpty;
+      if (_petTriggeredLive && hasUserText) {
         _petTriggeredLive = false;
         _petLiveIdleTimer?.cancel();
         _petLiveIdleTimer = null;
+      }
+      if (hasUserText) {
+        hasConversationActivity = true;
       }
       _pendingUserTranscript.write(event.inputTranscription);
       state = state.copyWith(userTranscript: _pendingUserTranscript.toString());
@@ -1160,6 +1214,10 @@ class RobotController() extends Notifier<RobotUiState> {
     if (event.outputTranscription != null) {
       _pendingAiTranscript.write(event.outputTranscription);
       state = state.copyWith(aiTranscript: _pendingAiTranscript.toString());
+    }
+
+    if (hasConversationActivity && _live.isConnected && _wantsLiveSession) {
+      _armLiveIdleTimer();
     }
 
     if (event.turnComplete && !event.interrupted) {
@@ -1824,6 +1882,7 @@ class RobotController() extends Notifier<RobotUiState> {
               ? 'ARKit LiDAR 空間探索モード稼働中'
               : 'ARKit 空間探索モード稼働中',
         );
+        _restartLiveVideoTimer();
         if (autoTurn180) {
           unawaited(_enqueueActions([const _TurnAction(180)]));
         }
@@ -1857,6 +1916,7 @@ class RobotController() extends Notifier<RobotUiState> {
           ),
           statusBanner: 'デモ空間探索モード稼働中（マップタップで自律移動テスト可）',
         );
+        _restartLiveVideoTimer();
         return true;
       }
 
@@ -1896,6 +1956,7 @@ class RobotController() extends Notifier<RobotUiState> {
           ? _connectedBanner(state.settings)
           : _defaultBanner(state.settings),
     );
+    _restartLiveVideoTimer();
     if (wasActive && !wasDemoSim && !kIsWeb) {
       await _spatial.stop();
       await _startCameraIfPermitted(state.settings);
@@ -2168,6 +2229,7 @@ class RobotController() extends Notifier<RobotUiState> {
     _turnTimeoutTimer?.cancel();
     _petResetTimer?.cancel();
     _petLiveIdleTimer?.cancel();
+    _cancelLiveIdleTimer();
     _smileResetTimer?.cancel();
     _idleTimer?.cancel();
     unawaited(_bleStatusSub?.cancel());

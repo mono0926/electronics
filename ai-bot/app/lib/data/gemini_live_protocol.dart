@@ -24,6 +24,9 @@ class const GeminiLiveServerEvent({
 
 /// Gemini Live API (`BidiGenerateContent`) 用 WebSocket JSON プロトコル。
 class const GeminiLiveProtocol._() {
+  static const int defaultCompressionTriggerTokens = 25000;
+  static const int defaultCompressionTargetTokens = 8000;
+
   static Uri buildWebSocketUri({
     String apiKey = '',
     String ephemeralToken = '',
@@ -50,6 +53,8 @@ class const GeminiLiveProtocol._() {
     String? memoryPromptBlock,
     String? resumptionHandle,
     FaceStyle faceStyle = FaceStyle.catRive,
+    int compressionTriggerTokens = defaultCompressionTriggerTokens,
+    int compressionTargetTokens = defaultCompressionTargetTokens,
   }) {
     final normalizedModel = modelName.startsWith('models/')
         ? modelName
@@ -112,7 +117,8 @@ class const GeminiLiveProtocol._() {
           ],
         },
         'contextWindowCompression': {
-          'slidingWindow': <String, dynamic>{},
+          'triggerTokens': '$compressionTriggerTokens',
+          'slidingWindow': {'targetTokens': '$compressionTargetTokens'},
         },
         'sessionResumption': sessionResumption,
         'inputAudioTranscription': <String, dynamic>{},

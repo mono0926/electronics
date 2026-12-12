@@ -91,7 +91,20 @@ void main() {
           expect(instr, contains('return_home'));
         }
 
-        expect(setup['contextWindowCompression'], isA<Map<String, dynamic>>());
+        expect(setup['contextWindowCompression'], {
+          'triggerTokens': '25000',
+          'slidingWindow': {'targetTokens': '8000'},
+        });
+        final customSetup =
+            GeminiLiveProtocol.buildSetupMessage(
+                  compressionTriggerTokens: 16000,
+                  compressionTargetTokens: 6000,
+                )['setup']
+                as Map<String, dynamic>;
+        expect(customSetup['contextWindowCompression'], {
+          'triggerTokens': '16000',
+          'slidingWindow': {'targetTokens': '6000'},
+        });
         expect(
           (setup['sessionResumption'] as Map<String, dynamic>)['handle'],
           'resume_tok_999',
