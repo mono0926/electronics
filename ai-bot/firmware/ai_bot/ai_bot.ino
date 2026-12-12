@@ -4,7 +4,9 @@
  * ハードウェア構成:
  *   - MCU: ESP32-DevKitC-32E
  *   - Motor Driver: TB6612FNG (左=A, 右=B)
- *   - ToF Sensor x2: VL53L0X (前: XSHUT GPIO16 -> 0x30, 後: XSHUT GPIO17 -> 0x31)
+ *   - ToF Sensor x4: VL53L0X
+ *       水平前: XSHUT GPIO16 -> 0x30 / 水平後: XSHUT GPIO17 -> 0x31
+ *       下向き前: XSHUT GPIO23 -> 0x32 / 下向き後: XSHUT GPIO4 -> 0x33 (玄関段差防止)
  *
  * 必要な Arduino ライブラリ:
  *   - ESP32 Arduino Core (標準 BLEDevice.h / Wire.h 含む, Core 2.x / 3.x 両対応)
@@ -36,17 +38,21 @@ constexpr int PIN_PWMB = 32;
 constexpr int PIN_STBY = 33;
 
 // I2C & VL53L0X XSHUT
-constexpr int PIN_I2C_SDA    = 21;
-constexpr int PIN_I2C_SCL    = 22;
-constexpr int PIN_XSHUT_FRONT = 16; // 画面側 (前面) -> 0x30
-constexpr int PIN_XSHUT_REAR  = 17; // 背面カメラ側 (後面) -> 0x31
+constexpr int PIN_I2C_SDA             = 21;
+constexpr int PIN_I2C_SCL             = 22;
+constexpr int PIN_XSHUT_FRONT         = 16; // 画面側・水平 (前面) -> 0x30
+constexpr int PIN_XSHUT_REAR          = 17; // 背面カメラ側・水平 (後面) -> 0x31
+constexpr int PIN_XSHUT_CLIFF_FRONT   = 23; // 玄関段差防止・下向き (前) -> 0x32
+constexpr int PIN_XSHUT_CLIFF_REAR    = 4;  // 玄関段差防止・下向き (後) -> 0x33
 
 // ステータス LED
 constexpr int PIN_STATUS_LED = 18;
 
 // VL53L0X リマップ後 I2C アドレス
-constexpr uint8_t ADDR_VL53_FRONT = 0x30;
-constexpr uint8_t ADDR_VL53_REAR  = 0x31;
+constexpr uint8_t ADDR_VL53_FRONT       = 0x30;
+constexpr uint8_t ADDR_VL53_REAR        = 0x31;
+constexpr uint8_t ADDR_VL53_CLIFF_FRONT = 0x32;
+constexpr uint8_t ADDR_VL53_CLIFF_REAR  = 0x33;
 
 // ============================================================================
 // BLE GATT UUID 定義 (ai-bot/docs/architecture.md と完全一致)
@@ -93,15 +99,22 @@ constexpr int      RAMP_MAX_STEP        = 10;   // 1周期あたりの最大変�
 constexpr uint32_t TOF_READ_INTERVAL_MS = 50;   // ToF 読取周期 (20Hz)
 constexpr uint32_t TELEM_INTERVAL_MS    = 100;  // Notify 周期 (10Hz)
 constexpr uint16_t OBSTACLE_STOP_MM     = 150;  // 衝突ガード距離 (mm)
+constexpr uint16_t CLIFF_STOP_MM        = 90;   // 玄関段差ガード距離 (mm: 平坦床~40mm)
 constexpr uint16_t TOF_INVALID_MM       = 0xFFFF;
 
-// テレメトリ safety_flags ビット定義
+// テレメトリ safety_flags (Byte 4) ビット定義
 constexpr uint8_t FLAG_FRONT_BLOCKED = (1 << 0);
 constexpr uint8_t FLAG_REAR_BLOCKED  = (1 << 1);
 constexpr uint8_t FLAG_WATCHDOG_STOP = (1 << 2);
 constexpr uint8_t FLAG_ESTOP_ACTIVE  = (1 << 3);
 constexpr uint8_t FLAG_FRONT_TOF_OK  = (1 << 4);
 constexpr uint8_t FLAG_REAR_TOF_OK   = (1 << 5);
+constexpr uint8_t FLAG_CLIFF_FRONT   = (1 << 6);
+constexpr uint8_t FLAG_CLIFF_REAR    = (1 << 7);
+
+// テレメトリ safety_flags2 (Byte 5) ビット定義
+constexpr uint8_t FLAG2_CLIFF_FRONT_OK = (1 << 0);
+constexpr uint8_t FLAG2_CLIFF_REAR_OK  = (1 << 1);
 
 // コマンド flags ビット定義
 constexpr uint8_t CMD_FLAG_ESTOP       = (1 << 0);
@@ -112,11 +125,17 @@ constexpr uint8_t CMD_FLAG_BYPASS_TOF  = (1 << 1);
 // ============================================================================
 Adafruit_VL53L0X loxFront;
 Adafruit_VL53L0X loxRear;
-bool frontTofAvailable = false;
-bool rearTofAvailable  = false;
+Adafruit_VL53L0X loxCliffFront;
+Adafruit_VL53L0X loxCliffRear;
+bool frontTofAvailable      = false;
+bool rearTofAvailable       = false;
+bool cliffFrontAvailable    = false;
+bool cliffRearAvailable     = false;
 
-uint16_t frontDistMm = TOF_INVALID_MM;
-uint16_t rearDistMm  = TOF_INVALID_MM;
+uint16_t frontDistMm      = TOF_INVALID_MM;
+uint16_t rearDistMm       = TOF_INVALID_MM;
+uint16_t cliffFrontDistMm = TOF_INVALID_MM;
+uint16_t cliffRearDistMm  = TOF_INVALID_MM;
 
 volatile int8_t  targetLeftPct  = 0;
 volatile int8_t  targetRightPct = 0;
@@ -128,7 +147,8 @@ volatile bool    estopRequested = false;
 int currentLeftPct  = 0;
 int currentRightPct = 0;
 
-uint8_t safetyFlags = 0;
+uint8_t safetyFlags  = 0;
+uint8_t safetyFlags2 = 0;
 
 // BLE コールバック (Core 0) と loop() (Core 1) 間の同期用
 portMUX_TYPE cmdMux = portMUX_INITIALIZER_UNLOCKED;
@@ -239,18 +259,22 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
 };
 
 // ============================================================================
-// ToF センサー (VL53L0X × 2) 初期化＆読取
+// ToF センサー (VL53L0X × 4: 水平前後 + 下向き前後) 初期化＆読取
 // ============================================================================
 void initToFSensors() {
   pinMode(PIN_XSHUT_FRONT, OUTPUT);
   pinMode(PIN_XSHUT_REAR, OUTPUT);
+  pinMode(PIN_XSHUT_CLIFF_FRONT, OUTPUT);
+  pinMode(PIN_XSHUT_CLIFF_REAR, OUTPUT);
 
-  // 一旦両方シャットダウン
+  // 一旦 4 つすべてシャットダウン
   digitalWrite(PIN_XSHUT_FRONT, LOW);
   digitalWrite(PIN_XSHUT_REAR, LOW);
+  digitalWrite(PIN_XSHUT_CLIFF_FRONT, LOW);
+  digitalWrite(PIN_XSHUT_CLIFF_REAR, LOW);
   delay(20);
 
-  // Front を先に起動し 0x30 へリマップ
+  // 1) Front 水平を先に起動し 0x30 へリマップ
   digitalWrite(PIN_XSHUT_FRONT, HIGH);
   delay(20);
   if (loxFront.begin(ADDR_VL53_FRONT, false, &Wire)) {
@@ -261,7 +285,7 @@ void initToFSensors() {
     Serial.println("[ToF] Front VL53L0X NOT FOUND (continuing gracefully)");
   }
 
-  // Rear を起動し 0x31 へリマップ
+  // 2) Rear 水平を起動し 0x31 へリマップ
   digitalWrite(PIN_XSHUT_REAR, HIGH);
   delay(20);
   if (loxRear.begin(ADDR_VL53_REAR, false, &Wire)) {
@@ -270,6 +294,28 @@ void initToFSensors() {
     Serial.println("[ToF] Rear VL53L0X OK (0x31)");
   } else {
     Serial.println("[ToF] Rear VL53L0X NOT FOUND (continuing gracefully)");
+  }
+
+  // 3) Cliff Front (前下向き) を起動し 0x32 へリマップ
+  digitalWrite(PIN_XSHUT_CLIFF_FRONT, HIGH);
+  delay(20);
+  if (loxCliffFront.begin(ADDR_VL53_CLIFF_FRONT, false, &Wire)) {
+    cliffFrontAvailable = true;
+    loxCliffFront.startRangeContinuous();
+    Serial.println("[ToF] CliffFront VL53L0X OK (0x32)");
+  } else {
+    Serial.println("[ToF] CliffFront VL53L0X NOT FOUND (continuing gracefully)");
+  }
+
+  // 4) Cliff Rear (後下向き) を起動し 0x33 へリマップ
+  digitalWrite(PIN_XSHUT_CLIFF_REAR, HIGH);
+  delay(20);
+  if (loxCliffRear.begin(ADDR_VL53_CLIFF_REAR, false, &Wire)) {
+    cliffRearAvailable = true;
+    loxCliffRear.startRangeContinuous();
+    Serial.println("[ToF] CliffRear VL53L0X OK (0x33)");
+  } else {
+    Serial.println("[ToF] CliffRear VL53L0X NOT FOUND (continuing gracefully)");
   }
 }
 
@@ -303,6 +349,24 @@ void updateToFSensors() {
     }
   } else {
     rearDistMm = TOF_INVALID_MM;
+  }
+
+  if (cliffFrontAvailable) {
+    uint16_t d = TOF_INVALID_MM;
+    if (readSingleToF(loxCliffFront, d)) {
+      cliffFrontDistMm = d;
+    }
+  } else {
+    cliffFrontDistMm = TOF_INVALID_MM;
+  }
+
+  if (cliffRearAvailable) {
+    uint16_t d = TOF_INVALID_MM;
+    if (readSingleToF(loxCliffRear, d)) {
+      cliffRearDistMm = d;
+    }
+  } else {
+    cliffRearDistMm = TOF_INVALID_MM;
   }
 }
 
@@ -342,9 +406,12 @@ void handleSerialCommands() {
         Serial.println("[TEST] STOP");
         break;
       case 't': // ToF & 状態表示
-        Serial.printf("[STATUS] BLE=%d Front=%umm Rear=%umm L=%d R=%d Flags=0x%02X\n",
-                      bleConnected ? 1 : 0, frontDistMm, rearDistMm,
-                      currentLeftPct, currentRightPct, safetyFlags);
+        Serial.printf(
+            "[STATUS] BLE=%d Front=%umm Rear=%umm CliffF=%umm CliffR=%umm "
+            "L=%d R=%d Flags=0x%02X Flags2=0x%02X\n",
+            bleConnected ? 1 : 0, frontDistMm, rearDistMm,
+            cliffFrontDistMm, cliffRearDistMm,
+            currentLeftPct, currentRightPct, safetyFlags, safetyFlags2);
         break;
       default:
         break;
@@ -436,9 +503,12 @@ void loop() {
     const bool     snapTestAct   = serialTestActive;
     portEXIT_CRITICAL(&cmdMux);
 
-    uint8_t flags = 0;
-    if (frontTofAvailable) flags |= FLAG_FRONT_TOF_OK;
-    if (rearTofAvailable)  flags |= FLAG_REAR_TOF_OK;
+    uint8_t flags  = 0;
+    uint8_t flags2 = 0;
+    if (frontTofAvailable)      flags  |= FLAG_FRONT_TOF_OK;
+    if (rearTofAvailable)       flags  |= FLAG_REAR_TOF_OK;
+    if (cliffFrontAvailable)    flags2 |= FLAG2_CLIFF_FRONT_OK;
+    if (cliffRearAvailable)     flags2 |= FLAG2_CLIFF_REAR_OK;
 
     int effTargetL = 0;
     int effTargetR = 0;
@@ -478,10 +548,40 @@ void loop() {
       }
     }
 
-    safetyFlags = flags;
+    // 玄関段差（崖）ガード：BYPASS_TOF でも絶対にバイパス不可・即ゼロ停止
+    const bool cliffFrontTriggered =
+        cliffFrontAvailable && (cliffFrontDistMm > CLIFF_STOP_MM);
+    const bool cliffRearTriggered =
+        cliffRearAvailable && (cliffRearDistMm > CLIFF_STOP_MM);
+    bool cliffStoppedNow = false;
+    if (cliffFrontTriggered) {
+      flags |= FLAG_CLIFF_FRONT;
+      if (linearSum > 0) {
+        effTargetL = 0;
+        effTargetR = 0;
+        cliffStoppedNow = true;
+      }
+    }
+    if (cliffRearTriggered) {
+      flags |= FLAG_CLIFF_REAR;
+      if (linearSum < 0) {
+        effTargetL = 0;
+        effTargetR = 0;
+        cliffStoppedNow = true;
+      }
+    }
+
+    safetyFlags  = flags;
+    safetyFlags2 = flags2;
 
     if ((flags & FLAG_ESTOP_ACTIVE) != 0) {
       hardStopMotors();
+    } else if (cliffStoppedNow) {
+      currentLeftPct  = 0;
+      currentRightPct = 0;
+      digitalWrite(PIN_STBY, LOW);
+      applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, 0);
+      applyMotorChannel(PIN_BIN1, PIN_BIN2, PIN_PWMB, LEDC_CH_RIGHT, 0);
     } else {
       currentLeftPct  = stepToward(currentLeftPct, effTargetL, RAMP_MAX_STEP);
       currentRightPct = stepToward(currentRightPct, effTargetR, RAMP_MAX_STEP);
@@ -507,7 +607,7 @@ void loop() {
     packet[2] = static_cast<uint8_t>(rearDistMm & 0xFF);
     packet[3] = static_cast<uint8_t>((rearDistMm >> 8) & 0xFF);
     packet[4] = safetyFlags;
-    packet[5] = 0x00;
+    packet[5] = safetyFlags2;
     packet[6] = static_cast<uint8_t>(uptime100ms & 0xFF);
     packet[7] = static_cast<uint8_t>((uptime100ms >> 8) & 0xFF);
     pTelemetryChar->setValue(packet, sizeof(packet));
@@ -515,7 +615,8 @@ void loop() {
   }
 
   // 4. ステータス LED 更新
-  if (safetyFlags & (FLAG_FRONT_BLOCKED | FLAG_REAR_BLOCKED | FLAG_ESTOP_ACTIVE)) {
+  if (safetyFlags & (FLAG_FRONT_BLOCKED | FLAG_REAR_BLOCKED | FLAG_ESTOP_ACTIVE |
+                     FLAG_CLIFF_FRONT | FLAG_CLIFF_REAR)) {
     digitalWrite(PIN_STATUS_LED, ((now / 120) % 2) == 0 ? HIGH : LOW);
   } else if (bleConnected) {
     digitalWrite(PIN_STATUS_LED, HIGH);

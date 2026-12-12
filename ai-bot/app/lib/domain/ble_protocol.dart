@@ -18,6 +18,11 @@ class BleProtocol._() {
   static const int flagEstopActive = 1 << 3;
   static const int flagFrontTofOk = 1 << 4;
   static const int flagRearTofOk = 1 << 5;
+  static const int flagCliffFront = 1 << 6;
+  static const int flagCliffRear = 1 << 7;
+
+  static const int flag2CliffFrontOk = 1 << 0;
+  static const int flag2CliffRearOk = 1 << 1;
 
   static const int invalidDistanceMm = 0xFFFF;
 
@@ -54,11 +59,13 @@ class BleProtocol._() {
     final frontMm = data.getUint16(0, Endian.little);
     final rearMm = data.getUint16(2, Endian.little);
     final safetyFlags = data.getUint8(4);
+    final safetyFlags2 = data.getUint8(5);
     final uptime100ms = data.getUint16(6, Endian.little);
     return BotTelemetry(
       frontMm: frontMm,
       rearMm: rearMm,
       safetyFlags: safetyFlags,
+      safetyFlags2: safetyFlags2,
       uptime100ms: uptime100ms,
     );
   }
@@ -69,6 +76,7 @@ class const BotTelemetry({
   required final int frontMm,
   required final int rearMm,
   required final int safetyFlags,
+  final int safetyFlags2 = 0,
   required final int uptime100ms,
 }) {
   static const empty = BotTelemetry(
@@ -80,12 +88,21 @@ class const BotTelemetry({
 
   bool get isFrontBlocked => (safetyFlags & BleProtocol.flagFrontBlocked) != 0;
   bool get isRearBlocked => (safetyFlags & BleProtocol.flagRearBlocked) != 0;
+  bool get isCliffFrontBlocked =>
+      (safetyFlags & BleProtocol.flagCliffFront) != 0;
+  bool get isCliffRearBlocked =>
+      (safetyFlags & BleProtocol.flagCliffRear) != 0;
+  bool get isCliffBlocked => isCliffFrontBlocked || isCliffRearBlocked;
   bool get isWatchdogStopped =>
       (safetyFlags & BleProtocol.flagWatchdogStop) != 0;
   bool get isEstopActive => (safetyFlags & BleProtocol.flagEstopActive) != 0;
   bool get isFrontTofAvailable =>
       (safetyFlags & BleProtocol.flagFrontTofOk) != 0;
   bool get isRearTofAvailable => (safetyFlags & BleProtocol.flagRearTofOk) != 0;
+  bool get isCliffFrontTofAvailable =>
+      (safetyFlags2 & BleProtocol.flag2CliffFrontOk) != 0;
+  bool get isCliffRearTofAvailable =>
+      (safetyFlags2 & BleProtocol.flag2CliffRearOk) != 0;
 
   String get frontDisplay =>
       frontMm == BleProtocol.invalidDistanceMm ? '---' : '${frontMm}mm';

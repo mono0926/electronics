@@ -7,12 +7,15 @@ import math
 import os
 import tempfile
 import unittest
-from build123d import Align, Box, Cylinder, Plane, Pos, Rot
+from build123d import Align, Box, Cone, Cylinder, Plane, Pos, Rot
 
 from ai_bot_chassis import (
     BASE_H,
     CASTER_H,
     CHASSIS_DIA,
+    CLIFF_TOF_X,
+    CLIFF_TOF_Y,
+    CLIFF_TOF_Z,
     CRADLE_TILT_ORIGIN,
     FLOOR_T,
     GROUND_DROP,
@@ -121,6 +124,29 @@ class TestAiBotChassis(unittest.TestCase):
             Plane.XY.location * Rot(X=180) * Plane(origin=(0, 0, -(BASE_H + TOP_H))).location
         )
         self.assertLess(_intersect_vol(bottom, top_assembled), 1.0, "Top cover lip collides")
+
+        # 4b. 前後下向き VL53L0X 基板モック (13.3×10.5×2.5mm) と 25°光学FoV錐体が無干渉で収まる
+        for sy in (1.0, -1.0):
+            cy = sy * CLIFF_TOF_Y
+            cliff_pcb = Box(
+                13.3, 10.5, 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            ).translate((CLIFF_TOF_X, cy, CLIFF_TOF_Z + 0.1))
+            self.assertLess(
+                _intersect_vol(bottom, cliff_pcb),
+                0.1,
+                f"Cliff ToF PCB sy={sy} collides with bottom chassis",
+            )
+            fov_cone = Cone(
+                bottom_radius=6.4,
+                top_radius=1.0,
+                height=CLIFF_TOF_Z,
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+            ).translate((CLIFF_TOF_X, cy, 0.0))
+            self.assertLess(
+                _intersect_vol(bottom, fov_cone),
+                0.1,
+                f"Cliff ToF 25-deg FoV cone sy={sy} occluded by bottom chassis",
+            )
 
         # 5. iPhone 11 モック (150.9x8.3x75.7mm) がクレードル内に無干渉で収まる
         iphone_mock = Box(

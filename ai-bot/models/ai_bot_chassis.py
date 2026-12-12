@@ -24,6 +24,8 @@ AI Bot — iPhone 11 / iPhone 12 Pro × 2WD Round Chassis (build123d Parametric 
       3) MERCURY TT ギヤードモーター (118271) の実測準拠マウント（上下17.5mmピッチ M3長穴＋位置決めボス逃げ）。
       4) 上部カバー内縁嵌合リップ（PETGクリアランス 0.35mm）のホイールハウス・ボス干渉逃がし。
       5) iPhone 11 クレードル下部の 45° 補強ガセット＋45° 面取り放熱窓。
+      6) 玄関段差防止・下向き VL53L0X ホルダ×2（前: +70mm / 後: -70mm, X=+28mm, Z=24mm受光面で床距離40mm）。
+         底面 Z=0 完全フラット・45°セルフサポート絞り込み棚によりサポート完全不要を維持。
     - 詳細は同ディレクトリの README.md を参照。
 
 推奨フィラメント:
@@ -42,13 +44,13 @@ AI Bot — iPhone 11 / iPhone 12 Pro × 2WD Round Chassis (build123d Parametric 
         ・cradle : ツリーサポート (自動 / tree(auto)) ※ 上部フック等の最小限部分のみ
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Bambu PETG HF）:
-    - ai_bot_bottom.step: 印刷時間 約4時間39分（開始準備込 / 純造形 約4時間32分）、フィラメント使用量 213.81g（270層 / サポートなし）
+    - ai_bot_bottom.step: 印刷時間 約4時間57分（開始準備込 / 純造形 約4時間49分）、フィラメント使用量 215.71g（70.06m / 270層 / サポートなし）
     - ai_bot_top.step: 印刷時間 約2時間20分（開始準備込 / 純造形 約2時間13分）、フィラメント使用量 90.28g（34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間24分（開始準備込 / 純造形 約2時間16分）、フィラメント使用量 54.33g（460層 / ツリーサポート有効）
     - ai_bot_cradle_iphone12pro.step: 印刷時間 約2時間17分（開始準備込 / 純造形 2時間10分）、フィラメント使用量 49.25g（P2S / 0.4mmノズル / 0.20mmピッチ / 439層 / ツリーサポート有効）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.58g（75層 / サポートなし）
-    - iPhone 11 構成4パーツ合計: 印刷時間 約9時間45分（開始準備込 / 純造形 約9時間15分）、フィラメント使用量 362.00g
-    - iPhone 12 Pro 構成4パーツ合計: 印刷時間 約9時間37分（開始準備込 / 純造形 約9時間9分）、フィラメント使用量 356.92g
+    - iPhone 11 構成4パーツ合計: 印刷時間 約10時間2分（開始準備込 / 純造形 約9時間32分）、フィラメント使用量 363.90g
+    - iPhone 12 Pro 構成4パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間26分）、フィラメント使用量 358.82g
 
 履歴とプロンプト経緯:
     - 詳細は同ディレクトリの history.md を参照。
@@ -85,6 +87,7 @@ from build123d import (
     export_step,
     extrude,
     fillet,
+    loft,
     make_face,
 )
 
@@ -192,6 +195,18 @@ IPHONE_PROFILES = {
 TOF_WIN_W = 14.0
 TOF_WIN_H = 10.0
 TOF_WIN_Z = 26.0
+
+# 玄関段差防止・下向き ToF センサー (GY-VL53L0XV2 × 2, 基板実寸 13.3×10.5mm)
+CLIFF_TOF_X = 28.0           # +X 側配置（スキッド/キャスター/背面SWと完全非干渉）
+CLIFF_TOF_Y = 70.0           # 前(+70) / 後(-70)
+CLIFF_TOF_Z = 24.0           # センサー受光面高さ（床まで 24.0 + 16.0 = 40.0mm）
+CLIFF_PCB_X = 14.0           # 基板落とし込みポケット X 幅
+CLIFF_PCB_Y = 11.4           # 基板落とし込みポケット Y 幅
+CLIFF_APERTURE = 14.0        # 底面 Z=0 光学貫通窓（25° FoV 錐体を完全包含）
+CLIFF_SHELF_X = 10.8         # 受け棚間の X 開口幅（片側 1.6mm 受け棚・45°セルフサポート）
+CLIFF_WALL_T = 2.8           # ホルダ外壁厚 (0.4mm × 7ライン)
+CLIFF_HOLDER_H = 29.0        # ホルダ総高さ（ポケット深さ 5.0mm、上蓋リップ非干渉）
+
 SW_CUT_W = 13.4
 SW_CUT_H = 19.4
 SW_OFFSET_X = -28.0
@@ -408,6 +423,42 @@ def build_bottom_chassis():
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                     mode=Mode.SUBTRACT,
                 )
+
+        # 11. 玄関段差防止・下向き VL53L0X ホルダ & 45°セルフサポート光学覗き窓 (前・後 2箇所)
+        holder_outer = CLIFF_APERTURE + 2.0 * CLIFF_WALL_T
+        with BuildPart(mode=Mode.PRIVATE) as cliff_cut_part:
+            with Locations((0.0, 0.0, -0.5)):
+                Box(
+                    CLIFF_APERTURE,
+                    CLIFF_APERTURE,
+                    (CLIFF_TOF_Z - 1.58) + 0.5,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+            with BuildPart():
+                with BuildSketch(Plane.XY.offset(CLIFF_TOF_Z - 1.6)):
+                    Rectangle(CLIFF_APERTURE, CLIFF_APERTURE)
+                with BuildSketch(Plane.XY.offset(CLIFF_TOF_Z)):
+                    Rectangle(CLIFF_SHELF_X, CLIFF_PCB_Y)
+                loft()
+            with Locations((0.0, 0.0, CLIFF_TOF_Z - 0.02)):
+                Box(
+                    CLIFF_PCB_X,
+                    CLIFF_PCB_Y,
+                    CLIFF_HOLDER_H - CLIFF_TOF_Z + 1.02,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+        cliff_cut_solid = cliff_cut_part.part
+
+        for sy in (1.0, -1.0):
+            cy = sy * CLIFF_TOF_Y
+            with Locations((CLIFF_TOF_X, cy, FLOOR_T)):
+                Box(
+                    holder_outer,
+                    holder_outer,
+                    CLIFF_HOLDER_H - FLOOR_T,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+            add(cliff_cut_solid.translate((CLIFF_TOF_X, cy, 0.0)), mode=Mode.SUBTRACT)
 
     return part.part
 

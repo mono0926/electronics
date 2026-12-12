@@ -222,12 +222,15 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                             const SizedBox(width: 8),
                             _StatusPill(
                               icon: Icons.sensors,
-                              label:
-                                  'F:${ui.telemetry.frontDisplay}  '
-                                  'R:${ui.telemetry.rearDisplay}',
+                              label: ui.telemetry.isCliffBlocked
+                                  ? '段差! F:${ui.telemetry.frontDisplay} '
+                                        'R:${ui.telemetry.rearDisplay}'
+                                  : 'F:${ui.telemetry.frontDisplay}  '
+                                        'R:${ui.telemetry.rearDisplay}',
                               color:
                                   (ui.telemetry.isFrontBlocked ||
-                                      ui.telemetry.isRearBlocked)
+                                      ui.telemetry.isRearBlocked ||
+                                      ui.telemetry.isCliffBlocked)
                                   ? Colors.red
                                   : Colors.black54,
                             ),

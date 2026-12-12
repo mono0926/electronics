@@ -56,8 +56,16 @@ void main() {
       final bd = ByteData(8)
         ..setUint16(0, 320, Endian.little)
         ..setUint16(2, 0xFFFF, Endian.little)
-        ..setUint8(4, BleProtocol.flagFrontTofOk | BleProtocol.flagFrontBlocked)
-        ..setUint8(5, 0)
+        ..setUint8(
+          4,
+          BleProtocol.flagFrontTofOk |
+              BleProtocol.flagFrontBlocked |
+              BleProtocol.flagCliffFront,
+        )
+        ..setUint8(
+          5,
+          BleProtocol.flag2CliffFrontOk | BleProtocol.flag2CliffRearOk,
+        )
         ..setUint16(6, 1234, Endian.little);
 
       final telem = BleProtocol.decodeTelemetry(bd.buffer.asUint8List());
@@ -69,6 +77,11 @@ void main() {
       expect(telem.isFrontTofAvailable, isTrue);
       expect(telem.isFrontBlocked, isTrue);
       expect(telem.isRearBlocked, isFalse);
+      expect(telem.isCliffFrontBlocked, isTrue);
+      expect(telem.isCliffRearBlocked, isFalse);
+      expect(telem.isCliffBlocked, isTrue);
+      expect(telem.isCliffFrontTofAvailable, isTrue);
+      expect(telem.isCliffRearTofAvailable, isTrue);
       expect(telem.uptime100ms, 1234);
     });
 
