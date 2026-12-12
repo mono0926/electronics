@@ -50,6 +50,8 @@ class BleRobotService({
   BluetoothDevice? _connectedDevice;
   BluetoothCharacteristic? _cmdChar;
   BluetoothCharacteristic? _telemChar;
+  BluetoothCharacteristic? _authChar;
+  String _authPin = BleProtocol.defaultBlePin;
   StreamSubscription<List<int>>? _telemSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<ScanResult>>? _scanSub;
@@ -69,6 +71,11 @@ class BleRobotService({
   int _scanEpoch = 0;
 
   DateTime _now() => (clock ?? DateTime.now)();
+
+  void setAuthPin(String pin) {
+    final trimmed = pin.trim();
+    _authPin = trimmed.isEmpty ? BleProtocol.defaultBlePin : trimmed;
+  }
 
   void _resetLatchedCommand() {
     _lastLeftPct = 0;
@@ -98,9 +105,34 @@ class BleRobotService({
     _keepAliveTimer = null;
     _cmdChar = null;
     _telemChar = null;
+    _authChar = null;
     _testWriteFn = null;
     _resetLatchedCommand();
     _updateStatus(BleConnectionStatus.disconnected);
+  }
+
+  /// テスト専用：チャレンジ応答ハンドシェイクの成否を検証する。
+  @visibleForTesting
+  Future<bool> performAuthHandshakeForTest({
+    required Future<List<int>> Function() readAuth,
+    required Future<void> Function(List<int> bytes) writeAuth,
+  }) => _performAuthHandshake(readAuth: readAuth, writeAuth: writeAuth);
+
+  Future<bool> _performAuthHandshake({
+    required Future<List<int>> Function() readAuth,
+    required Future<void> Function(List<int> bytes) writeAuth,
+  }) async {
+    final nonce = await readAuth();
+    if (nonce.length < BleProtocol.authNonceLength) {
+      return false;
+    }
+    final response = BleProtocol.computeAuthResponse(
+      nonce: nonce.sublist(0, BleProtocol.authNonceLength),
+      pin: _authPin,
+    );
+    await writeAuth(response);
+    final verify = await readAuth();
+    return verify.isNotEmpty && verify.first == BleProtocol.authResultOk;
   }
 
   void setDemoMode(bool enabled) {
@@ -346,6 +378,7 @@ class BleRobotService({
         _keepAliveTimer = null;
         _cmdChar = null;
         _telemChar = null;
+        _authChar = null;
         _resetLatchedCommand();
         _updateStatus(BleConnectionStatus.disconnected);
       }
@@ -364,12 +397,29 @@ class BleRobotService({
             _cmdChar = c;
           } else if (uuid == BleProtocol.telemetryCharUuid) {
             _telemChar = c;
+          } else if (uuid == BleProtocol.authCharUuid) {
+            _authChar = c;
           }
         }
       }
 
-      if (_cmdChar == null) {
-        _errorController.add('BLE 接続失敗: 対象キャラクタリスティックが見つかりません');
+      if (_cmdChar == null || _authChar == null) {
+        _errorController.add(
+          'BLE 接続失敗: 対象キャラクタリスティックが見つかりません（ファーム更新を確認）',
+        );
+        await disconnect();
+        return;
+      }
+
+      final authChar = _authChar!;
+      final authed = await _performAuthHandshake(
+        readAuth: authChar.read,
+        writeAuth: authChar.write,
+      );
+      if (!authed) {
+        _errorController.add(
+          'BLE 認証失敗: PIN が一致しません（設定画面の BLE 認証 PIN を確認してください）',
+        );
         await disconnect();
         return;
       }
@@ -496,6 +546,7 @@ class BleRobotService({
     _connSub = null;
     _cmdChar = null;
     _telemChar = null;
+    _authChar = null;
     try {
       await _connectedDevice?.disconnect();
     } on Object catch (_) {

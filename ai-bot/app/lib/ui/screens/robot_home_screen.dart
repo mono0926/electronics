@@ -16,422 +16,533 @@ import 'package:ai_bot_app/ui/widgets/spatial_map_overlay.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-class const RobotHomeScreen({super.key}) extends ConsumerStatefulWidget {
+class const RobotHomeScreen({super.key}) extends StatefulWidget {
   @override
-  ConsumerState<RobotHomeScreen> createState() => _RobotHomeScreenState();
+  State<RobotHomeScreen> createState() => _RobotHomeScreenState();
 }
 
-class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
+class _RobotHomeScreenState() extends State<RobotHomeScreen> {
   bool _showOverlay = false;
-  Offset? _petFocalPoint;
+
+  void _toggleOverlay() => setState(() => _showOverlay = !_showOverlay);
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(robotControllerProvider);
-    final ctrl = ref.read(robotControllerProvider.notifier);
-
-    final hasFace = ui.face.sourceIsFront && ui.face.detected;
-    final hasPerson = ui.face.sourceIsFront && ui.face.personDetected;
-    final gazeX = hasFace
-        ? MotionController.computeScreenGazeX(ui.face.centerX)
-        : (hasPerson
-              ? MotionController.computeScreenGazeX(ui.face.personCenterX)
-              : 0.5);
-    final gazeY = hasFace
-        ? ui.face.centerY
-        : (hasPerson ? ui.face.personCenterY : 0.5);
-    final gazeOffset = Offset(
-      ((gazeX - 0.5) * 2.0).clamp(-1.0, 1.0),
-      ((gazeY - 0.5) * 2.0).clamp(-1.0, 1.0),
-    );
-    final wakeWord = ui.settings.faceStyle.profile.wakePrimaryWord;
-    final showBanner =
-        _showOverlay ||
-        (!ui.statusBanner.startsWith('デモモード待機中') &&
-            !ui.statusBanner.startsWith('BLE 実機モード'));
-
+    // 各レイヤーを独立した Consumer + .select() に分離し、
+    // 10Hz BLE テレメトリ更新で顔アニメーション全体が再描画されないようにする
     return Scaffold(
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // フルスクリーン顔 UI（タップで会話開始/ダンス、なでなでで喜び演出、長押しでパネル表示）
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              if (ui.settings.hasGeminiCredentials) {
-                unawaited(ctrl.toggleLiveSession());
-              } else {
-                unawaited(ctrl.doHappyDance());
-              }
-            },
-            onPanStart: (details) {
-              setState(() => _petFocalPoint = details.localPosition);
-              ctrl.onPetted();
-            },
-            onPanUpdate: (details) {
-              setState(() => _petFocalPoint = details.localPosition);
-              ctrl.onPetted();
-            },
-            onPanEnd: (_) => setState(() => _petFocalPoint = null),
-            onPanCancel: () => setState(() => _petFocalPoint = null),
-            onLongPress: () => setState(() => _showOverlay = !_showOverlay),
-            child: switch (ui.settings.faceStyle) {
-              FaceStyle.catRive => RiveFaceView(
-                key: const ValueKey(FaceStyle.catRive),
-                assetPath: 'assets/rive/cat_face.riv',
-                mood: ui.mood,
-                gazeOffset: gazeOffset,
-                speechLevel: ui.speechLevel,
-                isBeingPetted: ui.isBeingPetted,
-                fallbackBuilder: (_) => KawaiiCatFaceView(
-                  mood: ui.mood,
-                  gazeX: gazeX,
-                  gazeY: gazeY,
-                  speechLevel: ui.speechLevel,
-                  isBeingPetted: ui.isBeingPetted,
-                  petFocalPoint: _petFocalPoint,
-                ),
-              ),
-              FaceStyle.catIllust => IllustratedFaceView(
-                key: const ValueKey(FaceStyle.catIllust),
-                assets: IllustratedCharacterAssets.cat,
-                mood: ui.mood,
-                gazeOffset: gazeOffset,
-                speechLevel: ui.speechLevel,
-                isBeingPetted: ui.isBeingPetted,
-                petFocalPoint: _petFocalPoint,
-              ),
-              FaceStyle.oneesanRive => RiveFaceView(
-                key: const ValueKey(FaceStyle.oneesanRive),
-                assetPath: 'assets/rive/oneesan_face.riv',
-                mood: ui.mood,
-                gazeOffset: gazeOffset,
-                speechLevel: ui.speechLevel,
-                isBeingPetted: ui.isBeingPetted,
-                fallbackBuilder: (_) => OneesanFaceView(
-                  mood: ui.mood,
-                  gazeX: gazeX,
-                  gazeY: gazeY,
-                  speechLevel: ui.speechLevel,
-                  isBeingPetted: ui.isBeingPetted,
-                  petFocalPoint: _petFocalPoint,
-                ),
-              ),
-              FaceStyle.oneesanIllust => IllustratedFaceView(
-                key: const ValueKey(FaceStyle.oneesanIllust),
-                assets: IllustratedCharacterAssets.oneesan,
-                mood: ui.mood,
-                gazeOffset: gazeOffset,
-                speechLevel: ui.speechLevel,
-                isBeingPetted: ui.isBeingPetted,
-                petFocalPoint: _petFocalPoint,
-              ),
-              FaceStyle.dogRive => RiveFaceView(
-                key: const ValueKey(FaceStyle.dogRive),
-                assetPath: 'assets/rive/dog_face.riv',
-                mood: ui.mood,
-                gazeOffset: gazeOffset,
-                speechLevel: ui.speechLevel,
-                isBeingPetted: ui.isBeingPetted,
-                fallbackBuilder: (_) => DogFaceView(
-                  mood: ui.mood,
-                  gazeX: gazeX,
-                  gazeY: gazeY,
-                  speechLevel: ui.speechLevel,
-                  isBeingPetted: ui.isBeingPetted,
-                  petFocalPoint: _petFocalPoint,
-                ),
-              ),
-              FaceStyle.dogIllust => IllustratedFaceView(
-                key: const ValueKey(FaceStyle.dogIllust),
-                assets: IllustratedCharacterAssets.dog,
-                mood: ui.mood,
-                gazeOffset: gazeOffset,
-                speechLevel: ui.speechLevel,
-                isBeingPetted: ui.isBeingPetted,
-                petFocalPoint: _petFocalPoint,
-              ),
-              FaceStyle.kaomojiRive => RiveFaceView(
-                key: const ValueKey(FaceStyle.kaomojiRive),
-                assetPath: 'assets/rive/kaomoji_face.riv',
-                mood: ui.mood,
-                gazeOffset: gazeOffset,
-                speechLevel: ui.speechLevel,
-                isBeingPetted: ui.isBeingPetted,
-                fallbackBuilder: (_) => KaomojiFaceView(
-                  mood: ui.mood,
-                  gazeX: gazeX,
-                  gazeY: gazeY,
-                  speechLevel: ui.speechLevel,
-                  isBeingPetted: ui.isBeingPetted,
-                ),
-              ),
-            },
+          _RobotFaceLayer(onLongPress: _toggleOverlay),
+          const _OledSleepDimmer(),
+          const _TopStatusBar(),
+          _BottomTranscriptLayer(showOverlay: _showOverlay),
+          _BottomActionButtons(
+            showOverlay: _showOverlay,
+            onToggleOverlay: _toggleOverlay,
           ),
-
-          // おひるねモード時の OLED 保護自動減光ベール
-          Positioned.fill(
-            child: IgnorePointer(
-              child: AnimatedOpacity(
-                key: const Key('oled_sleep_dimmer'),
-                opacity: ui.mood == RobotMood.sleepy ? 0.56 : 0.0,
-                duration: const Duration(milliseconds: 600),
-                child: const ColoredBox(color: Colors.black),
-              ),
-            ),
-          ),
-
-          // 上部ステータスバー（控えめ表示）
-          Positioned(
-            top: 10,
-            left: 14,
-            right: 14,
-            child: SafeArea(
-              bottom: false,
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _StatusPill(
-                              icon:
-                                  ui.bleStatus == BleConnectionStatus.connected
-                                  ? Icons.bluetooth_connected
-                                  : (ui.bleStatus == BleConnectionStatus.demo
-                                        ? Icons.science_outlined
-                                        : Icons.bluetooth_disabled),
-                              label: switch (ui.bleStatus) {
-                                BleConnectionStatus.connected => 'BLE接続中',
-                                BleConnectionStatus.demo => 'DEMO',
-                                BleConnectionStatus.scanning => 'スキャン中',
-                                BleConnectionStatus.connecting => '接続中',
-                                BleConnectionStatus.disconnected => '未接続',
-                              },
-                              color:
-                                  ui.bleStatus == BleConnectionStatus.connected
-                                  ? Colors.green
-                                  : (ui.bleStatus == BleConnectionStatus.demo
-                                        ? Colors.teal
-                                        : Colors.orange),
-                            ),
-                            const SizedBox(width: 8),
-                            _StatusPill(
-                              icon: Icons.sensors,
-                              label: ui.telemetry.isCliffBlocked
-                                  ? '段差! F:${ui.telemetry.frontDisplay} '
-                                        'R:${ui.telemetry.rearDisplay}'
-                                  : 'F:${ui.telemetry.frontDisplay}  '
-                                        'R:${ui.telemetry.rearDisplay}',
-                              color:
-                                  (ui.telemetry.isFrontBlocked ||
-                                      ui.telemetry.isRearBlocked ||
-                                      ui.telemetry.isCliffBlocked)
-                                  ? Colors.red
-                                  : Colors.black54,
-                            ),
-                            const SizedBox(width: 8),
-                            _StatusPill(
-                              icon: ui.face.hasRearLidarDepth
-                                  ? Icons.view_in_ar
-                                  : (ui.face.dualCameraActive
-                                        ? Icons.cameraswitch
-                                        : Icons.camera_alt_outlined),
-                              label: ui.face.hasRearLidarDepth
-                                  ? (ui.face.dualCameraActive
-                                        ? '2眼・LiDAR ${ui.face.rearLidarDisplay}'
-                                        : 'LiDAR ${ui.face.rearLidarDisplay}')
-                                  : (ui.face.dualCameraActive ? '前後2眼' : '単眼'),
-                              color: ui.face.hasRearLidarDepth
-                                  ? Colors.deepPurple
-                                  : (ui.face.dualCameraActive
-                                        ? Colors.indigo
-                                        : Colors.black54),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 8),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (ui.spatial.isActive) ...[
-                              _StatusPill(
-                                icon: Icons.explore,
-                                label: ui.spatial.lidarMeshActive
-                                    ? 'SLAM・LiDAR'
-                                    : 'SLAM',
-                                color: ui.spatial.isNavigating
-                                    ? Colors.teal
-                                    : Colors.deepPurple,
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            if (ui.followMode != FollowMode.off) ...[
-                              _StatusPill(
-                                icon: ui.isSearchingTarget
-                                    ? Icons.radar
-                                    : Icons.directions_walk,
-                                label: ui.isSearchingTarget
-                                    ? '探索中'
-                                    : (ui.followMode == FollowMode.person
-                                          ? '後ろ追従'
-                                          : '顔追従'),
-                                color: ui.isSearchingTarget
-                                    ? Colors.amber
-                                    : Colors.blue,
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            if (ThermalPolicy.forLevel(
-                              ui.thermalLevel,
-                            ).showThermalPill) ...[
-                              _StatusPill(
-                                icon: Icons.thermostat,
-                                label:
-                                    ui.thermalLevel ==
-                                        DeviceThermalLevel.critical
-                                    ? '冷却中'
-                                    : '高温制限',
-                                color:
-                                    ui.thermalLevel ==
-                                        DeviceThermalLevel.critical
-                                    ? Colors.red.shade700
-                                    : Colors.deepOrange,
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            if (ui.liveConnected)
-                              const _StatusPill(
-                                icon: Icons.graphic_eq,
-                                label: 'LIVE',
-                                color: Colors.deepOrange,
-                              )
-                            else if (ui.wakeWordListening)
-                              _StatusPill(
-                                icon: Icons.hearing,
-                                label: '待機「$wakeWord」',
-                                color: Colors.teal.shade700,
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // 会話字幕・ステータスバナー（下部）
-          Positioned(
-            left: 16,
-            right: 140,
-            bottom: 14,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (ui.userTranscript.isNotEmpty)
-                    _TranscriptBubble(text: '👤 ${ui.userTranscript}'),
-                  if (ui.aiTranscript.isNotEmpty)
-                    _TranscriptBubble(
-                      text:
-                          '${ui.settings.faceStyle.profile.avatarEmoji} '
-                          '${ui.aiTranscript}',
-                    ),
-                  if (showBanner) _TranscriptBubble(text: ui.statusBanner),
-                ],
-              ),
-            ),
-          ),
-
-          // 右下コントロール群（顔切替 / パネル表示 / 設定 / 緊急停止）
-          Positioned(
-            right: 14,
-            bottom: 14,
-            child: SafeArea(
-              top: false,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FloatingActionButton.small(
-                    heroTag: 'face_toggle',
-                    tooltip: '顔デザイン切替',
-                    onPressed: () => unawaited(ctrl.toggleFaceStyle()),
-                    child: Icon(switch (ui.settings.faceStyle) {
-                      FaceStyle.catRive => Icons.auto_awesome,
-                      FaceStyle.catIllust => Icons.image,
-                      FaceStyle.oneesanRive => Icons.face_retouching_natural,
-                      FaceStyle.oneesanIllust => Icons.face_3,
-                      FaceStyle.dogRive => Icons.pets,
-                      FaceStyle.dogIllust => Icons.photo_camera_front,
-                      FaceStyle.kaomojiRive => Icons.sentiment_satisfied_alt,
-                    }),
-                  ),
-                  const SizedBox(width: 8),
-                  FloatingActionButton.small(
-                    heroTag: 'controls_toggle',
-                    tooltip: '操作パネル表示',
-                    onPressed: () =>
-                        setState(() => _showOverlay = !_showOverlay),
-                    child: Icon(_showOverlay ? Icons.close : Icons.tune),
-                  ),
-                  const SizedBox(width: 8),
-                  FloatingActionButton.small(
-                    heroTag: 'settings_btn',
-                    tooltip: '設定',
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const SettingsScreen(),
-                      ),
-                    ),
-                    child: const Icon(Icons.settings),
-                  ),
-                  const SizedBox(width: 8),
-                  FloatingActionButton.small(
-                    heroTag: 'estop_btn',
-                    backgroundColor: Colors.red.shade700,
-                    foregroundColor: Colors.white,
-                    tooltip: '緊急停止',
-                    onPressed: () => unawaited(ctrl.emergencyStop()),
-                    child: const Icon(Icons.stop),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // 空間探索モード時のみ表示する 2D 占有マップオーバーレイ
-          if (ui.spatial.isActive)
-            Positioned(
-              right: 16,
-              top: 48,
-              child: SafeArea(
-                child: SpatialMapOverlay(
-                  spatial: ui.spatial,
-                  onNavigateToPoint: (x, z) =>
-                      unawaited(ctrl.navigateToWorldPoint(x, z)),
-                  onReturnHome: () => unawaited(ctrl.returnHome()),
-                  onClose: () => unawaited(ctrl.stopSpatialExploration()),
-                ),
-              ),
-            ),
-
-          // 操作・テストオーバーレイパネル
+          const _SpatialOverlayLayer(),
           if (_showOverlay)
-            Positioned(
+            const Positioned(
               left: 16,
               bottom: 66,
-              child: _ControlDrawer(ui: ui, ctrl: ctrl),
+              child: _ControlDrawer(),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class const _RobotFaceLayer({required final VoidCallback onLongPress})
+    extends ConsumerStatefulWidget {
+  @override
+  ConsumerState<_RobotFaceLayer> createState() => _RobotFaceLayerState();
+}
+
+class _RobotFaceLayerState() extends ConsumerState<_RobotFaceLayer> {
+  Offset? _petFocalPoint;
+
+  @override
+  Widget build(BuildContext context) {
+    final props = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          faceStyle: ui.settings.faceStyle,
+          mood: ui.mood,
+          speechLevel: ui.speechLevel,
+          isBeingPetted: ui.isBeingPetted,
+          hasFace: ui.face.sourceIsFront && ui.face.detected,
+          hasPerson: ui.face.sourceIsFront && ui.face.personDetected,
+          faceCx: ui.face.centerX,
+          faceCy: ui.face.centerY,
+          personCx: ui.face.personCenterX,
+          personCy: ui.face.personCenterY,
+        ),
+      ),
+    );
+    final ctrl = ref.read(robotControllerProvider.notifier);
+
+    final gazeX = props.hasFace
+        ? MotionController.computeScreenGazeX(props.faceCx)
+        : (props.hasPerson
+              ? MotionController.computeScreenGazeX(props.personCx)
+              : 0.5);
+    final gazeY = props.hasFace
+        ? props.faceCy
+        : (props.hasPerson ? props.personCy : 0.5);
+    final gazeOffset = Offset(
+      ((gazeX - 0.5) * 2.0).clamp(-1.0, 1.0),
+      ((gazeY - 0.5) * 2.0).clamp(-1.0, 1.0),
+    );
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        final hasCreds = ref
+            .read(robotControllerProvider)
+            .settings
+            .hasGeminiCredentials;
+        if (hasCreds) {
+          unawaited(ctrl.toggleLiveSession());
+        } else {
+          unawaited(ctrl.doHappyDance());
+        }
+      },
+      onPanStart: (details) {
+        setState(() => _petFocalPoint = details.localPosition);
+        ctrl.onPetted();
+      },
+      onPanUpdate: (details) {
+        setState(() => _petFocalPoint = details.localPosition);
+        ctrl.onPetted();
+      },
+      onPanEnd: (_) => setState(() => _petFocalPoint = null),
+      onPanCancel: () => setState(() => _petFocalPoint = null),
+      onLongPress: widget.onLongPress,
+      child: switch (props.faceStyle) {
+        FaceStyle.catRive => RiveFaceView(
+          key: const ValueKey(FaceStyle.catRive),
+          assetPath: 'assets/rive/cat_face.riv',
+          mood: props.mood,
+          gazeOffset: gazeOffset,
+          speechLevel: props.speechLevel,
+          isBeingPetted: props.isBeingPetted,
+          fallbackBuilder: (_) => KawaiiCatFaceView(
+            mood: props.mood,
+            gazeX: gazeX,
+            gazeY: gazeY,
+            speechLevel: props.speechLevel,
+            isBeingPetted: props.isBeingPetted,
+            petFocalPoint: _petFocalPoint,
+          ),
+        ),
+        FaceStyle.catIllust => IllustratedFaceView(
+          key: const ValueKey(FaceStyle.catIllust),
+          assets: IllustratedCharacterAssets.cat,
+          mood: props.mood,
+          gazeOffset: gazeOffset,
+          speechLevel: props.speechLevel,
+          isBeingPetted: props.isBeingPetted,
+          petFocalPoint: _petFocalPoint,
+        ),
+        FaceStyle.oneesanRive => RiveFaceView(
+          key: const ValueKey(FaceStyle.oneesanRive),
+          assetPath: 'assets/rive/oneesan_face.riv',
+          mood: props.mood,
+          gazeOffset: gazeOffset,
+          speechLevel: props.speechLevel,
+          isBeingPetted: props.isBeingPetted,
+          fallbackBuilder: (_) => OneesanFaceView(
+            mood: props.mood,
+            gazeX: gazeX,
+            gazeY: gazeY,
+            speechLevel: props.speechLevel,
+            isBeingPetted: props.isBeingPetted,
+            petFocalPoint: _petFocalPoint,
+          ),
+        ),
+        FaceStyle.oneesanIllust => IllustratedFaceView(
+          key: const ValueKey(FaceStyle.oneesanIllust),
+          assets: IllustratedCharacterAssets.oneesan,
+          mood: props.mood,
+          gazeOffset: gazeOffset,
+          speechLevel: props.speechLevel,
+          isBeingPetted: props.isBeingPetted,
+          petFocalPoint: _petFocalPoint,
+        ),
+        FaceStyle.dogRive => RiveFaceView(
+          key: const ValueKey(FaceStyle.dogRive),
+          assetPath: 'assets/rive/dog_face.riv',
+          mood: props.mood,
+          gazeOffset: gazeOffset,
+          speechLevel: props.speechLevel,
+          isBeingPetted: props.isBeingPetted,
+          fallbackBuilder: (_) => DogFaceView(
+            mood: props.mood,
+            gazeX: gazeX,
+            gazeY: gazeY,
+            speechLevel: props.speechLevel,
+            isBeingPetted: props.isBeingPetted,
+            petFocalPoint: _petFocalPoint,
+          ),
+        ),
+        FaceStyle.dogIllust => IllustratedFaceView(
+          key: const ValueKey(FaceStyle.dogIllust),
+          assets: IllustratedCharacterAssets.dog,
+          mood: props.mood,
+          gazeOffset: gazeOffset,
+          speechLevel: props.speechLevel,
+          isBeingPetted: props.isBeingPetted,
+          petFocalPoint: _petFocalPoint,
+        ),
+        FaceStyle.kaomojiRive => RiveFaceView(
+          key: const ValueKey(FaceStyle.kaomojiRive),
+          assetPath: 'assets/rive/kaomoji_face.riv',
+          mood: props.mood,
+          gazeOffset: gazeOffset,
+          speechLevel: props.speechLevel,
+          isBeingPetted: props.isBeingPetted,
+          fallbackBuilder: (_) => KaomojiFaceView(
+            mood: props.mood,
+            gazeX: gazeX,
+            gazeY: gazeY,
+            speechLevel: props.speechLevel,
+            isBeingPetted: props.isBeingPetted,
+          ),
+        ),
+      },
+    );
+  }
+}
+
+class const _OledSleepDimmer() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isSleepy = ref.watch(
+      robotControllerProvider.select((ui) => ui.mood == RobotMood.sleepy),
+    );
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          key: const Key('oled_sleep_dimmer'),
+          opacity: isSleepy ? 0.56 : 0.0,
+          duration: const Duration(milliseconds: 600),
+          child: const ColoredBox(color: Colors.black),
+        ),
+      ),
+    );
+  }
+}
+
+class const _TelemetryStatusPill() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final telem = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          frontDisplay: ui.telemetry.frontDisplay,
+          rearDisplay: ui.telemetry.rearDisplay,
+          isFrontBlocked: ui.telemetry.isFrontBlocked,
+          isRearBlocked: ui.telemetry.isRearBlocked,
+          isCliffBlocked: ui.telemetry.isCliffBlocked,
+        ),
+      ),
+    );
+    return _StatusPill(
+      icon: Icons.sensors,
+      label: telem.isCliffBlocked
+          ? '段差! F:${telem.frontDisplay} R:${telem.rearDisplay}'
+          : 'F:${telem.frontDisplay}  R:${telem.rearDisplay}',
+      color:
+          (telem.isFrontBlocked || telem.isRearBlocked || telem.isCliffBlocked)
+          ? Colors.red
+          : Colors.black54,
+    );
+  }
+}
+
+class const _TopStatusBar() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bar = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          bleStatus: ui.bleStatus,
+          hasRearLidarDepth: ui.face.hasRearLidarDepth,
+          rearLidarDisplay: ui.face.rearLidarDisplay,
+          dualCameraActive: ui.face.dualCameraActive,
+          spatialActive: ui.spatial.isActive,
+          lidarMeshActive: ui.spatial.lidarMeshActive,
+          isNavigating: ui.spatial.isNavigating,
+          followMode: ui.followMode,
+          isSearchingTarget: ui.isSearchingTarget,
+          thermalLevel: ui.thermalLevel,
+          liveConnected: ui.liveConnected,
+          wakeWordListening: ui.wakeWordListening,
+          wakeWord: ui.settings.faceStyle.profile.wakePrimaryWord,
+        ),
+      ),
+    );
+
+    return Positioned(
+      top: 10,
+      left: 14,
+      right: 14,
+      child: SafeArea(
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _StatusPill(
+                        icon: bar.bleStatus == BleConnectionStatus.connected
+                            ? Icons.bluetooth_connected
+                            : (bar.bleStatus == BleConnectionStatus.demo
+                                  ? Icons.science_outlined
+                                  : Icons.bluetooth_disabled),
+                        label: switch (bar.bleStatus) {
+                          BleConnectionStatus.connected => 'BLE接続中',
+                          BleConnectionStatus.demo => 'DEMO',
+                          BleConnectionStatus.scanning => 'スキャン中',
+                          BleConnectionStatus.connecting => '接続中',
+                          BleConnectionStatus.disconnected => '未接続',
+                        },
+                        color: bar.bleStatus == BleConnectionStatus.connected
+                            ? Colors.green
+                            : (bar.bleStatus == BleConnectionStatus.demo
+                                  ? Colors.teal
+                                  : Colors.orange),
+                      ),
+                      const SizedBox(width: 8),
+                      const _TelemetryStatusPill(),
+                      const SizedBox(width: 8),
+                      _StatusPill(
+                        icon: bar.hasRearLidarDepth
+                            ? Icons.view_in_ar
+                            : (bar.dualCameraActive
+                                  ? Icons.cameraswitch
+                                  : Icons.camera_alt_outlined),
+                        label: bar.hasRearLidarDepth
+                            ? (bar.dualCameraActive
+                                  ? '2眼・LiDAR ${bar.rearLidarDisplay}'
+                                  : 'LiDAR ${bar.rearLidarDisplay}')
+                            : (bar.dualCameraActive ? '前後2眼' : '単眼'),
+                        color: bar.hasRearLidarDepth
+                            ? Colors.deepPurple
+                            : (bar.dualCameraActive
+                                  ? Colors.indigo
+                                  : Colors.black54),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (bar.spatialActive) ...[
+                        _StatusPill(
+                          icon: Icons.explore,
+                          label: bar.lidarMeshActive ? 'SLAM・LiDAR' : 'SLAM',
+                          color: bar.isNavigating
+                              ? Colors.teal
+                              : Colors.deepPurple,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (bar.followMode != FollowMode.off) ...[
+                        _StatusPill(
+                          icon: bar.isSearchingTarget
+                              ? Icons.radar
+                              : Icons.directions_walk,
+                          label: bar.isSearchingTarget
+                              ? '探索中'
+                              : (bar.followMode == FollowMode.person
+                                    ? '後ろ追従'
+                                    : '顔追従'),
+                          color: bar.isSearchingTarget
+                              ? Colors.amber
+                              : Colors.blue,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (ThermalPolicy.forLevel(
+                        bar.thermalLevel,
+                      ).showThermalPill) ...[
+                        _StatusPill(
+                          icon: Icons.thermostat,
+                          label: bar.thermalLevel == DeviceThermalLevel.critical
+                              ? '冷却中'
+                              : '高温制限',
+                          color: bar.thermalLevel == DeviceThermalLevel.critical
+                              ? Colors.red.shade700
+                              : Colors.deepOrange,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (bar.liveConnected)
+                        const _StatusPill(
+                          icon: Icons.graphic_eq,
+                          label: 'LIVE',
+                          color: Colors.deepOrange,
+                        )
+                      else if (bar.wakeWordListening)
+                        _StatusPill(
+                          icon: Icons.hearing,
+                          label: '待機「${bar.wakeWord}」',
+                          color: Colors.teal.shade700,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class const _BottomTranscriptLayer({required final bool showOverlay})
+    extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final data = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          userTranscript: ui.userTranscript,
+          aiTranscript: ui.aiTranscript,
+          statusBanner: ui.statusBanner,
+          avatarEmoji: ui.settings.faceStyle.profile.avatarEmoji,
+        ),
+      ),
+    );
+    final showBanner =
+        showOverlay ||
+        (!data.statusBanner.startsWith('デモモード待機中') &&
+            !data.statusBanner.startsWith('BLE 実機モード'));
+
+    return Positioned(
+      left: 16,
+      right: 140,
+      bottom: 14,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (data.userTranscript.isNotEmpty)
+              _TranscriptBubble(text: '👤 ${data.userTranscript}'),
+            if (data.aiTranscript.isNotEmpty)
+              _TranscriptBubble(
+                text: '${data.avatarEmoji} ${data.aiTranscript}',
+              ),
+            if (showBanner) _TranscriptBubble(text: data.statusBanner),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class const _BottomActionButtons({
+  required final bool showOverlay,
+  required final VoidCallback onToggleOverlay,
+}) extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final faceStyle = ref.watch(
+      robotControllerProvider.select((ui) => ui.settings.faceStyle),
+    );
+    final ctrl = ref.read(robotControllerProvider.notifier);
+
+    return Positioned(
+      right: 14,
+      bottom: 14,
+      child: SafeArea(
+        top: false,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FloatingActionButton.small(
+              heroTag: 'face_toggle',
+              tooltip: '顔デザイン切替',
+              onPressed: () => unawaited(ctrl.toggleFaceStyle()),
+              child: Icon(switch (faceStyle) {
+                FaceStyle.catRive => Icons.auto_awesome,
+                FaceStyle.catIllust => Icons.image,
+                FaceStyle.oneesanRive => Icons.face_retouching_natural,
+                FaceStyle.oneesanIllust => Icons.face_3,
+                FaceStyle.dogRive => Icons.pets,
+                FaceStyle.dogIllust => Icons.photo_camera_front,
+                FaceStyle.kaomojiRive => Icons.sentiment_satisfied_alt,
+              }),
+            ),
+            const SizedBox(width: 8),
+            FloatingActionButton.small(
+              heroTag: 'controls_toggle',
+              tooltip: '操作パネル表示',
+              onPressed: onToggleOverlay,
+              child: Icon(showOverlay ? Icons.close : Icons.tune),
+            ),
+            const SizedBox(width: 8),
+            FloatingActionButton.small(
+              heroTag: 'settings_btn',
+              tooltip: '設定',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SettingsScreen(),
+                ),
+              ),
+              child: const Icon(Icons.settings),
+            ),
+            const SizedBox(width: 8),
+            FloatingActionButton.small(
+              heroTag: 'estop_btn',
+              backgroundColor: Colors.red.shade700,
+              foregroundColor: Colors.white,
+              tooltip: '緊急停止',
+              onPressed: () => unawaited(ctrl.emergencyStop()),
+              child: const Icon(Icons.stop),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class const _SpatialOverlayLayer() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final spatial = ref.watch(
+      robotControllerProvider.select((ui) => ui.spatial),
+    );
+    if (!spatial.isActive) {
+      return const SizedBox.shrink();
+    }
+    final ctrl = ref.read(robotControllerProvider.notifier);
+    return Positioned(
+      right: 16,
+      top: 48,
+      child: SafeArea(
+        child: SpatialMapOverlay(
+          spatial: spatial,
+          onNavigateToPoint: (x, z) =>
+              unawaited(ctrl.navigateToWorldPoint(x, z)),
+          onReturnHome: () => unawaited(ctrl.returnHome()),
+          onClose: () => unawaited(ctrl.stopSpatialExploration()),
+        ),
       ),
     );
   }
@@ -490,12 +601,22 @@ class const _TranscriptBubble({required final String text})
   }
 }
 
-class const _ControlDrawer({
-  required final RobotUiState ui,
-  required final RobotController ctrl,
-}) extends StatelessWidget {
+class const _ControlDrawer() extends ConsumerWidget {
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final drawer = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          followMode: ui.followMode,
+          spatialActive: ui.spatial.isActive,
+          cameraMode: ui.cameraMode,
+          leftMotorPct: ui.leftMotorPct,
+          rightMotorPct: ui.rightMotorPct,
+        ),
+      ),
+    );
+    final ctrl = ref.read(robotControllerProvider.notifier);
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -548,7 +669,7 @@ class const _ControlDrawer({
                 children: [
                   ChoiceChip(
                     label: const Text('後ろ追従'),
-                    selected: ui.followMode == FollowMode.person,
+                    selected: drawer.followMode == FollowMode.person,
                     onSelected: (v) => unawaited(
                       ctrl.setFollowMode(
                         v ? FollowMode.person : FollowMode.off,
@@ -557,21 +678,21 @@ class const _ControlDrawer({
                   ),
                   ChoiceChip(
                     label: const Text('顔追従'),
-                    selected: ui.followMode == FollowMode.face,
+                    selected: drawer.followMode == FollowMode.face,
                     onSelected: (v) => unawaited(
                       ctrl.setFollowMode(v ? FollowMode.face : FollowMode.off),
                     ),
                   ),
                   ChoiceChip(
                     label: const Text('空間探索 (SLAM)'),
-                    selected: ui.spatial.isActive,
+                    selected: drawer.spatialActive,
                     onSelected: (v) => unawaited(
                       v
                           ? ctrl.startSpatialExploration()
                           : ctrl.stopSpatialExploration(),
                     ),
                   ),
-                  if (ui.spatial.isActive) ...[
+                  if (drawer.spatialActive) ...[
                     ActionChip(
                       label: const Text('ホーム帰還'),
                       onPressed: () => unawaited(ctrl.returnHome()),
@@ -607,21 +728,23 @@ class const _ControlDrawer({
                 children: [
                   ChoiceChip(
                     label: const Text('前後合成'),
-                    selected: ui.cameraMode == CameraCaptureMode.dualComposite,
+                    selected:
+                        drawer.cameraMode == CameraCaptureMode.dualComposite,
                     onSelected: (_) => unawaited(
                       ctrl.setCameraMode(CameraCaptureMode.dualComposite),
                     ),
                   ),
                   ChoiceChip(
                     label: const Text('前面'),
-                    selected: ui.cameraMode == CameraCaptureMode.frontOnly,
+                    selected: drawer.cameraMode == CameraCaptureMode.frontOnly,
                     onSelected: (_) => unawaited(
                       ctrl.setCameraMode(CameraCaptureMode.frontOnly),
                     ),
                   ),
                   ChoiceChip(
                     label: const Text('背面0.5x'),
-                    selected: ui.cameraMode == CameraCaptureMode.rearUltraWide,
+                    selected:
+                        drawer.cameraMode == CameraCaptureMode.rearUltraWide,
                     onSelected: (_) => unawaited(
                       ctrl.setCameraMode(CameraCaptureMode.rearUltraWide),
                     ),
@@ -630,7 +753,7 @@ class const _ControlDrawer({
               ),
               const SizedBox(height: 4),
               Text(
-                'Motor L:${ui.leftMotorPct}%  R:${ui.rightMotorPct}%',
+                'Motor L:${drawer.leftMotorPct}%  R:${drawer.rightMotorPct}%',
                 style: const TextStyle(color: Colors.white70, fontSize: 12),
               ),
             ],

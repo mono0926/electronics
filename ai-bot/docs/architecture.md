@@ -49,11 +49,13 @@
 
 `hardware` 側の [`ai_bot.ino`](../firmware/ai_bot/ai_bot.ino) と iPhone アプリ間の通信プロトコルは、遅延とオーバーヘッドを最小化するため **固定長バイナリ** で定義しています。
 
-### UUID 定義
+### UUID 定義（AI Bot 独自 UUID ＋ アプリ層チャレンジ認証）
 - **Device Name**: `AI-Bot-ESP32`
-- **Service UUID**: `6e400001-b5a3-f393-e0a9-e50e24dcca9e`
-- **Command Characteristic (Write / Write Without Response)**: `6e400002-b5a3-f393-e0a9-e50e24dcca9e`
-- **Telemetry Characteristic (Read / Notify)**: `6e400003-b5a3-f393-e0a9-e50e24dcca9e`
+- **Service UUID**: `a1b07001-5e4d-4c3b-9a2f-10a1b0700001`
+- **Command Characteristic (Write / Write Without Response)**: `a1b07002-5e4d-4c3b-9a2f-10a1b0700001`
+- **Telemetry Characteristic (Read / Notify)**: `a1b07003-5e4d-4c3b-9a2f-10a1b0700001`
+- **Auth Characteristic (Read / Write)**: `a1b07004-5e4d-4c3b-9a2f-10a1b0700001`
+  - 接続ごとに ESP32 が暗号学的乱数 `nonce`（8 Bytes）を生成し、クライアントは `SHA-256(nonce || PIN)` の先頭 8 Bytes を Write して定数時間検証を通過するまで駆動指令・`BYPASS_TOF` をすべて拒否（緊急停止 `ESTOP` のみ常時受理）。3 回連続失敗で自動切断。PIN 初期値は `202612`、シリアル `p<新PIN>` で NVS 保存変更可能。
 
 ### 3-1. 制御コマンド（iPhone → ESP32：4 Bytes）
 送信周期：**50ms（20Hz）推奨**
@@ -73,7 +75,7 @@
 | `0..1` | `uint16` | `front_mm` | 前方 ToF 距離（mm）。未接続 / 範囲外は `0xFFFF` |
 | `2..3` | `uint16` | `rear_mm` | 後方 ToF 距離（mm）。未接続 / 範囲外は `0xFFFF` |
 | `4` | `uint8` | `safety_flags` | `bit0`: 前方衝突ブロック中<br>`bit1`: 後方衝突ブロック中<br>`bit2`: ウォッチドッグ停止中<br>`bit3`: 緊急停止フラグ受信中<br>`bit4`: Front ToF 生存<br>`bit5`: Rear ToF 生存<br>`bit6`: 前方段差（崖）検知中<br>`bit7`: 後方段差（崖）検知中 |
-| `5` | `uint8` | `safety_flags2` | `bit0`: 下向き Front ToF 生存 (`0x32`)<br>`bit1`: 下向き Rear ToF 生存 (`0x33`)<br>`bit2`: センサー欠落による安全デグレード低速中（40% 上限）<br>`bit3`: 初期化済み ToF の I2C 固着/エラー検知 |
+| `5` | `uint8` | `safety_flags2` | `bit0`: 下向き Front ToF 生存 (`0x32`)<br>`bit1`: 下向き Rear ToF 生存 (`0x33`)<br>`bit2`: センサー欠落による安全デグレード低速中（40% 上限）<br>`bit3`: 初期化済み ToF の I2C 固着/エラー検知<br>`bit4`: BLE アプリ層チャレンジ認証待ち |
 | `6..7` | `uint16` | `uptime_100ms` | 起動経過時間（0.1秒単位、ロールオーバーあり） |
 
 ### 3-3. ESP32 側安全機能（＋ iPhone 側コマンドリース連携）

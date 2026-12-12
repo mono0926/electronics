@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/application/robot_controller.dart';
+import 'package:ai_bot_app/data/ble_robot_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
 import 'package:ai_bot_app/data/memory_repository.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
+import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/main.dart';
@@ -525,6 +527,91 @@ void main() {
     );
     expect(sleepyDimmer.opacity, greaterThan(0.0));
   });
+
+  testWidgets(
+    '10Hz BLE telemetry updates pill without rebuilding Face widget tree',
+    (tester) async {
+      final telemCtrl = StreamController<BotTelemetry>.broadcast();
+      final fakeBle = _FakeTelemetryBleService(telemCtrl.stream);
+      addTearDown(() async {
+        await telemCtrl.close();
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bleServiceProvider.overrideWithValue(fakeBle)],
+          child: const AiBotApp(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final faceBefore = tester.widget<KawaiiCatFaceView>(
+        find.byType(KawaiiCatFaceView),
+      );
+
+      var tick = 1;
+      for (final dist in [520, 490, 460, 430, 415]) {
+        telemCtrl.add(
+          BotTelemetry(
+            frontMm: dist,
+            rearMm: 610,
+            safetyFlags:
+                BleProtocol.flagFrontTofOk | BleProtocol.flagRearTofOk,
+            safetyFlags2:
+                BleProtocol.flag2CliffFrontOk | BleProtocol.flag2CliffRearOk,
+            uptime100ms: tick++,
+            receivedAt: DateTime.now(),
+          ),
+        );
+        await tester.pump();
+      }
+
+      // 画面上部のテレメトリ表示は最新値へ更新される
+      expect(find.textContaining('F:415mm  R:610mm'), findsOneWidget);
+
+      // 一方で Face レイヤーは .select() により一切リビルドされない
+      final faceAfterTelemetry = tester.widget<KawaiiCatFaceView>(
+        find.byType(KawaiiCatFaceView),
+      );
+      expect(identical(faceBefore, faceAfterTelemetry), isTrue);
+
+      // 表情変更時は正しくリビルドされることも検証
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(KawaiiCatFaceView)),
+      );
+      container
+          .read(robotControllerProvider.notifier)
+          .setMood(RobotMood.happy);
+      await tester.pump();
+      final faceAfterMood = tester.widget<KawaiiCatFaceView>(
+        find.byType(KawaiiCatFaceView),
+      );
+      expect(identical(faceBefore, faceAfterMood), isFalse);
+    },
+  );
+
+  test('SettingsRepository persists and reloads custom BLE PIN', () async {
+    final repo = SettingsRepository();
+    expect((await repo.load()).blePin, BleProtocol.defaultBlePin);
+    await repo.save(const RobotSettings(blePin: '987654'));
+    expect((await repo.load()).blePin, '987654');
+  });
+}
+
+class _FakeTelemetryBleService(final Stream<BotTelemetry> _telemStream)
+    extends BleRobotService {
+  @override
+  Stream<BotTelemetry> get telemetryStream => _telemStream;
+
+  @override
+  Stream<BleConnectionStatus> get statusStream =>
+      Stream.value(BleConnectionStatus.connected);
+
+  @override
+  BleConnectionStatus get status => BleConnectionStatus.connected;
+
+  @override
+  void setDemoMode(bool enabled) {}
 }
 
 class _FakeLiveAudioService(final Stream<double> _stream)

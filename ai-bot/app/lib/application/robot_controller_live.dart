@@ -1,0 +1,836 @@
+part of 'robot_controller.dart';
+
+/// Gemini Live セッション・音声/映像ストリーム・ウェイクワード・長期記憶・ツール実行。
+extension RobotControllerLive on RobotController {
+  /// 画面をなでなでしたときの喜び反応（CoreHaptics＋キャラクター反応＋未接続時オートLive）。
+  void onPetted() {
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    final profile = _ui.settings.faceStyle.profile;
+    if (_lastHapticAt == null ||
+        now.difference(_lastHapticAt!) >= const Duration(milliseconds: 650)) {
+      _lastHapticAt = now;
+      unawaited(_haptics.play(PetHapticPattern.forPersona(profile.persona)));
+    }
+    final petBanner = profile.petBanner;
+    _petResetTimer?.cancel();
+    _ui = _ui.copyWith(
+      isBeingPetted: true,
+      mood: RobotMood.happy,
+      statusBanner: petBanner,
+    );
+    _petResetTimer = Timer(_ref.read(petResetDurationProvider), () {
+      if (!_ref.mounted) {
+        return;
+      }
+      final isCritical = _ui.thermalLevel == DeviceThermalLevel.critical;
+      final canResetMood = _ui.mood == RobotMood.happy;
+      final canResetBanner =
+          _ui.statusBanner == petBanner &&
+          !_isReconnectingLive &&
+          !_isStartingLive;
+      _ui = _ui.copyWith(
+        isBeingPetted: false,
+        mood: canResetMood
+            ? (_ui.liveConnected
+                  ? RobotMood.listening
+                  : (isCritical ? RobotMood.sleepy : RobotMood.neutral))
+            : null,
+        statusBanner: canResetBanner
+            ? (isCritical
+                  ? _ui.settings.faceStyle.profile.thermalRestBanner
+                  : (_ui.liveConnected
+                        ? _connectedBanner(_ui.settings)
+                        : _defaultBanner(_ui.settings)))
+            : null,
+      );
+    });
+
+    if (_live.isConnected) {
+      if (_petTriggeredLive) {
+        _armPetLiveIdleTimer();
+      }
+      _armLiveIdleTimer();
+      if (_lastPetCueSentAt == null ||
+          now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4)) {
+        _lastPetCueSentAt = now;
+        _live.sendText(profile.petLiveCue);
+      }
+      return;
+    }
+
+    if (_ui.settings.hasGeminiCredentials &&
+        !_isStartingLive &&
+        !_isReconnectingLive &&
+        !_wantsLiveSession) {
+      unawaited(_startPetTriggeredLiveSession(profile.petLiveCue));
+    }
+  }
+
+  void _armPetLiveIdleTimer() {
+    _petLiveIdleTimer?.cancel();
+    _petLiveIdleTimer = Timer(_ref.read(petLiveIdleTimeoutProvider), () {
+      if (_ref.mounted && _petTriggeredLive && _live.isConnected) {
+        unawaited(stopLiveSession());
+      }
+    });
+  }
+
+  void _armLiveIdleTimer() {
+    _liveIdleTimer?.cancel();
+    _liveIdleTimer = Timer(_ref.read(liveIdleTimeoutProvider), () {
+      unawaited(_disconnectLiveForIdle());
+    });
+  }
+
+  void _cancelLiveIdleTimer() {
+    _liveIdleTimer?.cancel();
+    _liveIdleTimer = null;
+  }
+
+  Future<void> _disconnectLiveForIdle() async {
+    if (!_ref.mounted || !_live.isConnected || !_wantsLiveSession) {
+      return;
+    }
+    if (_ui.spatial.isActive || _isDrainingQueue || _isNavigating) {
+      _armLiveIdleTimer();
+      return;
+    }
+    await stopLiveSession();
+    await Future<void>.delayed(Duration.zero);
+    if (_ref.mounted &&
+        !_ui.liveConnected &&
+        !_wantsLiveSession &&
+        !_isStartingLive) {
+      _ui = _ui.copyWith(
+        statusBanner: 'しばらく会話がなかったため省エネ待機に戻りました',
+      );
+    }
+  }
+
+  Future<void> _startPetTriggeredLiveSession(String cue) async {
+    if (_isStartingLive ||
+        _isReconnectingLive ||
+        _wantsLiveSession ||
+        _live.isConnected) {
+      return;
+    }
+    _petTriggeredLive = true;
+    _lastPetCueSentAt = DateTime.now();
+    final ok = await startLiveSession();
+    if (!_ref.mounted || !ok || !_live.isConnected || !_petTriggeredLive) {
+      _petTriggeredLive = false;
+      return;
+    }
+    _live.sendText(cue);
+    _armPetLiveIdleTimer();
+  }
+
+  Future<void> _stopWakeWordListening() async {
+    _wakeWordEpoch++;
+    final wasActive =
+        _ui.wakeWordListening ||
+        _activeWakePersona != null ||
+        _wakeWord.isListening;
+    _activeWakePersona = null;
+    if (_ui.wakeWordListening) {
+      _ui = _ui.copyWith(wakeWordListening: false);
+    }
+    if (wasActive) {
+      await _wakeWord.stopListening();
+    }
+  }
+
+  Future<void> _syncWakeWordListening() async {
+    if (!_ref.mounted) {
+      return;
+    }
+    final shouldListen =
+        !kIsWeb &&
+        _ui.settings.wakeWordEnabled &&
+        _ui.settings.hasGeminiCredentials &&
+        !_ui.liveConnected &&
+        !_isStartingLive &&
+        !_isReconnectingLive &&
+        !_wantsLiveSession &&
+        !_live.isConnected &&
+        _ui.thermalLevel != DeviceThermalLevel.critical;
+    if (!shouldListen) {
+      await _stopWakeWordListening();
+      return;
+    }
+
+    final persona = _ui.settings.faceStyle.persona;
+    if (_ui.wakeWordListening &&
+        _activeWakePersona == persona &&
+        _wakeWord.isListening) {
+      return;
+    }
+
+    final epoch = ++_wakeWordEpoch;
+    final started = await _wakeWord.startListening(
+      keywords: _ui.settings.faceStyle.profile.wakeWords,
+    );
+    if (!_ref.mounted || epoch != _wakeWordEpoch) {
+      if (started) {
+        await _wakeWord.stopListening();
+      }
+      return;
+    }
+    _activeWakePersona = started ? persona : null;
+    if (_ui.wakeWordListening != started) {
+      _ui = _ui.copyWith(wakeWordListening: started);
+    }
+  }
+
+  Future<void> _onWakeWordHit(WakeWordHit hit) async {
+    if (!_ref.mounted ||
+        !_ui.settings.wakeWordEnabled ||
+        !_ui.settings.hasGeminiCredentials ||
+        _ui.liveConnected ||
+        _isStartingLive ||
+        _isReconnectingLive ||
+        _wantsLiveSession ||
+        _live.isConnected ||
+        _ui.thermalLevel == DeviceThermalLevel.critical) {
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastWakeTriggerAt != null &&
+        now.difference(_lastWakeTriggerAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastWakeTriggerAt = now;
+
+    final profile = _ui.settings.faceStyle.profile;
+    await _stopWakeWordListening();
+    if (!_ref.mounted) {
+      return;
+    }
+
+    unawaited(_haptics.play(PetHapticPattern.smileChime));
+    _ui = _ui.copyWith(
+      mood: RobotMood.curious,
+      statusBanner: '「${hit.keyword}」を検知！会話の準備をしています...',
+    );
+
+    final ok = await startLiveSession();
+    if (!_ref.mounted) {
+      return;
+    }
+    if (!ok || !_live.isConnected) {
+      unawaited(_syncWakeWordListening());
+      return;
+    }
+
+    final trailing = hit.trailingText.trim();
+    if (trailing.isNotEmpty) {
+      _live.sendText(hit.transcript.trim());
+    } else {
+      _live.sendText(profile.wakeLiveCue);
+    }
+  }
+
+  Future<void> toggleLiveSession() async {
+    if (_ui.liveConnected || _wantsLiveSession || _isStartingLive) {
+      await stopLiveSession();
+    } else {
+      await startLiveSession();
+    }
+  }
+
+  Future<bool> startLiveSession({String? resumptionHandle}) async {
+    if (_isStartingLive || _isReconnectingLive) {
+      return false;
+    }
+    _wantsLiveSession = true;
+    _liveConnectionHadError = false;
+    final ok = await _startLiveSessionOnce(resumptionHandle: resumptionHandle);
+    if (!ok) {
+      if (!_isReconnectingLive && _ref.mounted) {
+        await _resetLiveDisconnectedState();
+      }
+      return false;
+    }
+    if (_ref.mounted &&
+        _wantsLiveSession &&
+        _ui.settings.faceStyle.persona != _connectedLivePersona) {
+      _live.clearResumptionHandle();
+      await _ensureDesiredLivePersona();
+    }
+    return _ref.mounted && _wantsLiveSession && _live.isConnected;
+  }
+
+  Future<bool> _startLiveSessionOnce({String? resumptionHandle}) async {
+    if (!_ui.settings.hasGeminiCredentials) {
+      _wantsLiveSession = false;
+      _liveConnectionHadError = true;
+      _ui = _ui.copyWith(
+        mood: RobotMood.curious,
+        statusBanner: '設定画面から Gemini API キーを設定すると音声会話できます！',
+      );
+      return false;
+    }
+
+    final myEpoch = ++_liveSessionEpoch;
+    _isStartingLive = true;
+    try {
+      await _stopWakeWordListening();
+      if (!_ref.mounted || myEpoch != _liveSessionEpoch || !_wantsLiveSession) {
+        return false;
+      }
+      final micPerm = await Permission.microphone.request();
+      if (!_ref.mounted || myEpoch != _liveSessionEpoch || !_wantsLiveSession) {
+        return false;
+      }
+      if (!micPerm.isGranted) {
+        _wantsLiveSession = false;
+        _liveConnectionHadError = true;
+        _ui = _ui.copyWith(statusBanner: 'マイク権限を許可してください');
+        return false;
+      }
+
+      final targetStyle = _ui.settings.faceStyle;
+      _ui = _ui.copyWith(
+        statusBanner: resumptionHandle != null
+            ? 'Gemini Live セッション引き継ぎ再接続中...'
+            : 'Gemini Live API に接続中...',
+        userTranscript: '',
+        aiTranscript: '',
+      );
+
+      final ok = await _live.connect(
+        apiKey: _ui.settings.apiKey,
+        ephemeralToken: _ui.settings.ephemeralToken,
+        modelName: _ui.settings.modelName,
+        memoryPromptBlock: _memorySnapshot.buildPromptMemoryBlock(
+          assistantName: targetStyle.profile.displayName,
+        ),
+        resumptionHandle: resumptionHandle,
+        faceStyle: targetStyle,
+      );
+      if (!_ref.mounted ||
+          !ok ||
+          myEpoch != _liveSessionEpoch ||
+          !_wantsLiveSession ||
+          !_live.isConnected) {
+        await _stopLiveMediaStreams();
+        if (_live.isConnected &&
+            (!_wantsLiveSession ||
+                !_ref.mounted ||
+                myEpoch != _liveSessionEpoch)) {
+          await _live.disconnect();
+        }
+        if (!ok) {
+          _wantsLiveSession = false;
+        }
+        return false;
+      }
+
+      _connectedLivePersona = targetStyle.persona;
+      await _audio.startCapture();
+      if (!_ref.mounted ||
+          myEpoch != _liveSessionEpoch ||
+          !_wantsLiveSession ||
+          !_live.isConnected) {
+        await _stopLiveMediaStreams();
+        if (_live.isConnected &&
+            (!_wantsLiveSession ||
+                !_ref.mounted ||
+                myEpoch != _liveSessionEpoch)) {
+          await _live.disconnect();
+        }
+        return false;
+      }
+
+      await _micSub?.cancel();
+      _micSub = _audio.micStream.listen((pcmBytes) {
+        _live.sendAudioPcm16k(pcmBytes);
+      });
+
+      _restartLiveVideoTimer();
+      _armLiveIdleTimer();
+      return true;
+    } finally {
+      _isStartingLive = false;
+    }
+  }
+
+  void _restartLiveVideoTimer() {
+    _videoFrameTimer?.cancel();
+    if (!_live.isConnected) {
+      _videoFrameTimer = null;
+      return;
+    }
+    final profile = ThermalPolicy.forLevel(_ui.thermalLevel);
+    final intervalSec = profile.effectiveLiveVideoIntervalSec(
+      spatialActive: _ui.spatial.isActive,
+    );
+    _videoFrameTimer = Timer.periodic(
+      Duration(seconds: intervalSec),
+      (_) async {
+        if (!_ref.mounted || !_live.isConnected) {
+          return;
+        }
+        final jpeg = _ui.spatial.isActive && !_ui.spatial.isDemoSimulated
+            ? await _spatial.captureAnnotatedJpeg(
+                waypoints: _ui.spatial.candidateWaypoints,
+                quality: profile.liveJpegQuality,
+              )
+            : await _camera.captureJpeg(
+                mode: _ui.cameraMode,
+                maxWidth: profile.liveJpegMaxWidth,
+                quality: profile.liveJpegQuality,
+              );
+        if (jpeg != null && _ref.mounted && _live.isConnected) {
+          _live.sendVideoFrameJpeg(jpeg);
+        }
+      },
+    );
+  }
+
+  Future<void> _stopLiveMediaStreams() async {
+    _videoFrameTimer?.cancel();
+    _videoFrameTimer = null;
+    await _micSub?.cancel();
+    _micSub = null;
+    await _audio.stopCapture();
+  }
+
+  Future<void> stopLiveSession() async {
+    _liveSessionEpoch++;
+    _wantsLiveSession = false;
+    _petTriggeredLive = false;
+    _petLiveIdleTimer?.cancel();
+    _petLiveIdleTimer = null;
+    _cancelLiveIdleTimer();
+    _liveConnectionHadError = false;
+    _connectedLivePersona = null;
+    _pendingResumptionHandle = null;
+    await _flushPendingTranscripts();
+    await _stopLiveMediaStreams();
+    await _live.disconnect();
+    if (!_ref.mounted) {
+      return;
+    }
+    _ui = _ui.copyWith(speechLevel: 0);
+    unawaited(_syncWakeWordListening());
+  }
+
+  void _onLiveEvent(GeminiLiveServerEvent event) {
+    if (event.interrupted) {
+      unawaited(_audio.clearPlayback());
+      unawaited(_flushPendingTranscripts());
+      _ui = _ui.copyWith(mood: RobotMood.listening, speechLevel: 0);
+    }
+
+    for (final chunk in event.audioChunks) {
+      _ui = _ui.copyWith(mood: RobotMood.speaking);
+      unawaited(_audio.playPcm24k(chunk));
+    }
+
+    var hasConversationActivity =
+        event.audioChunks.isNotEmpty ||
+        event.turnComplete ||
+        event.toolCalls.isNotEmpty;
+
+    if (event.inputTranscription != null) {
+      final hasUserText = event.inputTranscription!.trim().isNotEmpty;
+      if (_petTriggeredLive && hasUserText) {
+        _petTriggeredLive = false;
+        _petLiveIdleTimer?.cancel();
+        _petLiveIdleTimer = null;
+      }
+      if (hasUserText) {
+        hasConversationActivity = true;
+      }
+      _pendingUserTranscript.write(event.inputTranscription);
+      _ui = _ui.copyWith(userTranscript: _pendingUserTranscript.toString());
+    }
+    if (event.outputTranscription != null) {
+      _pendingAiTranscript.write(event.outputTranscription);
+      _ui = _ui.copyWith(aiTranscript: _pendingAiTranscript.toString());
+    }
+
+    if (hasConversationActivity && _live.isConnected && _wantsLiveSession) {
+      _armLiveIdleTimer();
+    }
+
+    if (event.turnComplete && !event.interrupted) {
+      unawaited(_flushPendingTranscripts());
+      _ui = _ui.copyWith(mood: RobotMood.listening);
+    }
+
+    if (event.goAwayTimeLeft != null && !_isReconnectingLive) {
+      unawaited(_reconnectLiveWithResumption());
+    }
+
+    // Gemini ツール呼び出しは順序逆転（move_robot の後に stop_robot 等）を防ぐため直列実行
+    for (final call in event.toolCalls) {
+      _toolCallQueue = _toolCallQueue.then((_) async {
+        if (!_ref.mounted) {
+          return;
+        }
+        await _executeToolCall(call);
+      });
+    }
+  }
+
+  Future<void> _flushPendingTranscripts() async {
+    final userText = _pendingUserTranscript.toString().trim();
+    final aiText = _pendingAiTranscript.toString().trim();
+    _pendingUserTranscript.clear();
+    _pendingAiTranscript.clear();
+    if (userText.isEmpty && aiText.isEmpty) {
+      return;
+    }
+    var next = _memorySnapshot;
+    if (userText.isNotEmpty) {
+      next = next.appendTurn(role: 'user', text: userText);
+    }
+    if (aiText.isNotEmpty) {
+      next = next.appendTurn(role: 'assistant', text: aiText);
+    }
+    _memorySnapshot = next;
+    await _memoryRepo.save(next);
+  }
+
+  Future<void> _reconnectLiveWithResumption() async {
+    if (!_ui.liveConnected || !_wantsLiveSession) {
+      return;
+    }
+    _pendingResumptionHandle = _live.latestResumptionHandle;
+    await _ensureDesiredLivePersona(hasPendingResumption: true);
+  }
+
+  static const _validMoveDirections = <String>{
+    'forward',
+    'backward',
+    'left',
+    'right',
+  };
+
+  _DriveAction _buildDriveAction({
+    required String direction,
+    int? durationMs,
+    int? distanceCm,
+    int? speed,
+    int? stopAtObstacleCm,
+  }) {
+    final clampedSpeed = (speed ?? 55).clamp(30, 100);
+    final effectiveDuration = distanceCm != null && distanceCm > 0
+        ? MotionController.estimateDurationMsForDistanceCm(
+            distanceCm,
+            speedPct: clampedSpeed,
+          )
+        : (durationMs ?? 800).clamp(200, 5000);
+    // 未知の direction は安全側（停止）へ倒す（前進フォールバック禁止）
+    final (l, r) = switch (direction) {
+      'forward' => (clampedSpeed, clampedSpeed),
+      'backward' => (-clampedSpeed, -clampedSpeed),
+      'left' => (clampedSpeed ~/ 2, clampedSpeed),
+      'right' => (clampedSpeed, clampedSpeed ~/ 2),
+      _ => (0, 0),
+    };
+    return _DriveAction(
+      leftPct: l,
+      rightPct: r,
+      durationMs: effectiveDuration,
+      distanceCm: distanceCm,
+      stopAtObstacleMm: stopAtObstacleCm != null ? stopAtObstacleCm * 10 : null,
+      checkRear: direction == 'backward',
+    );
+  }
+
+  Future<void> _executeToolCall(GeminiToolCall call) async {
+    var result = <String, dynamic>{'status': 'ok'};
+    switch (call.name) {
+      case 'move_robot':
+        final rawDir = (call.args['direction'] as String?)?.trim();
+        if (rawDir == null || !_validMoveDirections.contains(rawDir)) {
+          result = {
+            'queued': false,
+            'error': 'invalid direction: ${rawDir ?? "null"}',
+          };
+          break;
+        }
+        final dir = rawDir;
+        final durationMs = (call.args['duration_ms'] as num?)?.toInt();
+        final distanceCm = (call.args['distance_cm'] as num?)?.toInt();
+        final stopAtCm = (call.args['stop_at_obstacle_cm'] as num?)?.toInt();
+        final speed = (call.args['speed'] as num?)?.toInt();
+        final action = _buildDriveAction(
+          direction: dir,
+          durationMs: durationMs,
+          distanceCm: distanceCm,
+          speed: speed,
+          stopAtObstacleCm: stopAtCm,
+        );
+        unawaited(_enqueueActions([action]));
+        result = {
+          'queued': true,
+          'moved': dir,
+          'duration_ms': action.durationMs,
+          if (_ui.face.hasRearLidarDepth) ...{
+            'rear_lidar_mm': _ui.face.rearDepthMinMm,
+            'rear_lidar_left_mm': _ui.face.rearDepthLeftMm,
+            'rear_lidar_center_mm': _ui.face.rearDepthCenterMm,
+            'rear_lidar_right_mm': _ui.face.rearDepthRightMm,
+          },
+        };
+      case 'turn_angle':
+        final deg = ((call.args['degrees'] as num?)?.toDouble() ?? 180.0).clamp(
+          -360.0,
+          360.0,
+        );
+        unawaited(_enqueueActions([_TurnAction(deg)]));
+        result = {'queued': true, 'turned_degrees': deg};
+      case 'run_action_sequence':
+        final rawSteps = call.args['steps'];
+        final actions = <_QueuedAction>[];
+        if (rawSteps is List) {
+          for (final item in rawSteps.take(12)) {
+            if (item is! Map) {
+              continue;
+            }
+            final act = item['action'] as String? ?? '';
+            switch (act) {
+              case 'forward':
+              case 'backward':
+              case 'left':
+              case 'right':
+                actions.add(
+                  _buildDriveAction(
+                    direction: act,
+                    durationMs: (item['duration_ms'] as num?)?.toInt(),
+                    distanceCm: (item['distance_cm'] as num?)?.toInt(),
+                    speed: (item['speed'] as num?)?.toInt(),
+                  ),
+                );
+              case 'turn':
+                final deg = ((item['degrees'] as num?)?.toDouble() ?? 90.0)
+                    .clamp(-360.0, 360.0);
+                actions.add(_TurnAction(deg));
+              case 'dance':
+                actions.add(const _DanceAction());
+              case 'wait':
+                final ms = ((item['duration_ms'] as num?)?.toInt() ?? 500)
+                    .clamp(100, 3000);
+                actions.add(_WaitAction(ms));
+            }
+          }
+        }
+        unawaited(_enqueueActions(actions));
+        result = {'queued_steps': actions.length};
+      case 'set_follow_mode':
+        final modeStr = call.args['mode'] as String? ?? 'person';
+        final followMode = switch (modeStr) {
+          'face' => FollowMode.face,
+          'person' => FollowMode.person,
+          _ => FollowMode.off,
+        };
+        await setFollowMode(followMode);
+        result = {'follow_mode': followMode.name};
+      case 'save_memory':
+        final category = call.args['category'] as String? ?? 'episode';
+        final content = call.args['content'] as String? ?? '';
+        _memorySnapshot = _memorySnapshot.addFact(
+          category: category,
+          content: content,
+        );
+        await _memoryRepo.save(_memorySnapshot);
+        _ui = _ui.copyWith(
+          memories: _memorySnapshot.facts,
+          statusBanner: content.trim().isNotEmpty
+              ? '記憶を保存しました: ${content.trim()}'
+              : null,
+        );
+        result = {
+          'saved': true,
+          'total_memories': _memorySnapshot.facts.length,
+        };
+      case 'forget_memory':
+        final query = call.args['query'] as String? ?? '';
+        final res = _memorySnapshot.forgetFacts(query);
+        _memorySnapshot = res.snapshot;
+        await _memoryRepo.save(_memorySnapshot);
+        _ui = _ui.copyWith(
+          memories: _memorySnapshot.facts,
+          statusBanner: res.removedCount > 0
+              ? '記憶を ${res.removedCount} 件忘れました'
+              : null,
+        );
+        result = {'removed_count': res.removedCount};
+      case 'switch_camera_view':
+        final modeStr = call.args['mode'] as String? ?? 'dual_composite';
+        final camMode = switch (modeStr) {
+          'front' => CameraCaptureMode.frontOnly,
+          'rear' => CameraCaptureMode.rearUltraWide,
+          _ => CameraCaptureMode.dualComposite,
+        };
+        await setCameraMode(camMode);
+        result = {'camera_mode': modeStr};
+      case 'set_expression':
+        final moodStr = call.args['mood'] as String? ?? 'happy';
+        final mood = RobotMood.values.firstWhere(
+          (m) => m.name == moodStr,
+          orElse: () => RobotMood.happy,
+        );
+        setMood(mood);
+        result = {'mood': mood.name};
+      case 'do_happy_dance':
+        unawaited(_enqueueActions([const _DanceAction()]));
+        result = {'queued': true, 'dance': true};
+      case 'stop_robot':
+        await emergencyStop();
+        result = {'stopped': true};
+      case 'start_spatial_exploration':
+        final autoTurn180 = call.args['auto_turn_180'] as bool? ?? true;
+        final ok = await startSpatialExploration(autoTurn180: autoTurn180);
+        result = {
+          'started': ok,
+          'lidar_mesh_active': _ui.spatial.lidarMeshActive,
+          'demo_simulated': _ui.spatial.isDemoSimulated,
+          'waypoints': [
+            for (final w in _ui.spatial.candidateWaypoints)
+              {
+                'id': w.id,
+                'x_m': double.parse(w.x.toStringAsFixed(2)),
+                'z_m': double.parse(w.z.toStringAsFixed(2)),
+                'distance_m': double.parse(w.distanceM.toStringAsFixed(2)),
+                'bearing_deg': w.bearingDeg.round(),
+              },
+          ],
+        };
+      case 'stop_spatial_exploration':
+        final autoTurnBack = call.args['auto_turn_back'] as bool? ?? false;
+        await stopSpatialExploration(autoTurnBack: autoTurnBack);
+        result = {'stopped': true};
+      case 'navigate_to_waypoint':
+        final wpId = (call.args['waypoint_id'] as num?)?.toInt();
+        final xM = (call.args['x_m'] as num?)?.toDouble();
+        final zM = (call.args['z_m'] as num?)?.toDouble();
+        var ok = false;
+        if (wpId != null) {
+          ok = await navigateToWaypoint(wpId);
+        } else if (xM != null && zM != null) {
+          ok = await navigateToWorldPoint(xM, zM);
+        }
+        result = {
+          'navigating': ok,
+          'waypoint_count': _ui.spatial.plannedPath.length,
+          if (_ui.spatial.activeGoal != null) ...{
+            'goal_x_m': _ui.spatial.activeGoal!.x,
+            'goal_z_m': _ui.spatial.activeGoal!.z,
+          },
+        };
+      case 'return_home':
+        final ok = await returnHome();
+        result = {
+          'returning_home': ok,
+          'waypoint_count': _ui.spatial.plannedPath.length,
+        };
+      case 'inspect_detail':
+        final autoTurn180 = call.args['auto_turn_180'] as bool? ?? false;
+        final res = await captureInspectDetailPreview(
+          autoTurn180: autoTurn180,
+        );
+        result = {
+          'captured': res != null,
+          'optical_telephoto': res?.opticalTelephoto ?? false,
+          'source': res?.source ?? 'none',
+        };
+      default:
+        result = {'error': 'unknown tool ${call.name}'};
+    }
+
+    _live.sendToolResponse(id: call.id, name: call.name, result: result);
+  }
+
+  Future<void> deleteMemoryById(String id) async {
+    _memorySnapshot = _memorySnapshot.removeFactById(id);
+    await _memoryRepo.save(_memorySnapshot);
+    _ui = _ui.copyWith(memories: _memorySnapshot.facts);
+  }
+
+  Future<void> clearAllMemories() async {
+    _memorySnapshot = BotMemorySnapshot.empty;
+    await _memoryRepo.clear();
+    _ui = _ui.copyWith(memories: const []);
+  }
+
+  Future<void> _ensureDesiredLivePersona({
+    bool hasPendingResumption = false,
+  }) async {
+    if (_isReconnectingLive || _isStartingLive) {
+      return;
+    }
+    _isReconnectingLive = true;
+    var resumeOnce = hasPendingResumption;
+    try {
+      while (_ref.mounted &&
+          _wantsLiveSession &&
+          (resumeOnce ||
+              _ui.settings.faceStyle.persona != _connectedLivePersona)) {
+        final targetProfile = _ui.settings.faceStyle.profile;
+        final isPersonaMismatch =
+            _ui.settings.faceStyle.persona != _connectedLivePersona;
+        final handle = isPersonaMismatch ? null : _pendingResumptionHandle;
+        _pendingResumptionHandle = null;
+        resumeOnce = false;
+        _liveConnectionHadError = false;
+
+        await _stopLiveMediaStreams();
+        await _audio.clearPlayback();
+        await _flushPendingTranscripts();
+        if (!_ref.mounted || !_wantsLiveSession) {
+          break;
+        }
+        _ui = _ui.copyWith(
+          speechLevel: 0,
+          statusBanner:
+              '${targetProfile.displayName}（声: ${targetProfile.voiceName}）'
+              'に切り替え中...',
+        );
+        final ok = await _startLiveSessionOnce(resumptionHandle: handle);
+        if (!ok) {
+          break;
+        }
+      }
+    } finally {
+      _isReconnectingLive = false;
+      if (_ref.mounted && (!_wantsLiveSession || !_live.isConnected)) {
+        await _resetLiveDisconnectedState();
+      }
+    }
+  }
+
+  Future<void> _resetLiveDisconnectedState() async {
+    _wantsLiveSession = false;
+    _petTriggeredLive = false;
+    _petLiveIdleTimer?.cancel();
+    _petLiveIdleTimer = null;
+    _connectedLivePersona = null;
+    await _stopLiveMediaStreams();
+    if (_live.isConnected) {
+      await _live.disconnect();
+    }
+    if (!_ref.mounted) {
+      return;
+    }
+    final wasLive = _ui.liveConnected || _ui.mode == RobotMode.liveAi;
+    _ui = _ui.copyWith(
+      liveConnected: false,
+      mood: wasLive ? RobotMood.neutral : null,
+      mode: _ui.followMode != FollowMode.off
+          ? RobotMode.followFace
+          : RobotMode.idle,
+      speechLevel: 0,
+      statusBanner: _liveConnectionHadError
+          ? null
+          : _defaultBanner(_ui.settings),
+    );
+    unawaited(_syncWakeWordListening());
+  }
+
+}

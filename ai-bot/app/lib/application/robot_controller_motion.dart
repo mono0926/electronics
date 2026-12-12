@@ -1,0 +1,286 @@
+part of 'robot_controller.dart';
+
+/// ジャイロ旋回・ダンス・タイムドライブ・アクションキュー制御。
+extension RobotControllerMotion on RobotController {
+  void _onGyroEvent(GyroscopeEvent event) {
+    final now = DateTime.now();
+    final prev = _lastGyroTime;
+    _lastGyroTime = now;
+    if (prev == null) {
+      return;
+    }
+    final dtSec = now.difference(prev).inMicroseconds / 1000000.0;
+    if (dtSec <= 0 || dtSec > 0.25) {
+      return;
+    }
+    final yawDegPerSec = MotionController.computeTiltCompensatedYawDegPerSec(
+      gyroXRadPerSec: event.x,
+      gyroZRadPerSec: event.z,
+    );
+    _integratedYawDeg += yawDegPerSec * dtSec;
+
+    final target = _targetYawDeg;
+    if (target != null && _ui.isTurning) {
+      final remaining = target - _integratedYawDeg;
+      final cmd = MotionController.computeTurnVelocity(
+        remaining,
+        maxSpeedPct: _ui.settings.maxSpeedPercent,
+      );
+      if (cmd == MotorCommand.stop) {
+        _finishGyroTurn();
+      } else {
+        unawaited(sendMotor(cmd.leftPct, cmd.rightPct));
+      }
+    }
+  }
+
+  void _cancelQueuedActions() {
+    _sequenceEpoch++;
+    _actionQueue.clear();
+    _isDrainingQueue = false;
+    _finishGyroTurn();
+    _ui = _ui.copyWith(queuedActionCount: 0);
+  }
+
+  /// 会話接続を切らずに追従モード（off / face / person）だけを独立切替する。
+  Future<void> setCameraMode(CameraCaptureMode mode) async {
+    if (_ui.spatial.isActive) {
+      await stopSpatialExploration();
+    }
+    _ui = _ui.copyWith(cameraMode: mode);
+    if (mode == CameraCaptureMode.rearUltraWide) {
+      await _camera.switchCamera('rear');
+    } else if (mode == CameraCaptureMode.frontOnly) {
+      await _camera.switchCamera('front');
+    }
+  }
+
+  /// ジャイロを使って指定角度（例: +180° / -90°）だけその場旋回する（外部API）。
+  Future<void> turnByDegrees(double degrees) async {
+    _cancelQueuedActions();
+    _cancelSpatialNavigation();
+    await _performGyroTurn(_sequenceEpoch, degrees);
+  }
+
+  Future<void> _performGyroTurn(int epoch, double degrees) async {
+    if (epoch != _sequenceEpoch) {
+      return;
+    }
+    _finishGyroTurn();
+
+    _ui = _ui.copyWith(
+      isTurning: true,
+      mood: RobotMood.curious,
+      statusBanner: '${degrees.round()}° ターン中...',
+    );
+
+    if (_ui.settings.demoMode) {
+      final cmd = degrees >= 0
+          ? const MotorCommand(45, -45)
+          : const MotorCommand(-45, 45);
+      await sendMotor(cmd.leftPct, cmd.rightPct);
+      await Future<void>.delayed(
+        Duration(milliseconds: (degrees.abs() * 5).round().clamp(300, 1400)),
+      );
+      if (epoch == _sequenceEpoch) {
+        await sendMotor(0, 0);
+        _ui = _ui.copyWith(
+          isTurning: false,
+          statusBanner: _defaultBanner(_ui.settings),
+        );
+      }
+      return;
+    }
+
+    _integratedYawDeg = 0;
+    _targetYawDeg = degrees;
+    _turnTimedOut = false;
+    final completer = Completer<void>();
+    _turnCompleter = completer;
+
+    final initCmd = MotionController.computeTurnVelocity(
+      degrees,
+      maxSpeedPct: _ui.settings.maxSpeedPercent,
+    );
+    await sendMotor(initCmd.leftPct, initCmd.rightPct);
+
+    // 目標角度に応じたタイムアウト（90°≈2.0s / 180°≈4.0s / 360°≈6.5s）
+    final timeoutMs = (degrees.abs() * 22).round().clamp(1800, 6500);
+    _turnTimeoutTimer?.cancel();
+    _turnTimeoutTimer = Timer(
+      Duration(milliseconds: timeoutMs),
+      () => _finishGyroTurn(timedOut: true),
+    );
+
+    await completer.future;
+    if (_turnTimedOut && epoch == _sequenceEpoch && _ref.mounted) {
+      _ui = _ui.copyWith(
+        statusBanner:
+            '${degrees.round()}° 旋回がタイムアウトしました'
+            '（実測 ${_integratedYawDeg.round()}°）',
+      );
+    }
+  }
+
+  void _finishGyroTurn({bool timedOut = false}) {
+    _turnTimeoutTimer?.cancel();
+    _turnTimeoutTimer = null;
+    _targetYawDeg = null;
+    if (timedOut) {
+      _turnTimedOut = true;
+    }
+    if (_ui.isTurning) {
+      _ui = _ui.copyWith(isTurning: false);
+      unawaited(sendMotor(0, 0));
+    }
+    if (_turnCompleter != null && !_turnCompleter!.isCompleted) {
+      _turnCompleter!.complete();
+    }
+    _turnCompleter = null;
+  }
+
+  Future<void> doHappyDance() async {
+    _cancelQueuedActions();
+    _cancelSpatialNavigation();
+    await _performHappyDance(_sequenceEpoch);
+  }
+
+  Future<void> _performHappyDance(int epoch) async {
+    unawaited(_haptics.play(PetHapticPattern.dance));
+    _ui = _ui.copyWith(
+      mood: RobotMood.happy,
+      statusBanner: 'わーい！うれしいダンス中 🐶✨',
+    );
+    const steps = <(int, int, int)>[
+      (50, -50, 220),
+      (-50, 50, 260),
+      (50, -50, 260),
+      (-50, 50, 220),
+      (0, 0, 50),
+    ];
+    for (final (l, r, ms) in steps) {
+      if (epoch != _sequenceEpoch) {
+        return;
+      }
+      await sendMotor(l, r);
+      await Future<void>.delayed(Duration(milliseconds: ms));
+    }
+    if (epoch == _sequenceEpoch) {
+      _ui = _ui.copyWith(statusBanner: _defaultBanner(_ui.settings));
+    }
+  }
+
+  Future<void> _enqueueActions(List<_QueuedAction> actions) async {
+    if (actions.isEmpty) {
+      return;
+    }
+    _cancelSpatialNavigation();
+    _actionQueue.addAll(actions);
+    _ui = _ui.copyWith(queuedActionCount: _actionQueue.length);
+    if (_isDrainingQueue) {
+      return;
+    }
+    _isDrainingQueue = true;
+    final epoch = _sequenceEpoch;
+
+    try {
+      while (_actionQueue.isNotEmpty &&
+          epoch == _sequenceEpoch &&
+          _ref.mounted) {
+        final action = _actionQueue.removeFirst();
+        _ui = _ui.copyWith(queuedActionCount: _actionQueue.length);
+        switch (action) {
+          case _DriveAction():
+            await _performTimedDrive(epoch, action);
+          case _TurnAction():
+            await _performGyroTurn(epoch, action.degrees);
+          case _DanceAction():
+            await _performHappyDance(epoch);
+          case _WaitAction():
+            await Future<void>.delayed(
+              Duration(milliseconds: action.durationMs),
+            );
+        }
+      }
+    } finally {
+      if (epoch == _sequenceEpoch && _ref.mounted) {
+        _isDrainingQueue = false;
+        _ui = _ui.copyWith(queuedActionCount: 0);
+      }
+    }
+  }
+
+  Future<void> _performTimedDrive(int epoch, _DriveAction drive) async {
+    final useSpatialDist =
+        drive.distanceCm != null &&
+        drive.distanceCm! > 0 &&
+        _ui.spatial.isActive &&
+        _ui.spatial.pose.trackingState == SpatialTrackingState.normal;
+    final startX = _ui.spatial.pose.x;
+    final startZ = _ui.spatial.pose.z;
+    final targetDistM = (drive.distanceCm ?? 0) / 100.0;
+
+    var lastLeft = drive.leftPct;
+    var lastRight = drive.rightPct;
+    await sendMotor(lastLeft, lastRight);
+    const pollMs = 50;
+    var elapsedMs = 0;
+    var lastRefreshMs = 0;
+    while (elapsedMs < drive.durationMs &&
+        epoch == _sequenceEpoch &&
+        _ref.mounted) {
+      // ファーム側ガード作動（段差・衝突・ESTOP）を検知したら即座に打ち切る
+      if (_ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive ||
+          (!drive.checkRear && _ui.telemetry.isFrontBlocked) ||
+          (drive.checkRear && _ui.telemetry.isRearBlocked)) {
+        break;
+      }
+      if (useSpatialDist &&
+          _ui.spatial.pose.distanceTo(startX, startZ) >= targetDistM) {
+        break;
+      }
+      final stopMm = drive.stopAtObstacleMm;
+      if (stopMm != null) {
+        final sensorOk = drive.checkRear
+            ? _rearSensorHealthy
+            : _frontSensorHealthy;
+        final dist = drive.checkRear
+            ? _effectiveRearDistanceMm
+            : _effectiveFrontDistanceMm;
+        if (!sensorOk || dist <= stopMm) {
+          break;
+        }
+      }
+      var refreshedThisTick = false;
+      if (drive.checkRear && _ui.face.hasRearLidarDepth) {
+        final bias = MotionController.computeReactiveRearAvoidanceBias(
+          leftMm: _ui.face.rearDepthLeftMm,
+          centerMm: _ui.face.rearDepthCenterMm,
+          rightMm: _ui.face.rearDepthRightMm,
+        );
+        final nextL = (drive.leftPct + bias).clamp(-100, 100);
+        final nextR = (drive.rightPct - bias).clamp(-100, 100);
+        if (nextL != lastLeft || nextR != lastRight) {
+          lastLeft = nextL;
+          lastRight = nextR;
+          await sendMotor(nextL, nextR);
+          lastRefreshMs = elapsedMs;
+          refreshedThisTick = true;
+        }
+      }
+      // BLE 350ms コマンドリース期限を更新するため 100ms 毎に明示送信する
+      if (!refreshedThisTick && elapsedMs - lastRefreshMs >= 100) {
+        await sendMotor(lastLeft, lastRight);
+        lastRefreshMs = elapsedMs;
+      }
+      final slice = (drive.durationMs - elapsedMs).clamp(1, pollMs);
+      await Future<void>.delayed(Duration(milliseconds: slice));
+      elapsedMs += slice;
+    }
+    if (epoch == _sequenceEpoch && _ref.mounted) {
+      await sendMotor(0, 0);
+    }
+  }
+
+}

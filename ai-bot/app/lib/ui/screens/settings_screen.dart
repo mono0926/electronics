@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ai_bot_app/application/robot_controller.dart';
 import 'package:ai_bot_app/data/ble_robot_service.dart';
+import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
   late TextEditingController _apiKeyCtrl;
   late TextEditingController _tokenCtrl;
   late TextEditingController _modelCtrl;
+  late TextEditingController _blePinCtrl;
 
   @override
   void initState() {
@@ -23,6 +25,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     _apiKeyCtrl = TextEditingController(text: s.apiKey);
     _tokenCtrl = TextEditingController(text: s.ephemeralToken);
     _modelCtrl = TextEditingController(text: s.modelName);
+    _blePinCtrl = TextEditingController(text: s.blePin);
   }
 
   @override
@@ -30,12 +33,14 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     _apiKeyCtrl.dispose();
     _tokenCtrl.dispose();
     _modelCtrl.dispose();
+    _blePinCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _saveTextFields() async {
     final ctrl = ref.read(robotControllerProvider.notifier);
     final current = ref.read(robotControllerProvider).settings;
+    final nextPin = _blePinCtrl.text.trim();
     await ctrl.updateSettings(
       current.copyWith(
         apiKey: _apiKeyCtrl.text.trim(),
@@ -43,6 +48,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
         modelName: _modelCtrl.text.trim().isEmpty
             ? 'gemini-3.8-live'
             : _modelCtrl.text.trim(),
+        blePin: nextPin.length >= 4 ? nextPin : BleProtocol.defaultBlePin,
       ),
     );
     if (mounted) {
@@ -54,8 +60,18 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(robotControllerProvider);
-    final s = ui.settings;
+    final s = ref.watch(robotControllerProvider.select((u) => u.settings));
+    final memories = ref.watch(
+      robotControllerProvider.select((u) => u.memories),
+    );
+    final bleStatus = ref.watch(
+      robotControllerProvider.select((u) => u.bleStatus),
+    );
+    final bleBanner = ref.watch(
+      robotControllerProvider.select(
+        (u) => u.statusBanner.startsWith('BLE') ? u.statusBanner : '',
+      ),
+    );
     final ctrl = ref.read(robotControllerProvider.notifier);
     final ble = ref.read(bleServiceProvider);
 
@@ -225,10 +241,10 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'AI Bot の記憶（端末内暗号化保存: ${ui.memories.length}件）',
+                  'AI Bot の記憶（端末内暗号化保存: ${memories.length}件）',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                if (ui.memories.isNotEmpty)
+                if (memories.isNotEmpty)
                   TextButton.icon(
                     onPressed: () => unawaited(ctrl.clearAllMemories()),
                     icon: const Icon(Icons.delete_sweep),
@@ -236,7 +252,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                   ),
               ],
             ),
-            if (ui.memories.isEmpty)
+            if (memories.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
                 child: Text(
@@ -244,7 +260,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 ),
               )
             else
-              for (final mem in ui.memories)
+              for (final mem in memories)
                 ListTile(
                   dense: true,
                   leading: Chip(label: Text(mem.category)),
@@ -260,36 +276,36 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'BLE デバイス接続',
+                  'BLE デバイス接続（チャレンジ認証）',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 FilledButton.icon(
                   onPressed:
                       (s.demoMode ||
-                          ui.bleStatus == BleConnectionStatus.scanning ||
-                          ui.bleStatus == BleConnectionStatus.connecting)
+                          bleStatus == BleConnectionStatus.scanning ||
+                          bleStatus == BleConnectionStatus.connecting)
                       ? null
                       : () {
-                          if (ui.bleStatus == BleConnectionStatus.connected) {
+                          if (bleStatus == BleConnectionStatus.connected) {
                             unawaited(ble.disconnect());
                           } else {
                             unawaited(ble.startScan());
                           }
                         },
                   icon:
-                      (ui.bleStatus == BleConnectionStatus.scanning ||
-                          ui.bleStatus == BleConnectionStatus.connecting)
+                      (bleStatus == BleConnectionStatus.scanning ||
+                          bleStatus == BleConnectionStatus.connecting)
                       ? const SizedBox(
                           width: 14,
                           height: 14,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : Icon(
-                          ui.bleStatus == BleConnectionStatus.connected
+                          bleStatus == BleConnectionStatus.connected
                               ? Icons.link_off
                               : Icons.bluetooth_searching,
                         ),
-                  label: Text(switch (ui.bleStatus) {
+                  label: Text(switch (bleStatus) {
                     BleConnectionStatus.scanning => 'スキャン中...',
                     BleConnectionStatus.connecting => '接続中...',
                     BleConnectionStatus.connected => '切断',
@@ -299,6 +315,16 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _blePinCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'BLE 認証 PIN（4〜16文字・初期値 202612）',
+                helperText: 'ESP32 シリアルの p<PIN> で変更した値と一致させて保存してください',
+                border: OutlineInputBorder(),
+              ),
+            ),
             StreamBuilder<List<DiscoveredBotDevice>>(
               stream: ble.devicesStream,
               builder: (context, snapshot) {
@@ -307,8 +333,8 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
-                      ui.statusBanner.startsWith('BLE')
-                          ? ui.statusBanner
+                      bleBanner.isNotEmpty
+                          ? bleBanner
                           : 'デモモードを OFF にして「スキャン」を押すと AI-Bot-ESP32 を検索します',
                     ),
                   );
@@ -321,7 +347,10 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                         title: Text(d.name),
                         subtitle: Text('${d.id} (${d.rssi} dBm)'),
                         trailing: FilledButton(
-                          onPressed: () => unawaited(ble.connect(d.device)),
+                          onPressed: () {
+                            ble.setAuthPin(_blePinCtrl.text.trim());
+                            unawaited(ble.connect(d.device));
+                          },
                           child: const Text('接続'),
                         ),
                       ),

@@ -1,3 +1,4 @@
+import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -7,6 +8,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
   static const _keyApiKey = 'ai_bot_gemini_api_key';
   static const _keyToken = 'ai_bot_gemini_ephemeral_token';
   static const _keyModel = 'ai_bot_gemini_model';
+  static const _keyBlePin = 'ai_bot_ble_pin';
   static const _keyMaxSpeed = 'ai_bot_max_speed';
   static const _keyLeftTrim = 'ai_bot_left_trim';
   static const _keyRightTrim = 'ai_bot_right_trim';
@@ -23,6 +25,9 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         apiKey: values[_keyApiKey] ?? '',
         ephemeralToken: values[_keyToken] ?? '',
         modelName: values[_keyModel] ?? 'gemini-3.8-live',
+        blePin: (values[_keyBlePin]?.trim().isNotEmpty ?? false)
+            ? values[_keyBlePin]!.trim()
+            : BleProtocol.defaultBlePin,
         maxSpeedPercent:
             int.tryParse(values[_keyMaxSpeed] ?? '')?.clamp(30, 100) ?? 65,
         leftTrim:
@@ -53,6 +58,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
       _storage.write(key: _keyApiKey, value: settings.apiKey),
       _storage.write(key: _keyToken, value: settings.ephemeralToken),
       _storage.write(key: _keyModel, value: settings.modelName),
+      _storage.write(key: _keyBlePin, value: settings.blePin),
       _storage.write(
         key: _keyMaxSpeed,
         value: settings.maxSpeedPercent.toString(),

@@ -1,12 +1,21 @@
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 /// ESP32 (`ai_bot.ino`) と完全一致する BLE GATT 定数およびバイナリプロトコル。
 class BleProtocol._() {
   static const String deviceName = 'AI-Bot-ESP32';
-  static const String serviceUuid = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-  static const String commandCharUuid = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+  static const String serviceUuid = 'a1b07001-5e4d-4c3b-9a2f-10a1b0700001';
+  static const String commandCharUuid = 'a1b07002-5e4d-4c3b-9a2f-10a1b0700001';
   static const String telemetryCharUuid =
-      '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+      'a1b07003-5e4d-4c3b-9a2f-10a1b0700001';
+  static const String authCharUuid = 'a1b07004-5e4d-4c3b-9a2f-10a1b0700001';
+
+  static const String defaultBlePin = '202612';
+  static const int authNonceLength = 8;
+  static const int authResponseLength = 8;
+  static const int authResultOk = 0x01;
 
   static const int commandHeader = 0xA5;
   static const int cmdFlagEstop = 1 << 0;
@@ -25,8 +34,20 @@ class BleProtocol._() {
   static const int flag2CliffRearOk = 1 << 1;
   static const int flag2DegradedSpeed = 1 << 2;
   static const int flag2TofStaleErr = 1 << 3;
+  static const int flag2AuthRequired = 1 << 4;
 
   static const int invalidDistanceMm = 0xFFFF;
+
+  /// 8 Byte ランダム nonce と共有 PIN から SHA-256 チャレンジ応答 (先頭 8 Bytes) を生成する。
+  static Uint8List computeAuthResponse({
+    required List<int> nonce,
+    required String pin,
+  }) {
+    final pinBytes = utf8.encode(pin);
+    final cappedPin = pinBytes.length > 32 ? pinBytes.sublist(0, 32) : pinBytes;
+    final digest = sha256.convert([...nonce, ...cappedPin]);
+    return Uint8List.fromList(digest.bytes.sublist(0, authResponseLength));
+  }
 
   /// iPhone -> ESP32 制御コマンド (4 Bytes) を生成する。
   static Uint8List encodeCommand({
@@ -114,6 +135,8 @@ class const BotTelemetry({
       (safetyFlags2 & BleProtocol.flag2DegradedSpeed) != 0;
   bool get hasTofStaleError =>
       (safetyFlags2 & BleProtocol.flag2TofStaleErr) != 0;
+  bool get isAuthRequired =>
+      (safetyFlags2 & BleProtocol.flag2AuthRequired) != 0;
 
   /// テレメトリが直近 [maxAge] 以内に受信された新鮮なデータかどうかを返す。
   bool isFresh({

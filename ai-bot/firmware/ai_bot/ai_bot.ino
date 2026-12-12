@@ -19,8 +19,11 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
+#include <Preferences.h>
 #include <Adafruit_VL53L0X.h>
+#include <esp_random.h>
 #include <esp_task_wdt.h>
+#include <mbedtls/sha256.h>
 
 // ============================================================================
 // ピンアサイン (ai-bot/hardware/wiring.md と完全一致)
@@ -56,12 +59,21 @@ constexpr uint8_t ADDR_VL53_CLIFF_FRONT = 0x32;
 constexpr uint8_t ADDR_VL53_CLIFF_REAR  = 0x33;
 
 // ============================================================================
-// BLE GATT UUID 定義 (ai-bot/docs/architecture.md と完全一致)
+// BLE GATT UUID 定義 (ai-bot/docs/architecture.md と完全一致 — 独自 UUID)
 // ============================================================================
 static const char* DEVICE_NAME       = "AI-Bot-ESP32";
-static const char* SERVICE_UUID      = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
-static const char* CHAR_CMD_UUID     = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
-static const char* CHAR_TELEM_UUID   = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+static const char* SERVICE_UUID      = "a1b07001-5e4d-4c3b-9a2f-10a1b0700001";
+static const char* CHAR_CMD_UUID     = "a1b07002-5e4d-4c3b-9a2f-10a1b0700001";
+static const char* CHAR_TELEM_UUID   = "a1b07003-5e4d-4c3b-9a2f-10a1b0700001";
+static const char* CHAR_AUTH_UUID    = "a1b07004-5e4d-4c3b-9a2f-10a1b0700001";
+
+// アプリ層 BLE 認証 PIN（公開リポのため初期値は汎用値。シリアル p<新PIN> で NVS へ変更可）
+#ifndef AI_BOT_DEFAULT_BLE_PIN
+#define AI_BOT_DEFAULT_BLE_PIN "202612"
+#endif
+constexpr size_t   AUTH_NONCE_LEN    = 8;
+constexpr size_t   AUTH_RESPONSE_LEN = 8;
+constexpr uint8_t  AUTH_MAX_FAILURES = 3;
 
 // ============================================================================
 // PWM (LEDC) 設定 - ESP32 Arduino Core 2.x / 3.x 両対応
@@ -122,6 +134,7 @@ constexpr uint8_t FLAG2_CLIFF_FRONT_OK = (1 << 0);
 constexpr uint8_t FLAG2_CLIFF_REAR_OK  = (1 << 1);
 constexpr uint8_t FLAG2_DEGRADED_SPEED = (1 << 2); // いずれかのToF未接続で安全低速制限中
 constexpr uint8_t FLAG2_TOF_STALE_ERR  = (1 << 3); // 初期化済みToFのI2C固着/エラー検知
+constexpr uint8_t FLAG2_AUTH_REQUIRED  = (1 << 4); // BLE アプリ層チャレンジ認証待ち
 
 // コマンド flags ビット定義
 constexpr uint8_t CMD_FLAG_ESTOP       = (1 << 0);
@@ -164,12 +177,18 @@ TofSensorState rearTof;
 TofSensorState cliffFrontTof;
 TofSensorState cliffRearTof;
 
-volatile int8_t  targetLeftPct  = 0;
-volatile int8_t  targetRightPct = 0;
-volatile uint8_t cmdFlags       = 0;
-volatile uint32_t lastCmdMs     = 0;
-volatile bool    bleConnected   = false;
-volatile bool    estopRequested = false;
+volatile int8_t   targetLeftPct    = 0;
+volatile int8_t   targetRightPct   = 0;
+volatile uint8_t  cmdFlags         = 0;
+volatile uint32_t lastCmdMs        = 0;
+volatile bool     bleConnected     = false;
+volatile bool     bleAuthenticated = false;
+volatile bool     estopRequested   = false;
+
+uint8_t  authNonce[AUTH_NONCE_LEN] = {0};
+uint8_t  authFailCount             = 0;
+String   activeBlePin              = AI_BOT_DEFAULT_BLE_PIN;
+Preferences authPrefs;
 
 int      currentLeftPct  = 0;
 int      currentRightPct = 0;
@@ -185,7 +204,33 @@ portMUX_TYPE cmdMux = portMUX_INITIALIZER_UNLOCKED;
 volatile bool serialTestActive = false;
 uint32_t      serialTestUntil  = 0;
 
+BLEServer*         pBleServer     = nullptr;
 BLECharacteristic* pTelemetryChar = nullptr;
+BLECharacteristic* pAuthChar      = nullptr;
+
+void computeAuthDigest(const uint8_t nonce[AUTH_NONCE_LEN], const String& pin, uint8_t out32[32]) {
+  const size_t pinLen = pin.length();
+  const size_t totalLen = AUTH_NONCE_LEN + pinLen;
+  uint8_t buf[AUTH_NONCE_LEN + 32];
+  const size_t copyPinLen = (pinLen > 32) ? 32 : pinLen;
+  memcpy(buf, nonce, AUTH_NONCE_LEN);
+  memcpy(buf + AUTH_NONCE_LEN, pin.c_str(), copyPinLen);
+  const size_t effectiveLen = AUTH_NONCE_LEN + copyPinLen;
+  (void)totalLen;
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+  mbedtls_sha256(buf, effectiveLen, out32, 0);
+#else
+  mbedtls_sha256_ret(buf, effectiveLen, out32, 0);
+#endif
+}
+
+void refreshAuthChallenge() {
+  esp_fill_random(authNonce, AUTH_NONCE_LEN);
+  authFailCount = 0;
+  if (pAuthChar != nullptr) {
+    pAuthChar->setValue(authNonce, AUTH_NONCE_LEN);
+  }
+}
 
 // ============================================================================
 // モーター駆動ヘルパー
@@ -263,25 +308,69 @@ class BotServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) override {
     (void)pServer;
     portENTER_CRITICAL(&cmdMux);
-    bleConnected   = true;
-    targetLeftPct  = 0;
-    targetRightPct = 0;
-    cmdFlags       = 0;
-    lastCmdMs      = millis();
-    estopRequested = false;
+    bleConnected     = true;
+    bleAuthenticated = false;
+    targetLeftPct    = 0;
+    targetRightPct   = 0;
+    cmdFlags         = 0;
+    lastCmdMs        = millis();
+    estopRequested   = false;
     portEXIT_CRITICAL(&cmdMux);
-    Serial.println("[BLE] Connected");
+    refreshAuthChallenge();
+    Serial.println("[BLE] Connected (awaiting challenge-response auth)");
   }
 
   void onDisconnect(BLEServer* pServer) override {
     portENTER_CRITICAL(&cmdMux);
-    bleConnected   = false;
-    targetLeftPct  = 0;
-    targetRightPct = 0;
-    estopRequested = true;
+    bleConnected     = false;
+    bleAuthenticated = false;
+    targetLeftPct    = 0;
+    targetRightPct   = 0;
+    estopRequested   = true;
     portEXIT_CRITICAL(&cmdMux);
     Serial.println("[BLE] Disconnected -> Stopping motors, restarting advertising");
     pServer->getAdvertising()->start();
+  }
+};
+
+class AuthCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* pCharacteristic) override {
+    auto val = pCharacteristic->getValue();
+    if (val.length() != AUTH_RESPONSE_LEN) {
+      uint8_t failByte = 0x00;
+      pCharacteristic->setValue(&failByte, 1);
+      Serial.println("[BLE Auth] Invalid response length");
+      return;
+    }
+    const uint8_t* data = reinterpret_cast<const uint8_t*>(val.c_str());
+    uint8_t expected[32];
+    computeAuthDigest(authNonce, activeBlePin, expected);
+
+    // 定数時間比較でタイミング漏洩を防止
+    uint8_t diff = 0;
+    for (size_t i = 0; i < AUTH_RESPONSE_LEN; ++i) {
+      diff |= (data[i] ^ expected[i]);
+    }
+
+    if (diff == 0) {
+      portENTER_CRITICAL(&cmdMux);
+      bleAuthenticated = true;
+      lastCmdMs        = millis();
+      portEXIT_CRITICAL(&cmdMux);
+      authFailCount = 0;
+      uint8_t okByte = 0x01;
+      pCharacteristic->setValue(&okByte, 1);
+      Serial.println("[BLE Auth] Authenticated OK");
+    } else {
+      authFailCount++;
+      uint8_t failByte = 0x00;
+      pCharacteristic->setValue(&failByte, 1);
+      Serial.printf("[BLE Auth] Failed (%u/%u)\n", authFailCount, AUTH_MAX_FAILURES);
+      if (authFailCount >= AUTH_MAX_FAILURES && pBleServer != nullptr) {
+        Serial.println("[BLE Auth] Too many failures -> Disconnecting");
+        pBleServer->disconnect(pBleServer->getConnId());
+      }
+    }
   }
 };
 
@@ -299,6 +388,19 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
     int8_t left  = static_cast<int8_t>(data[1]);
     int8_t right = static_cast<int8_t>(data[2]);
     uint8_t flags = data[3];
+
+    // 未認証時は緊急停止 (ESTOP) のみ受理し、駆動指令・BYPASS_TOF は完全に拒否する
+    if (!bleAuthenticated) {
+      if (flags & CMD_FLAG_ESTOP) {
+        portENTER_CRITICAL(&cmdMux);
+        targetLeftPct  = 0;
+        targetRightPct = 0;
+        cmdFlags       = CMD_FLAG_ESTOP;
+        estopRequested = true;
+        portEXIT_CRITICAL(&cmdMux);
+      }
+      return;
+    }
 
     left  = constrain(left,  static_cast<int8_t>(-100), static_cast<int8_t>(100));
     right = constrain(right, static_cast<int8_t>(-100), static_cast<int8_t>(100));
@@ -465,12 +567,24 @@ void handleSerialCommands() {
         hardStopMotors();
         Serial.println("[TEST] STOP");
         break;
+      case 'p': { // BLE PIN 変更 (例: p654321)
+        String newPin = Serial.readStringUntil('\n');
+        newPin.trim();
+        if (newPin.length() >= 4 && newPin.length() <= 16) {
+          activeBlePin = newPin;
+          authPrefs.putString("pin", activeBlePin);
+          Serial.println("[AUTH] BLE PIN updated and saved to NVS");
+        } else {
+          Serial.println("[AUTH] Usage: p<4..16 chars> (e.g. p202612)");
+        }
+        break;
+      }
       case 't': // ToF & 状態表示
         Serial.printf(
-            "[STATUS] BLE=%d Front=%umm(ok=%d) Rear=%umm(ok=%d) "
+            "[STATUS] BLE=%d Auth=%d Front=%umm(ok=%d) Rear=%umm(ok=%d) "
             "CliffF=%umm(ok=%d) CliffR=%umm(ok=%d) "
             "L=%d R=%d Flags=0x%02X Flags2=0x%02X\n",
-            bleConnected ? 1 : 0,
+            bleConnected ? 1 : 0, bleAuthenticated ? 1 : 0,
             frontTof.distMm, frontTof.healthy ? 1 : 0,
             rearTof.distMm, rearTof.healthy ? 1 : 0,
             cliffFrontTof.distMm, cliffFrontTof.healthy ? 1 : 0,
@@ -524,11 +638,18 @@ void setup() {
   esp_task_wdt_add(NULL);
 #endif
 
-  BLEDevice::init(DEVICE_NAME);
-  BLEServer* pServer = BLEDevice::createServer();
-  pServer->setCallbacks(new BotServerCallbacks());
+  // NVS から BLE 認証 PIN を読込（未設定時は初期値 AI_BOT_DEFAULT_BLE_PIN）
+  authPrefs.begin("ai-bot-auth", false);
+  String savedPin = authPrefs.getString("pin", AI_BOT_DEFAULT_BLE_PIN);
+  if (savedPin.length() >= 4 && savedPin.length() <= 16) {
+    activeBlePin = savedPin;
+  }
 
-  BLEService* pService = pServer->createService(SERVICE_UUID);
+  BLEDevice::init(DEVICE_NAME);
+  pBleServer = BLEDevice::createServer();
+  pBleServer->setCallbacks(new BotServerCallbacks());
+
+  BLEService* pService = pBleServer->createService(SERVICE_UUID);
   BLECharacteristic* pCmdChar = pService->createCharacteristic(
       CHAR_CMD_UUID,
       BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
@@ -539,14 +660,20 @@ void setup() {
       BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   pTelemetryChar->addDescriptor(new BLE2902());
 
+  pAuthChar = pService->createCharacteristic(
+      CHAR_AUTH_UUID,
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE);
+  pAuthChar->setCallbacks(new AuthCallbacks());
+  refreshAuthChallenge();
+
   pService->start();
   BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
   pAdvertising->setScanResponse(true);
   pAdvertising->start();
 
-  Serial.println("[BLE] Advertising as AI-Bot-ESP32");
-  Serial.println("Serial test keys: f=forward, b=back, l=left, r=right, s=stop, t=status");
+  Serial.println("[BLE] Advertising as AI-Bot-ESP32 (Challenge-Response Auth enabled)");
+  Serial.println("Serial test keys: f=forward, b=back, l=left, r=right, s=stop, t=status, p<PIN>=set PIN");
 }
 
 void loop() {
@@ -583,6 +710,7 @@ void loop() {
     const uint8_t  snapCmdFlags  = cmdFlags;
     const uint32_t snapLastCmdMs = lastCmdMs;
     const bool     snapBleConn   = bleConnected;
+    const bool     snapBleAuth   = bleAuthenticated;
     const bool     snapTestAct   = serialTestActive;
     portEXIT_CRITICAL(&cmdMux);
 
@@ -603,6 +731,7 @@ void loop() {
     if (cliffRearTof.healthy)  flags2 |= FLAG2_CLIFF_REAR_OK;
     if (anyMissingSensor)      flags2 |= FLAG2_DEGRADED_SPEED;
     if (anyStaleError)         flags2 |= FLAG2_TOF_STALE_ERR;
+    if (snapBleConn && !snapBleAuth) flags2 |= FLAG2_AUTH_REQUIRED;
 
     int effTargetL = 0;
     int effTargetR = 0;
@@ -618,7 +747,7 @@ void loop() {
         targetRightPct = 0;
         portEXIT_CRITICAL(&cmdMux);
       }
-    } else if (!snapBleConn || (now - snapLastCmdMs > BLE_WATCHDOG_MS)) {
+    } else if (!snapBleConn || !snapBleAuth || (now - snapLastCmdMs > BLE_WATCHDOG_MS)) {
       flags |= FLAG_WATCHDOG_STOP;
     } else if (snapCmdFlags & CMD_FLAG_ESTOP) {
       flags |= FLAG_ESTOP_ACTIVE;

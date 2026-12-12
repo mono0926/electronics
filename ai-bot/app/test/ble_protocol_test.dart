@@ -637,6 +637,64 @@ void main() {
         );
       },
     );
+
+    test(
+      'BLE SHA-256 auth accepts matching PIN and rejects wrong PIN',
+      () async {
+        final nonce = <int>[1, 2, 3, 4, 5, 6, 7, 8];
+        final expected = BleProtocol.computeAuthResponse(
+          nonce: nonce,
+          pin: '202612',
+        );
+        expect(expected.length, BleProtocol.authResponseLength);
+
+        // 同一入力なら決定論的に一致、異なるPINなら不一致
+        expect(
+          BleProtocol.computeAuthResponse(nonce: nonce, pin: '202612'),
+          expected,
+        );
+        expect(
+          BleProtocol.computeAuthResponse(nonce: nonce, pin: '999999'),
+          isNot(expected),
+        );
+
+        // 正常PINハンドシェイク
+        final okSvc = BleRobotService()..setAuthPin('202612');
+        addTearDown(okSvc.dispose);
+        var stateBytes = nonce;
+        final authed = await okSvc.performAuthHandshakeForTest(
+          readAuth: () async => stateBytes,
+          writeAuth: (written) async {
+            final match =
+                written.length == expected.length &&
+                List.generate(
+                  expected.length,
+                  (i) => written[i] == expected[i],
+                ).every((v) => v);
+            stateBytes = [match ? BleProtocol.authResultOk : 0x00];
+          },
+        );
+        expect(authed, isTrue);
+
+        // 不正PINハンドシェイクは拒否
+        final badSvc = BleRobotService()..setAuthPin('000000');
+        addTearDown(badSvc.dispose);
+        stateBytes = nonce;
+        final badAuthed = await badSvc.performAuthHandshakeForTest(
+          readAuth: () async => stateBytes,
+          writeAuth: (written) async {
+            final match =
+                written.length == expected.length &&
+                List.generate(
+                  expected.length,
+                  (i) => written[i] == expected[i],
+                ).every((v) => v);
+            stateBytes = [match ? BleProtocol.authResultOk : 0x00];
+          },
+        );
+        expect(badAuthed, isFalse);
+      },
+    );
   });
 }
 
