@@ -109,6 +109,10 @@
    - **ジャイロ 180° ターン**: `CoreMotion` の Yaw 角を積分・目標角との差分で P 制御し、どの床材でもピタッと 90° / 180° 旋回を実現。
 2. **会話・自律制御（`CONVERSATION` ＋ 追従同時稼働）：Gemini Live API**
    - `AVAudioEngine`（`.voiceChat` ハードウェアエコーキャンセル有効）により 16kHz PCM マイク入力と 24kHz PCM スピーカー出力をリアルタイム双方向ストリーミング。
+   - **オンデバイス・ウェイクワード待機（API コスト ¥0）**:
+     - `WakeWordPlugin.swift` が Apple Speech（`SFSpeechRecognizer` + `requiresOnDeviceRecognition = true`）を用いて完全オンデバイスで待機し、待機中のクラウド API 課金を発生させない（約 50 秒周期で認識タスクを自動ローテーション）。
+     - キャラクターごとのウェイクワード（`みぃちゃん` / `ここね` / `パップ` / `カオモジ` とかな・表記ゆれを `WakeWordMatcher` で正規化）を検出すると即座に認識と `AVAudioSession` を停止してマイクを排他解放し、Gemini Live セッションを自動起動して後続発話文も引き継ぐ。
+     - Live 切断・無音アイドル自動切断後、および熱制限解除時は自動でウェイクワード待機へ復帰する（設定画面から ON/OFF 切替可能）。
    - **デュアルカメラ同時利用（`AVCaptureMultiCamSession`）**:
      - iPhone 11（A13 Bionic）は前面 12MP Wide ＋ 背面 12MP Ultra Wide (0.5x) の同時キャプチャにハードウェア対応。
      - `DualCameraVisionPlugin.swift` により、`[FRONT | REAR]` の横並び合成 JPEG（または前面のみ / 背面超広角のみ）を 1fps で Gemini Live API へ送信しつつ、同時に前面フレームで Apple Vision 顔・全身検出を実行可能。

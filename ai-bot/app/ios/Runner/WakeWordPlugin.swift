@@ -1,0 +1,349 @@
+import AVFoundation
+import Flutter
+import Speech
+
+@objc final class WakeWordPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
+  private var eventSink: FlutterEventSink?
+  private let queue = DispatchQueue(label: "ai_bot.wake_word")
+
+  private var audioEngine: AVAudioEngine?
+  private var speechRecognizer: SFSpeechRecognizer?
+  private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+  private var recognitionTask: SFSpeechRecognitionTask?
+  private var rotationTimer: DispatchSourceTimer?
+  private var restartWorkItem: DispatchWorkItem?
+
+  private var isListening = false
+  private var listeningEpoch: UInt64 = 0
+  private var currentKeywords: [String] = []
+  private var currentLocaleId = "ja-JP"
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let instance = WakeWordPlugin()
+    let methodChannel = FlutterMethodChannel(
+      name: "ai_bot/wake_word",
+      binaryMessenger: registrar.messenger()
+    )
+    registrar.addMethodCallDelegate(instance, channel: methodChannel)
+
+    let eventChannel = FlutterEventChannel(
+      name: "ai_bot/wake_word_events",
+      binaryMessenger: registrar.messenger()
+    )
+    eventChannel.setStreamHandler(instance)
+  }
+
+  deinit {
+    queue.sync {
+      stopInternal(deactivateSession: false)
+    }
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
+    -> FlutterError?
+  {
+    eventSink = events
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    return nil
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "isSupported":
+      let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ja-JP"))
+      result(recognizer?.supportsOnDeviceRecognition ?? false)
+
+    case "startListening":
+      let args = call.arguments as? [String: Any]
+      let keywords = (args?["keywords"] as? [String] ?? [])
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+      let localeId = (args?["locale"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let resolvedLocale = (localeId?.isEmpty == false) ? localeId! : "ja-JP"
+
+      guard !keywords.isEmpty else {
+        result(false)
+        return
+      }
+
+      requestPermissionsAndStart(keywords: keywords, localeId: resolvedLocale, result: result)
+
+    case "stopListening":
+      queue.async { [weak self] in
+        self?.stopInternal(deactivateSession: true)
+        DispatchQueue.main.async {
+          result(nil)
+        }
+      }
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func requestPermissionsAndStart(
+    keywords: [String],
+    localeId: String,
+    result: @escaping FlutterResult
+  ) {
+    let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId))
+    guard let recognizer, recognizer.supportsOnDeviceRecognition else {
+      result(false)
+      return
+    }
+
+    SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
+      guard authStatus == .authorized else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
+
+      AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+        guard granted, let self else {
+          DispatchQueue.main.async { result(false) }
+          return
+        }
+
+        self.queue.async {
+          let started = self.startInternal(keywords: keywords, localeId: localeId)
+          DispatchQueue.main.async {
+            result(started)
+          }
+        }
+      }
+    }
+  }
+
+  private func startInternal(keywords: [String], localeId: String) -> Bool {
+    stopInternal(deactivateSession: false)
+
+    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)),
+      recognizer.isAvailable,
+      recognizer.supportsOnDeviceRecognition
+    else {
+      return false
+    }
+
+    currentKeywords = keywords
+    currentLocaleId = localeId
+    speechRecognizer = recognizer
+    isListening = true
+
+    return beginRecognitionSession()
+  }
+
+  private func beginRecognitionSession() -> Bool {
+    guard isListening, let recognizer = speechRecognizer, recognizer.isAvailable else {
+      return false
+    }
+
+    cancelRecognitionTaskOnly()
+    listeningEpoch &+= 1
+    let epoch = listeningEpoch
+
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+      try session.setActive(true, options: [])
+
+      let request = SFSpeechAudioBufferRecognitionRequest()
+      request.requiresOnDeviceRecognition = true
+      request.shouldReportPartialResults = true
+      request.contextualStrings = currentKeywords
+      if #available(iOS 16.0, *) {
+        request.addsPunctuation = false
+      }
+
+      let engine = AVAudioEngine()
+      let inputNode = engine.inputNode
+      let recordingFormat = inputNode.outputFormat(forBus: 0)
+      guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
+        return false
+      }
+
+      inputNode.removeTap(onBus: 0)
+      inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) {
+        [weak request] buffer, _ in
+        request?.append(buffer)
+      }
+
+      engine.prepare()
+      try engine.start()
+
+      audioEngine = engine
+      recognitionRequest = request
+
+      recognitionTask = recognizer.recognitionTask(with: request) { [weak self] res, error in
+        guard let self else { return }
+        self.queue.async {
+          guard epoch == self.listeningEpoch, self.isListening else { return }
+
+          if let res {
+            let rawText = res.bestTranscription.formattedString
+            if let hit = Self.matchKeyword(transcript: rawText, keywords: self.currentKeywords) {
+              self.stopInternal(deactivateSession: true)
+              let payload: [String: String] = [
+                "keyword": hit.keyword,
+                "transcript": rawText,
+                "trailingText": hit.trailingText,
+              ]
+              DispatchQueue.main.async {
+                self.eventSink?(payload)
+              }
+              return
+            }
+
+            if res.isFinal {
+              self.scheduleRestart(epoch: epoch)
+              return
+            }
+          }
+
+          if error != nil {
+            self.scheduleRestart(epoch: epoch)
+          }
+        }
+      }
+
+      scheduleRotationTimer(epoch: epoch)
+      return true
+    } catch {
+      stopInternal(deactivateSession: true)
+      return false
+    }
+  }
+
+  private func scheduleRotationTimer(epoch: UInt64) {
+    rotationTimer?.cancel()
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + 50.0)
+    timer.setEventHandler { [weak self] in
+      guard let self, epoch == self.listeningEpoch, self.isListening else { return }
+      _ = self.beginRecognitionSession()
+    }
+    timer.resume()
+    rotationTimer = timer
+  }
+
+  private func scheduleRestart(epoch: UInt64) {
+    restartWorkItem?.cancel()
+    cancelRecognitionTaskOnly()
+    let item = DispatchWorkItem { [weak self] in
+      guard let self, epoch == self.listeningEpoch, self.isListening else { return }
+      _ = self.beginRecognitionSession()
+    }
+    restartWorkItem = item
+    queue.asyncAfter(deadline: .now() + 0.4, execute: item)
+  }
+
+  private func cancelRecognitionTaskOnly() {
+    rotationTimer?.cancel()
+    rotationTimer = nil
+    restartWorkItem?.cancel()
+    restartWorkItem = nil
+
+    recognitionRequest?.endAudio()
+    recognitionTask?.cancel()
+    recognitionTask = nil
+    recognitionRequest = nil
+
+    if let engine = audioEngine {
+      engine.inputNode.removeTap(onBus: 0)
+      if engine.isRunning {
+        engine.stop()
+      }
+      audioEngine = nil
+    }
+  }
+
+  private func stopInternal(deactivateSession: Bool) {
+    listeningEpoch &+= 1
+    isListening = false
+    cancelRecognitionTaskOnly()
+    if deactivateSession {
+      try? AVAudioSession.sharedInstance().setActive(
+        false,
+        options: [.notifyOthersOnDeactivation]
+      )
+    }
+  }
+
+  private static func normalizePair(_ raw: String) -> (normalized: String, endIndices: [String.Index]) {
+    var normalized = ""
+    var endIndices: [String.Index] = []
+    var idx = raw.startIndex
+    while idx < raw.endIndex {
+      let nextIdx = raw.index(after: idx)
+      let ch = raw[idx]
+      if let mapped = normalizeChar(ch) {
+        normalized.append(mapped)
+        endIndices.append(nextIdx)
+      }
+      idx = nextIdx
+    }
+    return (normalized, endIndices)
+  }
+
+  private static func normalizeChar(_ ch: Character) -> Character? {
+    for scalar in ch.unicodeScalars {
+      if CharacterSet.whitespacesAndNewlines.contains(scalar)
+        || CharacterSet.punctuationCharacters.contains(scalar)
+        || CharacterSet.symbols.contains(scalar)
+      {
+        return nil
+      }
+    }
+    var value = ch.unicodeScalars.first?.value ?? 0
+    if ch.unicodeScalars.count == 1 {
+      // 全角カタカナ (ァ..ヶ) -> ひらがな (ぁ..ゖ)
+      if value >= 0x30A1 && value <= 0x30F6 {
+        value -= 0x60
+      }
+      switch value {
+      case 0x3041: return "あ"
+      case 0x3043: return "い"
+      case 0x3045: return "う"
+      case 0x3047: return "え"
+      case 0x3049: return "お"
+      default:
+        if let uni = UnicodeScalar(value) {
+          return Character(uni)
+        }
+      }
+    }
+    return Character(String(ch).lowercased())
+  }
+
+  private static func matchKeyword(
+    transcript: String,
+    keywords: [String]
+  ) -> (keyword: String, trailingText: String)? {
+    let pair = normalizePair(transcript)
+    guard !pair.normalized.isEmpty else { return nil }
+
+    var best: (keyword: String, upperOffset: Int)?
+    for kw in keywords {
+      let normKw = normalizePair(kw).normalized
+      guard !normKw.isEmpty, let range = pair.normalized.range(of: normKw) else { continue }
+      let upperOffset = pair.normalized.distance(from: pair.normalized.startIndex, to: range.upperBound)
+      if best == nil || upperOffset < best!.upperOffset {
+        best = (kw, upperOffset)
+      }
+    }
+
+    guard let matched = best, matched.upperOffset > 0, matched.upperOffset <= pair.endIndices.count else {
+      return nil
+    }
+    let rawCutIndex = pair.endIndices[matched.upperOffset - 1]
+    let rawTail = String(transcript[rawCutIndex...])
+    let trimSet = CharacterSet.whitespacesAndNewlines
+      .union(CharacterSet.punctuationCharacters)
+      .union(CharacterSet.symbols)
+    let trailing = rawTail.trimmingCharacters(in: trimSet)
+    return (matched.keyword, trailing)
+  }
+}

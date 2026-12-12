@@ -37,5 +37,10 @@ import UIKit
     ) {
       ThermalMonitorPlugin.register(with: thermalRegistrar)
     }
+    if let wakeRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "WakeWordPlugin"
+    ) {
+      WakeWordPlugin.register(with: wakeRegistrar)
+    }
   }
 }

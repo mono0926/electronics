@@ -8,6 +8,8 @@
 	<string>ロボットの顔追従（前面カメラ）および周囲探索（背面超広角カメラ）のためにカメラを使用します。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Gemini Live API とのリアルタイム音声会話のためにマイクを使用します。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>端末内オフライン音声認識（APIコスト ¥0）でロボットへの呼びかけウェイクワードを検知するために使用します。</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>ESP32 ロボットシャーシと Bluetooth (BLE) で通信するために使用します。</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

@@ -12,6 +12,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
   static const _keyRightTrim = 'ai_bot_right_trim';
   static const _keyDualCam = 'ai_bot_dual_cam';
   static const _keyDemoMode = 'ai_bot_demo_mode';
+  static const _keyWakeWord = 'ai_bot_wake_word_enabled';
   static const _keyFaceStyle = 'ai_bot_face_style';
 
   Future<RobotSettings> load() async {
@@ -31,6 +32,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
             1.0,
         dualCameraEnabled: values[_keyDualCam] != 'false',
         demoMode: values[_keyDemoMode] != 'false',
+        wakeWordEnabled: values[_keyWakeWord] != 'false',
         faceStyle: switch (faceRaw) {
           'catIllust' => FaceStyle.catIllust,
           'oneesanRive' => FaceStyle.oneesanRive,
@@ -62,6 +64,10 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         value: settings.dualCameraEnabled.toString(),
       ),
       _storage.write(key: _keyDemoMode, value: settings.demoMode.toString()),
+      _storage.write(
+        key: _keyWakeWord,
+        value: settings.wakeWordEnabled.toString(),
+      ),
       _storage.write(key: _keyFaceStyle, value: settings.faceStyle.name),
     ]);
   }

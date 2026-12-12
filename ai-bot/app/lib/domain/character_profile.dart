@@ -19,6 +19,9 @@ class const CharacterProfile({
   required final String petLiveCue,
   required final String thermalRestBanner,
   required final String thermalRestLiveCue,
+  required final String wakePrimaryWord,
+  required final List<String> wakeWords,
+  required final String wakeLiveCue,
 }) {
   static const cat = CharacterProfile(
     persona: CharacterPersona.cat,
@@ -43,6 +46,11 @@ class const CharacterProfile({
     thermalRestLiveCue:
         '[システム通知] 本体が少し温かくなったため省電力モードに入りました。'
         '子どもが不安にならないよう、かわいく「ちょっと一休みしながら話すにゃ」と短く伝えてね。',
+    wakePrimaryWord: 'みぃちゃん',
+    wakeWords: ['みぃちゃん', 'みいちゃん', 'みーちゃん', 'みちゃん', 'ねこちゃん', 'あいぼっと'],
+    wakeLiveCue:
+        '[ウェイクワード検知] 「みぃちゃん」と呼びかけられて目が覚めました！'
+        '「なあに？どうしたのにゃ？」のように可愛く短くおへんじしてね。',
   );
 
   static const oneesan = CharacterProfile(
@@ -69,6 +77,11 @@ class const CharacterProfile({
     thermalRestLiveCue:
         '[システム通知] 本体が温かくなったため省電力休憩モードに入りました。'
         '「ちょっとだけ涼みながらお話ししようね」と優しく1文で伝えてね。',
+    wakePrimaryWord: 'ここね',
+    wakeWords: ['ここね', 'ここねちゃん', 'おねえさん', 'お姉さん', 'あいぼっと'],
+    wakeLiveCue:
+        '[ウェイクワード検知] 「ここねお姉さん」と呼ばれて会話が始まりました！'
+        '「はーい、呼んだかな？どうしたの？」と優しく短くおへんじしてね。',
   );
 
   static const dog = CharacterProfile(
@@ -94,6 +107,11 @@ class const CharacterProfile({
     thermalRestLiveCue:
         '[システム通知] 本体が温かくなったためクールダウンモードに入りました。'
         '「ちょっとお水休憩みたいにお休みしながらお話しするワン！」と明るく短く伝えてね。',
+    wakePrimaryWord: 'パップ',
+    wakeWords: ['ぱっぷ', 'エレクトロパップ', 'わんちゃん', 'ワンちゃん', 'あいぼっと'],
+    wakeLiveCue:
+        '[ウェイクワード検知] 「パップ」と呼ばれて元気いっぱい起き上がったよ！'
+        '「ワン！呼んだ？いっしょに遊ぼうワン！」と元気よく短くおへんじしてね。',
   );
 
   static const kaomoji = CharacterProfile(
@@ -119,5 +137,10 @@ class const CharacterProfile({
     thermalRestLiveCue:
         '[システム通知] 温度上昇のため省エネ待機へ切り替えました。'
         '「ピピッ、ちょっと涼みながらおしゃべりするのです」とゆるく短く伝えてね。',
+    wakePrimaryWord: 'カオモジ',
+    wakeWords: ['かおもじ', 'カオモジ', 'ぼっと', 'ロボット', 'あいぼっと'],
+    wakeLiveCue:
+        '[ウェイクワード検知] 呼びかけを受けてスタンバイから復帰しました！'
+        '「ピピッ、お呼びですか？お話しましょう」とゆるく短くおへんじしてね。',
   );
 }

@@ -184,6 +184,7 @@ class const RobotSettings({
   final double rightTrim = 1.0,
   final bool dualCameraEnabled = true,
   final bool demoMode = true,
+  final bool wakeWordEnabled = true,
   final FaceStyle faceStyle = FaceStyle.catRive,
 }) {
   bool get hasGeminiCredentials =>
@@ -198,6 +199,7 @@ class const RobotSettings({
     double? rightTrim,
     bool? dualCameraEnabled,
     bool? demoMode,
+    bool? wakeWordEnabled,
     FaceStyle? faceStyle,
   }) {
     return RobotSettings(
@@ -209,6 +211,7 @@ class const RobotSettings({
       rightTrim: rightTrim ?? this.rightTrim,
       dualCameraEnabled: dualCameraEnabled ?? this.dualCameraEnabled,
       demoMode: demoMode ?? this.demoMode,
+      wakeWordEnabled: wakeWordEnabled ?? this.wakeWordEnabled,
       faceStyle: faceStyle ?? this.faceStyle,
     );
   }
@@ -226,6 +229,7 @@ class const RobotUiState({
   required final int leftMotorPct,
   required final int rightMotorPct,
   required final bool liveConnected,
+  final bool wakeWordListening = false,
   required final bool isTurning,
   required final bool isSearchingTarget,
   required final int queuedActionCount,
@@ -272,6 +276,7 @@ class const RobotUiState({
     int? leftMotorPct,
     int? rightMotorPct,
     bool? liveConnected,
+    bool? wakeWordListening,
     bool? isTurning,
     bool? isSearchingTarget,
     int? queuedActionCount,
@@ -296,6 +301,7 @@ class const RobotUiState({
       leftMotorPct: leftMotorPct ?? this.leftMotorPct,
       rightMotorPct: rightMotorPct ?? this.rightMotorPct,
       liveConnected: liveConnected ?? this.liveConnected,
+      wakeWordListening: wakeWordListening ?? this.wakeWordListening,
       isTurning: isTurning ?? this.isTurning,
       isSearchingTarget: isSearchingTarget ?? this.isSearchingTarget,
       queuedActionCount: queuedActionCount ?? this.queuedActionCount,

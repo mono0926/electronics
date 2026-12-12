@@ -208,6 +208,17 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 border: OutlineInputBorder(),
               ),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('ウェイクワード待機（APIコスト ¥0）'),
+              subtitle: Text(
+                '端末内音声認識で「${s.faceStyle.profile.wakePrimaryWord}」と呼ぶと自動で会話開始',
+              ),
+              value: s.wakeWordEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(wakeWordEnabled: v)),
+              ),
+            ),
             const SizedBox(height: 12),
             const Divider(),
             Row(

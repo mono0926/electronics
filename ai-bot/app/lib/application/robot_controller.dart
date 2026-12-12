@@ -12,6 +12,7 @@ import 'package:ai_bot_app/data/live_audio_service.dart';
 import 'package:ai_bot_app/data/memory_repository.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/data/thermal_monitor_service.dart';
+import 'package:ai_bot_app/data/wake_word_service.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
@@ -48,6 +49,12 @@ final hapticsServiceProvider = Provider<HapticsService>(
 final thermalMonitorServiceProvider = Provider<ThermalMonitorService>(
   (ref) => ThermalMonitorService(),
 );
+
+final wakeWordServiceProvider = Provider<WakeWordService>((ref) {
+  final svc = WakeWordService();
+  ref.onDispose(() => unawaited(svc.dispose()));
+  return svc;
+});
 
 final liveAudioServiceProvider = Provider<LiveAudioService>(
   (ref) => LiveAudioService(),
@@ -114,6 +121,7 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<GeminiLiveServerEvent>? _liveEventSub;
   StreamSubscription<bool>? _liveConnSub;
   StreamSubscription<String>? _liveErrSub;
+  StreamSubscription<WakeWordHit>? _wakeWordSub;
 
   Timer? _videoFrameTimer;
   double _integratedYawDeg = 0;
@@ -144,6 +152,7 @@ class RobotController() extends Notifier<RobotUiState> {
   DateTime? _lastPetCueSentAt;
   DateTime? _lastSmileReactionAt;
   DateTime? _lastHapticAt;
+  DateTime? _lastWakeTriggerAt;
   static const _idleSleepTimeout = Duration(seconds: 35);
 
   BotMemorySnapshot _memorySnapshot = BotMemorySnapshot.empty;
@@ -162,7 +171,9 @@ class RobotController() extends Notifier<RobotUiState> {
   DeviceThermalLevel? _lastQueuedThermalLevel;
   bool _cameraStartedOnce = false;
   int _liveSessionEpoch = 0;
+  int _wakeWordEpoch = 0;
   CharacterPersona? _connectedLivePersona;
+  CharacterPersona? _activeWakePersona;
   String? _pendingResumptionHandle;
   Future<void> _settingsSaveQueue = Future<void>.value();
 
@@ -171,7 +182,8 @@ class RobotController() extends Notifier<RobotUiState> {
     final camera = ref.read(dualCameraServiceProvider);
     final audio = ref.read(liveAudioServiceProvider);
     final spatial = ref.read(arkitSpatialServiceProvider);
-    ref.onDispose(() => _cleanup(camera, audio, spatial));
+    final wakeWord = ref.read(wakeWordServiceProvider);
+    ref.onDispose(() => _cleanup(camera, audio, spatial, wakeWord));
     unawaited(_initialize());
     return RobotUiState.initial();
   }
@@ -181,6 +193,7 @@ class RobotController() extends Notifier<RobotUiState> {
   DualCameraService get _camera => ref.read(dualCameraServiceProvider);
   HapticsService get _haptics => ref.read(hapticsServiceProvider);
   ThermalMonitorService get _thermal => ref.read(thermalMonitorServiceProvider);
+  WakeWordService get _wakeWord => ref.read(wakeWordServiceProvider);
   LiveAudioService get _audio => ref.read(liveAudioServiceProvider);
   GeminiLiveService get _live => ref.read(geminiLiveServiceProvider);
   SettingsRepository get _settingsRepo => ref.read(settingsRepositoryProvider);
@@ -292,12 +305,16 @@ class RobotController() extends Notifier<RobotUiState> {
         _micSub = null;
         unawaited(_audio.stopCapture());
         state = state.copyWith(speechLevel: 0);
+        unawaited(_syncWakeWordListening());
       }
     });
     _liveErrSub = _live.errorStream.listen((err) {
       _liveConnectionHadError = true;
       state = state.copyWith(statusBanner: err);
     });
+    _wakeWordSub = _wakeWord.events.listen(
+      (hit) => unawaited(_onWakeWordHit(hit)),
+    );
 
     if (!kIsWeb) {
       final initialThermal = await _thermal.currentLevel();
@@ -341,6 +358,10 @@ class RobotController() extends Notifier<RobotUiState> {
         spatial: state.spatial.copyWith(isSupported: spatialSupported),
       );
       await _startCameraIfPermitted(loadedSettings);
+      if (!ref.mounted) {
+        return;
+      }
+      await _syncWakeWordListening();
     }
   }
 
@@ -1000,6 +1021,111 @@ class RobotController() extends Notifier<RobotUiState> {
     }
   }
 
+  Future<void> _stopWakeWordListening() async {
+    _wakeWordEpoch++;
+    final wasActive =
+        state.wakeWordListening ||
+        _activeWakePersona != null ||
+        _wakeWord.isListening;
+    _activeWakePersona = null;
+    if (state.wakeWordListening) {
+      state = state.copyWith(wakeWordListening: false);
+    }
+    if (wasActive) {
+      await _wakeWord.stopListening();
+    }
+  }
+
+  Future<void> _syncWakeWordListening() async {
+    if (!ref.mounted) {
+      return;
+    }
+    final shouldListen =
+        !kIsWeb &&
+        state.settings.wakeWordEnabled &&
+        state.settings.hasGeminiCredentials &&
+        !state.liveConnected &&
+        !_isStartingLive &&
+        !_isReconnectingLive &&
+        !_wantsLiveSession &&
+        !_live.isConnected &&
+        state.thermalLevel != DeviceThermalLevel.critical;
+    if (!shouldListen) {
+      await _stopWakeWordListening();
+      return;
+    }
+
+    final persona = state.settings.faceStyle.persona;
+    if (state.wakeWordListening &&
+        _activeWakePersona == persona &&
+        _wakeWord.isListening) {
+      return;
+    }
+
+    final epoch = ++_wakeWordEpoch;
+    final started = await _wakeWord.startListening(
+      keywords: state.settings.faceStyle.profile.wakeWords,
+    );
+    if (!ref.mounted || epoch != _wakeWordEpoch) {
+      if (started) {
+        await _wakeWord.stopListening();
+      }
+      return;
+    }
+    _activeWakePersona = started ? persona : null;
+    if (state.wakeWordListening != started) {
+      state = state.copyWith(wakeWordListening: started);
+    }
+  }
+
+  Future<void> _onWakeWordHit(WakeWordHit hit) async {
+    if (!ref.mounted ||
+        !state.settings.wakeWordEnabled ||
+        !state.settings.hasGeminiCredentials ||
+        state.liveConnected ||
+        _isStartingLive ||
+        _isReconnectingLive ||
+        _wantsLiveSession ||
+        _live.isConnected ||
+        state.thermalLevel == DeviceThermalLevel.critical) {
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastWakeTriggerAt != null &&
+        now.difference(_lastWakeTriggerAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastWakeTriggerAt = now;
+
+    final profile = state.settings.faceStyle.profile;
+    await _stopWakeWordListening();
+    if (!ref.mounted) {
+      return;
+    }
+
+    unawaited(_haptics.play(PetHapticPattern.smileChime));
+    state = state.copyWith(
+      mood: RobotMood.curious,
+      statusBanner: '「${hit.keyword}」を検知！会話の準備をしています...',
+    );
+
+    final ok = await startLiveSession();
+    if (!ref.mounted) {
+      return;
+    }
+    if (!ok || !_live.isConnected) {
+      unawaited(_syncWakeWordListening());
+      return;
+    }
+
+    final trailing = hit.trailingText.trim();
+    if (trailing.isNotEmpty) {
+      _live.sendText(hit.transcript.trim());
+    } else {
+      _live.sendText(profile.wakeLiveCue);
+    }
+  }
+
   Future<void> toggleLiveSession() async {
     if (state.liveConnected || _wantsLiveSession || _isStartingLive) {
       await stopLiveSession();
@@ -1044,6 +1170,10 @@ class RobotController() extends Notifier<RobotUiState> {
     final myEpoch = ++_liveSessionEpoch;
     _isStartingLive = true;
     try {
+      await _stopWakeWordListening();
+      if (!ref.mounted || myEpoch != _liveSessionEpoch || !_wantsLiveSession) {
+        return false;
+      }
       final micPerm = await Permission.microphone.request();
       if (!ref.mounted || myEpoch != _liveSessionEpoch || !_wantsLiveSession) {
         return false;
@@ -1179,6 +1309,7 @@ class RobotController() extends Notifier<RobotUiState> {
       return;
     }
     state = state.copyWith(speechLevel: 0);
+    unawaited(_syncWakeWordListening());
   }
 
   void _onLiveEvent(GeminiLiveServerEvent event) {
@@ -1535,6 +1666,7 @@ class RobotController() extends Notifier<RobotUiState> {
         !state.spatial.isActive) {
       await _startCameraIfPermitted(next);
     }
+    await _syncWakeWordListening();
   }
 
   Future<void> _ensureDesiredLivePersona({
@@ -1608,6 +1740,7 @@ class RobotController() extends Notifier<RobotUiState> {
           ? null
           : _defaultBanner(state.settings),
     );
+    unawaited(_syncWakeWordListening());
   }
 
   String _connectedBanner(RobotSettings s) {
@@ -1745,6 +1878,7 @@ class RobotController() extends Notifier<RobotUiState> {
         _thermalCriticalCueSent = true;
         _live.sendText(charProfile.thermalRestLiveCue);
       }
+      unawaited(_syncWakeWordListening());
       return;
     }
 
@@ -1771,6 +1905,7 @@ class RobotController() extends Notifier<RobotUiState> {
         }
       }
     }
+    unawaited(_syncWakeWordListening());
   }
 
   void _onSpatialUpdated(ArkitSpatialUpdate update) {
@@ -2220,8 +2355,10 @@ class RobotController() extends Notifier<RobotUiState> {
     DualCameraService camera,
     LiveAudioService audio,
     ArkitSpatialService spatial,
+    WakeWordService wakeWord,
   ) {
     _liveSessionEpoch++;
+    _wakeWordEpoch++;
     _navEpoch++;
     _isNavigating = false;
     _wantsLiveSession = false;
@@ -2244,8 +2381,10 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_liveEventSub?.cancel());
     unawaited(_liveConnSub?.cancel());
     unawaited(_liveErrSub?.cancel());
+    unawaited(_wakeWordSub?.cancel());
     unawaited(camera.stop());
     unawaited(audio.stopCapture());
     unawaited(spatial.stop());
+    unawaited(wakeWord.stopListening());
   }
 }
