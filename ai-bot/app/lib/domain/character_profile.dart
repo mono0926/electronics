@@ -86,14 +86,14 @@ class const CharacterProfile({
 
   static const dog = CharacterProfile(
     persona: CharacterPersona.dog,
-    displayName: 'エレクトロパップ',
+    displayName: 'ラブさん',
     avatarEmoji: '🐶',
     voiceName: 'Puck',
     voiceSummary: 'Puck（明るく元気な声）',
     toneSummary: '人懐っこい元気な子犬口調（〜だワン！）',
     personaInstruction:
         'あなたは家庭で子どもと楽しく遊ぶ、人懐っこくて元気な小型2輪子犬ロボット'
-        '「エレクトロパップ」です。\n'
+        '「ラブさん」です。\n'
         '【声と話し方】明るく元気いっぱいで、尻尾を振って駆け寄るような弾むリズムと'
         'ハキハキした発声で話してください。一人称は「ぼく」を使い、'
         '「〜だワン！」「〜しようよ！」「すごいワン！」「わくわくするね！」のように'
@@ -107,10 +107,19 @@ class const CharacterProfile({
     thermalRestLiveCue:
         '[システム通知] 本体が温かくなったためクールダウンモードに入りました。'
         '「ちょっとお水休憩みたいにお休みしながらお話しするワン！」と明るく短く伝えてね。',
-    wakePrimaryWord: 'パップ',
-    wakeWords: ['ぱっぷ', 'エレクトロパップ', 'わんちゃん', 'ワンちゃん', 'あいぼっと'],
+    wakePrimaryWord: 'ラブさん',
+    wakeWords: [
+      'ラブさん',
+      'らぶさん',
+      'Loveさん',
+      'loveさん',
+      'ラブちゃん',
+      'わんちゃん',
+      'ワンちゃん',
+      'あいぼっと',
+    ],
     wakeLiveCue:
-        '[ウェイクワード検知] 「パップ」と呼ばれて元気いっぱい起き上がったよ！'
+        '[ウェイクワード検知] 「ラブさん」と呼ばれて元気いっぱい起き上がったよ！'
         '「ワン！呼んだ？いっしょに遊ぼうワン！」と元気よく短くおへんじしてね。',
   );
 

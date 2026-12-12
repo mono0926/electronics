@@ -28,7 +28,7 @@ void main() {
     test('normalizes katakana, small vowels, and punctuation in Japanese', () {
       expect(WakeWordMatcher.normalizeJa('ミィちゃん！'), 'みいちゃん');
       expect(WakeWordMatcher.normalizeJa('  ここね、お姉さん♪ '), 'ここねお姉さん');
-      expect(WakeWordMatcher.normalizeJa('エレクトロ・パップ'), 'えれくとろぱっぷ');
+      expect(WakeWordMatcher.normalizeJa('ラブ・さん'), 'らぶさん');
     });
 
     test('matches keywords and extracts clean trailingText', () {
@@ -46,6 +46,14 @@ void main() {
       );
       expect(hit2, isNotNull);
       expect(hit2!.trailingText, isEmpty);
+
+      final hitDog = WakeWordMatcher.match(
+        'ラブさん、こっち来て！',
+        CharacterProfile.dog.wakeWords,
+      );
+      expect(hitDog, isNotNull);
+      expect(hitDog!.keyword, 'ラブさん');
+      expect(hitDog.trailingText, 'こっち来て');
 
       final miss = WakeWordMatcher.match(
         '今日はいい天気だね',

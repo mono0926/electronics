@@ -61,7 +61,7 @@ void main() {
           FaceStyle.catIllust: ('Leda', '〜にゃん'),
           FaceStyle.oneesanRive: ('Achernar', 'ここねお姉さん'),
           FaceStyle.oneesanIllust: ('Achernar', 'ここねお姉さん'),
-          FaceStyle.dogRive: ('Puck', 'エレクトロパップ'),
+          FaceStyle.dogRive: ('Puck', 'ラブさん'),
           FaceStyle.dogIllust: ('Puck', '〜だワン'),
           FaceStyle.kaomojiRive: ('Zephyr', 'カオモジボット'),
         };
