@@ -81,6 +81,7 @@ ai-bot/
 ├── rive/                        ← Rive CLI (RML) 顔アニメーションソース (`cat_face`, `oneesan_face`, `dog_face`, `kaomoji_face`)
 ├── docs/
 │   ├── getting_started_guide.md ← 部品調達〜完成までのステップバイステップガイド 👈 まずはこちら！
+│   ├── breadboard_guide.md      ← ブレッドボード実体配線図＆段階別動作検証ガイド（Phase 1 詳細）
 │   ├── architecture.md          ← システム全体・BLEプロトコル・Flutter/Gemini・筐体設計書
 │   └── troubleshooting.md       ← トラブルシューティング集
 ├── hardware/
@@ -104,6 +105,7 @@ ai-bot/
 ## 📚 ドキュメント
 
 - [**ビギナーズ・スタートガイド**](docs/getting_started_guide.md) 👈 **部品調達〜組み立て〜完成まで一気通貫！**
+- [**ブレッドボード仮組み・動作検証ガイド**](docs/breadboard_guide.md) — 400穴×2連結 実体配線図・5V逆流防止・Step 0〜4 検証手順
 - [**完全部品表 (BOM)**](hardware/bom.md) — 購入先リンク（秋月電子 / Amazon.co.jp）・発注チェックリスト・概算費用
 - [**パーツ役割・動作原理ガイド**](hardware/parts_guide.md) — 全パーツ（電子部品・保護回路・メカ・3D筐体）の役割と動作原理
 - [**配線図・ピンアサイン**](hardware/wiring.md) — ESP32 安全ピン選定・電源保護回路・ユニバーサル基板レイアウト・初回チェックリスト
