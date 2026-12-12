@@ -85,7 +85,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             SwitchListTile(
               title: const Text('前面＋背面超広角 デュアルカメラ同時利用'),
               subtitle: const Text(
-                'iPhone 11 AVCaptureMultiCamSession（発熱時は OFF で省電力）。\n'
+                'iPhone 12 Pro AVCaptureMultiCamSession（発熱時は OFF で省電力）。\n'
                 'クレードルには「画面左＝ノッチ、右＝L字Lightning」向きで装着してください。',
               ),
               value: s.dualCameraEnabled,

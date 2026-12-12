@@ -1,11 +1,17 @@
 # ai_bot_chassis 履歴・プロンプト経緯
 
 ## 概要
-余っている iPhone 11（無印）を頭脳兼デュアルカメラ（前＝顔認識 / 後＝周囲スキャン）として搭載する、直径 188mm 丸型 2WD 自律 AI コンパニオンロボット用パラメトリックシャーシ一式。
+**iPhone 12 Pro** を頭脳兼マルチカメラ（前面＝顔認識 / 背面3眼＋LiDAR＝周囲スキャン＆深度計測）として搭載する、直径 188mm 丸型 2WD 自律 AI コンパニオンロボット用パラメトリックシャーシ一式。
 
 ---
 
 ## 履歴
+
+### v2.3.0 (2026-12-12)
+- **対象端末を iPhone 12 Pro へ一本化**:
+  - `ai_bot_chassis.py` の `IPHONE_PROFILES`（iPhone 11 / 12 Pro 切替分岐）を廃止し、`IPHONE_W = 148.0`, `IPHONE_H = 72.8`, `IPHONE_T = 8.3` および iPhone 12 Pro 専用クレードル定数（`CRADLE_CLAMP_W = 52.0`, `CRADLE_TRAY_W = 114.0`, `CRADLE_HOOK_W = 34.0`, `CRADLE_BUTTON_RELIEF = (6.0, 50.0, 1.6)`）へ統合。
+  - `ai_bot_cradle_iphone12pro.step` を廃止し、iPhone 12 Pro 用形状を標準の `ai_bot_cradle.step` として出力する 4 パーツ構成へ整理。
+  - `test_ai_bot_chassis.py` を 4 STEP 出力＋iPhone 12 Pro 干渉検証（5/5 PASS）へ更新。
 
 ### v2.2.0 (2026-12-12)
 - **玄関段差防止・下向き `VL53L0X` ホルダ×2（「A. バランス型」）を `ai_bot_bottom.step` に追加**:

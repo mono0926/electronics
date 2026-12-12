@@ -1,7 +1,7 @@
 # 3D プリントモデル＆造形ガイド — AI Bot
 
-**Bambu Lab P2S**（ビルドプレート 256×256mm）で分割なし・一発印刷できる丸型 2WD シャーシ＆ iPhone 11 / iPhone 12 Pro 専用クレードルのパラメトリック 3D モデル（`build123d` 製 B-Rep STEP 出力）です。
-下部シャーシ・上部カバー・底面ハードウェアは共通で、お使いの端末に合わせてクレードル STEP（`ai_bot_cradle.step` または `ai_bot_cradle_iphone12pro.step`）を選んで印刷します。
+**Bambu Lab P2S**（ビルドプレート 256×256mm）で分割なし・一発印刷できる丸型 2WD シャーシ＆ **iPhone 12 Pro** 専用クレードルのパラメトリック 3D モデル（`build123d` 製 B-Rep STEP 出力）です。
+全 4 パーツの STEP ファイル（`ai_bot_bottom.step`, `ai_bot_top.step`, `ai_bot_cradle.step`, `ai_bot_hardware.step`）をそのまま印刷できます。
 
 ---
 
@@ -14,8 +14,7 @@
 | [`history.md`](history.md) | 設計改訂履歴と改善経緯 |
 | [`ai_bot_bottom.step`](ai_bot_bottom.step) | **下部シャーシ**：直径 188mm 丸型バンパー・オープントップ型ホイールハウス＆前後泥除け隔壁・**`Z=0` 完全フラット（サポート不要）**・バッテリー保持ポスト (`Anker A1257`)・95×72mm 基板45°面取り棚・TTモーター縦17.5mm M3長穴＆ボス逃げ・前後 `VL53L0X` ガイド窓・**玄関段差防止・下向き `VL53L0X` ホルダ＆45°覗き窓×2 (`X=+28, Y=±70, Z=24`)**・背面SW穴・タミヤ70144用 20×20mm 4穴・M3インサートボス×6 |
 | [`ai_bot_top.step`](ai_bot_top.step) | **上部カバー**：**天面を `Z=0` へ事前反転済み（PEI密着・サポート不要）**・45° セルフサポート M3 座ぐり×6・PETG クリアランス (`0.35mm`) 付き干渉逃がし嵌合リップ・クレードル固定穴×4・L字 Lightning 長穴・放熱スリット×5 |
-| [`ai_bot_cradle.step`](ai_bot_cradle.step) | **iPhone 11 クレードル**：画面側 18° 上向き固定（左＝ノッチ / 右＝Lightning）・**背面2眼カメラ完全露出**の狭幅センタークランプ (`56mm`)・45° 補強ガセット・45° 八角放熱窓・上部脱落防止フック |
-| [`ai_bot_cradle_iphone12pro.step`](ai_bot_cradle_iphone12pro.step) | **iPhone 12 Pro クレードル**：iPhone 12 Pro 実寸 (`146.7×71.5×7.4mm`)＋保護ガラス余裕対応・**背面3眼＋LiDAR バンプ完全露出** (`52mm` 支柱)・上辺サイドボタン非接触フック・下辺マナー／音量ボタン逃げ溝 (`1.6mm`) 付き `114mm` トレイ |
+| [`ai_bot_cradle.step`](ai_bot_cradle.step) | **iPhone 12 Pro 専用クレードル**：画面側 18° 上向き固定（左＝ノッチ / 右＝Lightning）、iPhone 12 Pro 実寸 (`146.7×71.5×7.4mm`)＋保護ガラス余裕対応、**背面3眼＋LiDAR バンプ完全露出** (`52mm` 狭幅支柱)・上辺サイドボタン非接触フック・下辺マナー／音量ボタン逃げ溝 (`1.6mm`) 付き `114mm` トレイ・45° 補強ガセット・45° 八角放熱窓 |
 | [`ai_bot_hardware.step`](ai_bot_hardware.step) | **底面ハードウェア**：**前部 1mm 浮かせ転倒防止スキッド**（自動計算高さ `15.0mm`・フラット印刷）＋ 必要時の後部キャスタースペーサー（`CASTER_SPACER_H > 0.2mm` 時） |
 
 > [!NOTE]
@@ -33,18 +32,17 @@
 | ボールキャスター (`タミヤ 70144`) | `CASTER_H` | `16.0` | 16mm 構成前提。`GROUND_DROP >= CASTER_H` を自動チェック |
 | TT ギヤードモーター (`118271`) | `TT_L`, `TT_T`, `TT_H` | `70.5`, `19.5`, `23.0` | 実寸 `69.72×18.75×22.4mm`＋余裕、上下 M3 穴 `17.5mm` ピッチ準拠 |
 | タイヤ (`131524`) | `WHEEL_DIA`, `WHEEL_W` | `65.0`, `25.0` | 変更すると `SKID_H` / `CASTER_SPACER_H` も自動追従 |
-| iPhone 11（裸 / 薄型ケース装着時） | `IPHONE_W`, `IPHONE_H`, `IPHONE_T` | `152.2`, `77.0`, `9.2` | 裸運用前提の初期値。ケース付きなら外寸＋`1.0mm` に変更 |
-| iPhone 12 Pro（裸 / ガラスフィルム貼付） | `IPHONE_PROFILES["iphone12pro"]` | `148.0`, `72.8`, `8.3` | 実寸 `146.7×71.5×7.4mm`＋余裕。ケース付きなら `w`/`h`/`t` と逃げ溝を調整 |
+| iPhone 12 Pro（裸 / ガラスフィルム貼付） | `IPHONE_W`, `IPHONE_H`, `IPHONE_T` | `148.0`, `72.8`, `8.3` | 実寸 `146.7×71.5×7.4mm`＋余裕。ケース付きなら外寸＋`1.0mm` と逃げ溝を調整 |
 
 ---
 
 ## 🛠 2. STEP 再生成 ＆ 自動検証手順 (`build123d`)
 
-すでに最新の `.step` ファイル 5 種を同梱しているため、パラメータを変更しない限りそのまま Bambu Studio へ読み込めます。  
+すでに最新の `.step` ファイル 4 種を同梱しているため、パラメータを変更しない限りそのまま Bambu Studio へ読み込めます。  
 パラメータを変更した場合は `cq-conda-env` 環境で STEP を再生成し、`unittest` で干渉ゼロを確認してください：
 
 ```bash
-# STEP ファイル 5 パーツを再生成
+# STEP ファイル 4 パーツを再生成
 conda run -n cq-conda-env python ai-bot/models/ai_bot_chassis.py
 
 # 幾何・干渉ゼロ・Z=0 接地テストを実行 (5 tests)
@@ -73,11 +71,9 @@ PYTHONPATH=ai-bot/models conda run -n cq-conda-env python -m unittest ai-bot/mod
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | [`ai_bot_bottom.step`](ai_bot_bottom.step) | **約 4時間57分** | 約 4時間49分 | **215.71 g** (`70.06 m`) | 270 | なし |
 | [`ai_bot_top.step`](ai_bot_top.step) | **約 2時間20分** | 約 2時間13分 | **90.28 g** (`29.32 m`) | 34 | なし |
-| [`ai_bot_cradle.step`](ai_bot_cradle.step) | **約 2時間24分** | 約 2時間16分 | **54.33 g** (`17.65 m`) | 460 | ツリー(自動) |
-| [`ai_bot_cradle_iphone12pro.step`](ai_bot_cradle_iphone12pro.step) | **約 2時間17分** | 約 2時間10分 | **49.25 g** (`16.00 m`) | 439 | ツリー(自動) |
+| [`ai_bot_cradle.step`](ai_bot_cradle.step) | **約 2時間17分** | 約 2時間10分 | **49.25 g** (`16.00 m`) | 439 | ツリー(自動) |
 | [`ai_bot_hardware.step`](ai_bot_hardware.step) | **約 21分** | 約 14分 | **3.58 g** (`1.16 m`) | 75 | なし |
-| **合計（iPhone 11 構成 4パーツ）** | **約 10時間2分** | **約 9時間32分** | **363.90 g** (`118.19 m`) | — | — |
-| **合計（iPhone 12 Pro 構成 4パーツ）** | **約 9時間55分** | **約 9時間26分** | **358.82 g** (`116.54 m`) | — | — |
+| **合計（4パーツ）** | **約 9時間55分** | **約 9時間26分** | **358.82 g** (`116.54 m`) | — | — |
 
 ---
 

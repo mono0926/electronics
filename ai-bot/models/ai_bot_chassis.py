@@ -1,12 +1,12 @@
 """
-AI Bot — iPhone 11 / iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
+AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 
 設計要件:
-    - iPhone 11（無印）または iPhone 12 Pro を顔兼デュアルカメラ（前=顔認識 / 後=周囲認識・LiDAR深度）として
+    - iPhone 12 Pro を顔兼マルチセンサー（前面カメラ=顔認識 / 背面3眼+LiDAR=周囲認識・深度）として
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
-    - 下部シャーシ・上部カバー・底面スキッドは共通利用し、クレードルのみプロファイル切替で
-      iPhone 11 用 (ai_bot_cradle.step) と iPhone 12 Pro 用 (ai_bot_cradle_iphone12pro.step) を生成する。
-    - iPhone 12 Pro 用クレードルは背面3眼＋LiDARバンプ完全回避・上辺サイドボタン非接触フック・
+    - 下部シャーシ・上部カバー・専用クレードル・底面スキッドの 4 パーツを生成する
+      (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_hardware.step)。
+    - iPhone 12 Pro クレードルは背面3眼＋LiDARバンプ完全回避・上辺サイドボタン非接触フック・
       下辺マナー/音量ボタン逃げ溝（1.6mm深さ、溝下肉厚2.0mm確保）を備える。
     - 座標系（右手系・組立時基準）:
         +X : ロボット右側（画面側から見て左＝ノッチ側）
@@ -23,7 +23,7 @@ AI Bot — iPhone 11 / iPhone 12 Pro × 2WD Round Chassis (build123d Parametric 
       2) ホイールハウス上部開放＆前後泥除け隔壁により 73mm 宙浮きブリッジを撤廃し、防塵性と剛性を両立。
       3) MERCURY TT ギヤードモーター (118271) の実測準拠マウント（上下17.5mmピッチ M3長穴＋位置決めボス逃げ）。
       4) 上部カバー内縁嵌合リップ（PETGクリアランス 0.35mm）のホイールハウス・ボス干渉逃がし。
-      5) iPhone 11 クレードル下部の 45° 補強ガセット＋45° 面取り放熱窓。
+      5) クレードル下部の 45° 補強ガセット＋45° 面取り放熱窓＋背面3眼・LiDARバンプ完全回避クランプ。
       6) 玄関段差防止・下向き VL53L0X ホルダ×2（前: +70mm / 後: -70mm, X=+28mm, Z=24mm受光面で床距離40mm）。
          底面 Z=0 完全フラット・45°セルフサポート絞り込み棚によりサポート完全不要を維持。
     - 詳細は同ディレクトリの README.md を参照。
@@ -46,11 +46,9 @@ AI Bot — iPhone 11 / iPhone 12 Pro × 2WD Round Chassis (build123d Parametric 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Bambu PETG HF）:
     - ai_bot_bottom.step: 印刷時間 約4時間57分（開始準備込 / 純造形 約4時間49分）、フィラメント使用量 215.71g（70.06m / 270層 / サポートなし）
     - ai_bot_top.step: 印刷時間 約2時間20分（開始準備込 / 純造形 約2時間13分）、フィラメント使用量 90.28g（34層 / サポートなし）
-    - ai_bot_cradle.step: 印刷時間 約2時間24分（開始準備込 / 純造形 約2時間16分）、フィラメント使用量 54.33g（460層 / ツリーサポート有効）
-    - ai_bot_cradle_iphone12pro.step: 印刷時間 約2時間17分（開始準備込 / 純造形 2時間10分）、フィラメント使用量 49.25g（P2S / 0.4mmノズル / 0.20mmピッチ / 439層 / ツリーサポート有効）
+    - ai_bot_cradle.step: 印刷時間 約2時間17分（開始準備込 / 純造形 2時間10分）、フィラメント使用量 49.25g（439層 / ツリーサポート有効）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.58g（75層 / サポートなし）
-    - iPhone 11 構成4パーツ合計: 印刷時間 約10時間2分（開始準備込 / 純造形 約9時間32分）、フィラメント使用量 363.90g
-    - iPhone 12 Pro 構成4パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間26分）、フィラメント使用量 358.82g
+    - 4パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間26分）、フィラメント使用量 358.82g
 
 履歴とプロンプト経緯:
     - 詳細は同ディレクトリの history.md を参照。
@@ -154,42 +152,20 @@ GROUND_DROP = WHEEL_DIA / 2.0 - TT_SHAFT_Z        # 16.0mm
 CASTER_SPACER_H = max(0.0, GROUND_DROP - CASTER_H)
 SKID_H = max(4.0, GROUND_DROP - 1.0)              # 15.0mm (床から1.0mm浮き)
 
-# iPhone 11 無印 (150.9 x 75.7 x 8.3 mm + 余裕)
-IPHONE_W = 152.2
-IPHONE_H = 77.0
-IPHONE_T = 9.2
+# iPhone 12 Pro クレードル寸法 (実寸 146.7 x 71.5 x 7.4 mm + 保護ガラス余裕)
+# landscapeRight固定: 画面側左=ノッチ/+X、下辺=音量/-Z、上辺=サイド/+Z
+IPHONE_W = 148.0             # 実寸 146.7 + 1.3mm
+IPHONE_H = 72.8              # 実寸 71.5 + 1.3mm
+IPHONE_T = 8.3               # 実寸 7.4 + 0.9mm (保護ガラス余裕込)
 IPHONE_TILT_DEG = 18.0
 CRADLE_TILT_ORIGIN = (0.0, -2.0, 7.5)
-
-# クレードルプロファイル (landscapeRight固定: 画面側左=ノッチ/+X、下辺=音量/-Z、上辺=サイド/+Z)
-IPHONE_PROFILES = {
-    "iphone11": {
-        "label": "iPhone 11",
-        "w": IPHONE_W,            # 152.2 (実寸 150.9 + 1.3)
-        "h": IPHONE_H,            # 77.0  (実寸 75.7 + 1.3)
-        "t": IPHONE_T,            # 9.2   (実寸 8.3 + 0.9)
-        "clamp_w": 56.0,
-        "tray_w": 100.0,
-        "tray_bottom_z": -1.0,
-        "front_lip_w": 74.0,
-        "hook_w": 46.0,
-        "hook_x": 0.0,
-        "button_relief": None,    # (x_min, x_max, depth)
-    },
-    "iphone12pro": {
-        "label": "iPhone 12 Pro",
-        "w": 148.0,               # 実寸 146.7 + 1.3mm
-        "h": 72.8,                # 実寸 71.5 + 1.3mm
-        "t": 8.3,                 # 実寸 7.4 + 0.9mm (保護ガラス余裕込)
-        "clamp_w": 52.0,          # 背面3眼+LiDARバンプ (X≈+38..+71mm) から12mm以上離隔
-        "tray_w": 114.0,          # X=-57..+57mm 左右対称、音量ボタン帯の両側で水平2点支持
-        "tray_bottom_z": -1.6,    # ボタン逃げ溝下も2.0mm(10層)肉厚を確保
-        "front_lip_w": 70.0,
-        "hook_w": 34.0,           # X=-23..+11mm (上辺サイドボタン X≈+15.3..+31.3mm と完全非接触)
-        "hook_x": -6.0,
-        "button_relief": (6.0, 50.0, 1.6),  # 下辺マナー/音量ボタン帯 (X≈+9..+48mm) に1.6mm逃げ溝
-    },
-}
+CRADLE_CLAMP_W = 52.0        # 背面3眼+LiDARバンプ (X≈+38..+71mm) から12mm以上離隔
+CRADLE_TRAY_W = 114.0        # X=-57..+57mm 左右対称、音量ボタン帯の両側で水平2点支持
+CRADLE_TRAY_BOTTOM_Z = -1.6  # ボタン逃げ溝下も2.0mm(10層)肉厚を確保
+CRADLE_FRONT_LIP_W = 70.0
+CRADLE_HOOK_W = 34.0         # X=-23..+11mm (上辺サイドボタン X≈+15.3..+31.3mm と完全非接触)
+CRADLE_HOOK_X = -6.0
+CRADLE_BUTTON_RELIEF = (6.0, 50.0, 1.6)  # 下辺マナー/音量ボタン帯 (X≈+9..+48mm) に1.6mm逃げ溝
 
 # ToF センサー (GY-VL53L0XV2) 窓サイズ & スイッチ (115740)
 TOF_WIN_W = 14.0
@@ -539,20 +515,17 @@ def build_top_cover():
     return part.part
 
 
-def build_iphone_cradle(profile: str = "iphone11"):
-    """iPhone クレードル（18°上向き傾斜・背面カメラ完全露出・45°補強ガセット）を生成する。"""
-    if profile not in IPHONE_PROFILES:
-        raise ValueError(f"Unknown iPhone profile: {profile}")
-    prof = IPHONE_PROFILES[profile]
-    ph = prof["h"]
-    pt = prof["t"]
-    clamp_w = prof["clamp_w"]
-    tray_w = prof["tray_w"]
-    tray_bottom_z = prof["tray_bottom_z"]
-    front_lip_w = prof["front_lip_w"]
-    hook_w = prof["hook_w"]
-    hook_x = prof["hook_x"]
-    button_relief = prof["button_relief"]
+def build_iphone_cradle():
+    """iPhone 12 Pro クレードル（18°上向き傾斜・背面3眼+LiDAR完全露出・45°補強ガセット）を生成する。"""
+    ph = IPHONE_H
+    pt = IPHONE_T
+    clamp_w = CRADLE_CLAMP_W
+    tray_w = CRADLE_TRAY_W
+    tray_bottom_z = CRADLE_TRAY_BOTTOM_Z
+    front_lip_w = CRADLE_FRONT_LIP_W
+    hook_w = CRADLE_HOOK_W
+    hook_x = CRADLE_HOOK_X
+    x_min, x_max, relief_depth = CRADLE_BUTTON_RELIEF
 
     back_t = 5.2
     rail_h = ph + 8.0
@@ -589,16 +562,14 @@ def build_iphone_cradle(profile: str = "iphone11"):
             Box(tray_w, pt + 10.0, tray_h, align=(Align.CENTER, Align.CENTER, Align.CENTER))
         with Locations((0.0, 0.0, 2.0)):
             Box(tray_w + 4.0, pt, 12.0, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
-        if button_relief is not None:
-            x_min, x_max, relief_depth = button_relief
-            with Locations(((x_min + x_max) / 2.0, 0.0, 2.0 - relief_depth)):
-                Box(
-                    x_max - x_min,
-                    pt,
-                    relief_depth + 0.4,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    mode=Mode.SUBTRACT,
-                )
+        with Locations(((x_min + x_max) / 2.0, 0.0, 2.0 - relief_depth)):
+            Box(
+                x_max - x_min,
+                pt,
+                relief_depth + 0.4,
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                mode=Mode.SUBTRACT,
+            )
 
         # 前面保持リップ（下部）
         with Locations((0.0, pt / 2.0 + 2.1, 8.0)):
@@ -643,16 +614,14 @@ def build_iphone_cradle(profile: str = "iphone11"):
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
                 mode=Mode.SUBTRACT,
             )
-        if button_relief is not None:
-            x_min, x_max, relief_depth = button_relief
-            with Locations(tilt_loc * Pos((x_min + x_max) / 2.0, 0.0, 2.0 - relief_depth)):
-                Box(
-                    x_max - x_min,
-                    pt,
-                    relief_depth + 0.4,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    mode=Mode.SUBTRACT,
-                )
+        with Locations(tilt_loc * Pos((x_min + x_max) / 2.0, 0.0, 2.0 - relief_depth)):
+            Box(
+                x_max - x_min,
+                pt,
+                relief_depth + 0.4,
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                mode=Mode.SUBTRACT,
+            )
 
         # 5. 外周エッジの安全面取り/フィレット（iPhoneに当たる箇所・角を優しく）
         sharp_top_edges = part.edges().filter_by(
@@ -729,15 +698,14 @@ def build_bottom_hardware():
 
 
 def export_all_steps(out_dir: str | None = None) -> dict[str, str]:
-    """全パーツ（5 STEP）を構築し、STEP ファイルとして保存する。"""
+    """全パーツ（4 STEP）を構築し、STEP ファイルとして保存する。"""
     target_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     os.makedirs(target_dir, exist_ok=True)
 
     parts = {
         "ai_bot_bottom.step": build_bottom_chassis(),
         "ai_bot_top.step": build_top_cover(),
-        "ai_bot_cradle.step": build_iphone_cradle("iphone11"),
-        "ai_bot_cradle_iphone12pro.step": build_iphone_cradle("iphone12pro"),
+        "ai_bot_cradle.step": build_iphone_cradle(),
         "ai_bot_hardware.step": build_bottom_hardware(),
     }
     exported = {}

@@ -1,6 +1,6 @@
-# AI Bot Flutter App (iPhone 11 / 12 Pro) 📱🤖
+# AI Bot Flutter App (iPhone 12 Pro) 📱🤖
 
-**iPhone 11 / 12 Pro** を AI ペットロボットの「頭脳・顔・目・耳・口・空間センサー」にするための Flutter (iOS) アプリです。
+**iPhone 12 Pro** を AI ペットロボットの「頭脳・顔・目・耳・口・空間センサー」にするための Flutter (iOS) アプリです。
 
 ## ✨ 主な機能
 
@@ -21,13 +21,14 @@
 3. **CoreHaptics 触覚フィードバック ＆ サーマル自動適応制御**
    - `ios/Runner/CoreHapticsPlugin.swift` が「なでなで（ゴロゴロ / 尻尾 / やさしい鼓動 / シンセ）」「緊急停止（ブルッ）」「ダンス」「おひるね心拍」「笑顔反応」を連続波形で再生し、なでるだけで Live 自動起動（無会話 60 秒で自動省エネ切断）にも対応しています。
    - `ios/Runner/ThermalMonitorPlugin.swift` + [ThermalPolicy](lib/domain/thermal_policy.dart) により、3D プリント筐体内の発熱（`serious` / `critical`）に応じて Vision FPS・SLAM 更新頻度・映像品質を自動スロットルし、`critical` 時はキャラクターらしい休憩セリフとともに単眼省電力へ退避・冷却後自動復帰します。
-4. **Gemini 3.8 Live API 双方向音声会話 ＋ 端末内長期メモリ ＋ 連続アクション制御**
+4. **Gemini 3.8 Live API 双方向音声会話 ＋ オンデバイス・ウェイクワード待機 ＋ 長期メモリ**
+   - **`WakeWordPlugin.swift`（API コスト ¥0 待機）**: Apple Speech（`SFSpeechRecognizer` + `requiresOnDeviceRecognition = true`）でキャラクター名（「みぃちゃん」「ここね」「ラブさん」「カオモジ」）を完全オンデバイスで聞き取り、呼びかけだけでマイクを排他解放して Gemini Live を自動起動・後続発話文も引き継ぎます（無会話アイドル切断後は自動で待機へ復帰）。
    - `ios/Runner/LiveAudioPlugin.swift`（`AVAudioEngine` `.voiceChat`）でハードウェアエコーキャンセル付きの 16kHz マイク送信 / 24kHz 再生を実現。
    - 会話中の大事な情報（名前・好み・約束など）や直近会話のあらすじを端末 Keychain（`flutter_secure_storage`）へ暗号化保存し、次回セッション起動時に自動注入（設定画面から一覧・個別削除・全消去、および保存/忘却時のバナー通知に対応）。`contextWindowCompression` と `sessionResumption`（`GoAway` 時自動引き継ぎ）も備えています。
    - 会話しながら AI が `move_robot` / `turn_angle` / `run_action_sequence` / `set_follow_mode` / `save_memory` / `forget_memory` / `switch_camera_view` / `set_expression` / `do_happy_dance` / `stop_robot` / `start_spatial_exploration` / `stop_spatial_exploration` / `navigate_to_waypoint` / `return_home` / `inspect_detail` の計 **15 ツール** を自律実行します。
    - **3ゾーン LiDAR リアクティブ回避**: 通常移動時も背面 LiDAR（左・中央・右の3ゾーン）の近接障害物を検知すると、より広い方向へ滑らかに操舵バイアスを掛けながら走行します。
 5. **RoBart 流 ARKit + LiDAR 空間マップ探索 ＆ A* 自律ナビモード**
-   - `ios/Runner/ArkitSpatialPlugin.swift` により、`AVCaptureMultiCamSession` とハードウェア排他切替で `ARSession` を起動し、iPhone 12 Pro では `ARMeshAnchor`（LiDAR メッシュ）、非 LiDAR 端末（iPhone 11）では `ARPlaneAnchor`＋`rawFeaturePoints` から `80×80`（0.10m 刻み）の 2D 占有格子マップをオンデバイス生成します。
+   - `ios/Runner/ArkitSpatialPlugin.swift` により、`AVCaptureMultiCamSession` とハードウェア排他切替で `ARSession` を起動し、iPhone 12 Pro の **`ARMeshAnchor`（LiDAR メッシュ）**（および未取得時の平面・特徴点補完）から `80×80`（0.10m 刻み）の 2D 占有格子マップをオンデバイス生成します。
    - 探索中は背面空間映像へ移動候補ピン `[1], [2]...` を透視投影重畳（**AnnotatingCamera**）して Gemini Live へ送信し、UI 右上の `SpatialMapOverlay`（探索中のみ表示）からマップタップでの A* 経路計画・20Hz PID 追従・障害物再探索・**ホーム帰還** をテストできます（実機 ARKit 非対応環境でも仮想リビング `demoLivingRoom` で動作確認可能）。
 6. **ESP32 BLE 制御 ＋ パーツ不要のデモモード**
    - 部品到着前でも「デモモード ON」のまま顔アニメーション・ジャイロ・カメラ・Gemini Live API 会話テストが可能。
@@ -35,7 +36,7 @@
 
 ---
 
-## 🚀 セットアップ ＆ iPhone 11 へのビルド手順
+## 🚀 セットアップ ＆ iPhone 12 Pro へのビルド手順
 
 1. **依存パッケージ取得**
    ```bash
@@ -44,7 +45,7 @@
    ```
 2. **Xcode で署名（Signing）を設定（初回のみ）**
    - `open ios/Runner.xcworkspace` を開き、左ツリー `Runner` → `Signing & Capabilities` → `Team` にご自身の Apple ID / Developer Team を選択してください（※本リポジトリでは個人情報保護のため `DEVELOPMENT_TEAM` を未設定にしています）。
-3. **iPhone 11 実機を接続して実行**
+3. **iPhone 12 Pro 実機を接続して実行**
    ```bash
    flutter run
    ```

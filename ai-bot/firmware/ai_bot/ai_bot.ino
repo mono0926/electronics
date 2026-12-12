@@ -381,27 +381,37 @@ void handleSerialCommands() {
     }
     switch (c) {
       case 'f': // 前進 2秒
+        portENTER_CRITICAL(&cmdMux);
         targetLeftPct = 55; targetRightPct = 55; cmdFlags = 0;
         serialTestActive = true; serialTestUntil = millis() + 2000;
+        portEXIT_CRITICAL(&cmdMux);
         Serial.println("[TEST] Forward 55% (2s)");
         break;
       case 'b': // 後退 2秒
+        portENTER_CRITICAL(&cmdMux);
         targetLeftPct = -55; targetRightPct = -55; cmdFlags = 0;
         serialTestActive = true; serialTestUntil = millis() + 2000;
+        portEXIT_CRITICAL(&cmdMux);
         Serial.println("[TEST] Backward 55% (2s)");
         break;
       case 'l': // 左旋回 1秒
+        portENTER_CRITICAL(&cmdMux);
         targetLeftPct = -50; targetRightPct = 50; cmdFlags = 0;
         serialTestActive = true; serialTestUntil = millis() + 1000;
+        portEXIT_CRITICAL(&cmdMux);
         Serial.println("[TEST] Spin Left 50% (1s)");
         break;
       case 'r': // 右旋回 1秒
+        portENTER_CRITICAL(&cmdMux);
         targetLeftPct = 50; targetRightPct = -50; cmdFlags = 0;
         serialTestActive = true; serialTestUntil = millis() + 1000;
+        portEXIT_CRITICAL(&cmdMux);
         Serial.println("[TEST] Spin Right 50% (1s)");
         break;
       case 's': // 即停止
+        portENTER_CRITICAL(&cmdMux);
         serialTestActive = false;
+        portEXIT_CRITICAL(&cmdMux);
         hardStopMotors();
         Serial.println("[TEST] STOP");
         break;

@@ -253,7 +253,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     // ロボット足元の半径 0.12m は常に通行可能として自己スタックを防止
     markDiskLocked(worldX: camX, worldZ: camZ, radiusM: 0.12, value: 1, overwriteOccupied: true)
 
-    // 非 LiDAR 環境（iPhone 11）向け feature points フォールバック
+    // LiDAR メッシュ未取得時の feature points フォールバック
     if !lidarMeshActive, let points = frame.rawFeaturePoints {
       let count = points.__count
       let ptr = points.__points

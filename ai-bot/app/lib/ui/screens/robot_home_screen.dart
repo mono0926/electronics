@@ -44,6 +44,7 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
       ((gazeX - 0.5) * 2.0).clamp(-1.0, 1.0),
       ((gazeY - 0.5) * 2.0).clamp(-1.0, 1.0),
     );
+    final wakeWord = ui.settings.faceStyle.profile.wakePrimaryWord;
     final showBanner =
         _showOverlay ||
         (!ui.statusBanner.startsWith('デモモード待機中') &&
@@ -309,6 +310,12 @@ class _RobotHomeScreenState() extends ConsumerState<RobotHomeScreen> {
                                 icon: Icons.graphic_eq,
                                 label: 'LIVE',
                                 color: Colors.deepOrange,
+                              )
+                            else if (ui.wakeWordListening)
+                              _StatusPill(
+                                icon: Icons.hearing,
+                                label: '待機「$wakeWord」',
+                                color: Colors.teal.shade700,
                               ),
                           ],
                         ),

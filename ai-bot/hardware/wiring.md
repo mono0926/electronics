@@ -1,6 +1,6 @@
 # 配線図・ピンアサイン仕様 — AI Bot
 
-ESP32-DevKitC-32E、モータードライバ（`TB6612FNG`）、前後 ToF 距離センサー（`VL53L0X` × 2）、および電源保護回路の配線仕様です。  
+ESP32-DevKitC-32E、モータードライバ（`TB6612FNG`）、水平前後＋下向き段差用 ToF 距離センサー（`VL53L0X` × 4）、および電源保護回路の配線仕様です。  
 このピンアサインは [`firmware/ai_bot/ai_bot.ino`](../firmware/ai_bot/ai_bot.ino) の定数定義と **100% 一致** しています。
 
 > [!TIP]
@@ -45,7 +45,7 @@ ESP32-DevKitC-32E、モータードライバ（`TB6612FNG`）、前後 ToF 距�
 ```text
 [小型 USB-C モバイルバッテリー (5V・2ポート出力)]
   │
-  ├──(ポート1: USB-A/C → L字 Lightning)──▶ [iPhone 11 (常時給電/オートパワーオフ対策)]
+  ├──(ポート1: USB-A/C → L字 Lightning)──▶ [iPhone 12 Pro (常時給電/オートパワーオフ対策)]
   │
   └──(ポート2: USB Type-C DIP化キット 113080)
         │     ├─ CC1 ──[5.1kΩ]── GND  (USB-C to C 給電に必須)

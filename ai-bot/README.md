@@ -1,4 +1,4 @@
-# AI Bot (iPhone 11 / iPhone 12 Pro × ESP32 2WD 自律 AI ペットロボット) 🤖🐱🎀✨
+# AI Bot (iPhone 12 Pro × ESP32 2WD 自律 AI ペットロボット) 🤖🐱🎀✨
 
 ## 🎬 製品紹介プロモーション動画 (Product Showcase)
 
@@ -8,7 +8,7 @@
 > 🔊 [**▶ フル版 720p MP4（BGM・効果音付き / 25秒）を見る**](images/ai_bot_promo.mp4)  
 > _※AI 生成による製品紹介プロモーションイメージです_
 
-余っている **iPhone 11（無印）** または **iPhone 12 Pro** を「頭脳・目・耳・口・顔（ディスプレイ）」としてそのまま搭載し、足回りだけを安価な **ESP32 ＋ 2WD 差動駆動シャーシ** で作る、子どもが安全に楽しく遊べる小型自律 AI ペットロボットです。下部シャーシ・上部カバー・電子回路は共通のまま、クレードルのみ端末別 STEP を選ぶ構成で、ソフトウェア側では iPhone 12 Pro の **LiDAR 深度・A14 (15Hz Vision)・Super Retina XDR OLED・Taptic Engine** も自動活用します（非 LiDAR 端末でも自動フォールバック）。
+**iPhone 12 Pro** を「頭脳・目・耳・口・顔（Super Retina XDR OLED）」としてそのまま搭載し、足回りだけを安価な **ESP32 ＋ 2WD 差動駆動シャーシ** で作る、子どもが安全に楽しく遊べる小型自律 AI ペットロボットです。iPhone 12 Pro の **LiDAR 深度・A14 Bionic (15Hz Vision)・背面 3 眼（超広角 0.5x / 2x 望遠）・CoreHaptics・オンデバイス音声ウェイクワード待機** をフル活用しつつ、普段の会話待ちや見守りは無料（¥0）で動きます。
 
 ## 🎨 完成イメージ・キャラクターバリエーション＆動作デモ
 
@@ -29,14 +29,14 @@
 
 ```text
          [前方 (フロント＝顔)]
-     iPhone 11 画面 + 前面 12MP カメラ
+     iPhone 12 Pro 画面 + 前面 TrueDepth 12MP カメラ
      + 前方 ToF 距離センサー (VL53L0X)
    ┌─────────────────────────────────┐
    │  ＼  15〜20° 上向き傾斜      ／  │
    │   (子供と目が合い、床も映る)     │
    └─────────────────────────────────┘
          [後方 (リア＝高性能アイ)]
-     背面 12MP 広角 + 12MP 超広角 (0.5x)
+     背面 12MP 広角 + 超広角 (0.5x) + 2x望遠 + LiDAR
      + 後方 ToF 距離センサー (VL53L0X)
 ```
 
@@ -45,7 +45,7 @@
 2. **探索・空間スキャン（背面＝高性能リアアイ）**:
    - 広い部屋の見渡しや ARKit SLAM を使った探索をしたい時だけ、内蔵ジャイロ（`CoreMotion`）制御で **クルッと 180° ターン** して背面 12MP 超広角カメラ（0.5x / 120°）を前に向けて走り、目的を達成したらまたクルッと振り返って報告します。
 3. **15〜20° の両得傾斜角**:
-   - iPhone 11 を垂直から 15〜20° 画面側が上を向くように固定することで、前面は床から子どもを見上げやすく、背面超広角は床のおもちゃや障害物を捉えやすくなります。
+   - iPhone 12 Pro を垂直から 15〜20° 画面側が上を向くように固定することで、前面は床から子どもを見上げやすく、背面超広角＋LiDAR は床のおもちゃや障害物を捉えやすくなります。
 
 ---
 
@@ -64,10 +64,10 @@
 | 項目 | 仕様・目安 |
 | :--- | :--- |
 | **外形サイズ** | 直径 **約 185〜190 mm**（丸型バンパー） × 全高 **約 130〜140 mm** |
-| **総重量** | **約 650 〜 700 g**（iPhone 11 194 g / iPhone 12 Pro 189 g 込み） |
-| **頭脳端末** | iPhone 11（150.9 × 75.7 × 8.3 mm / 194 g）または **iPhone 12 Pro（146.7 × 71.5 × 7.4 mm / 189 g・LiDAR / OLED / 6GB RAM）** |
+| **総重量** | **約 650 〜 695 g**（iPhone 12 Pro `189 g` 込み） |
+| **頭脳端末** | **iPhone 12 Pro（`146.7 × 71.5 × 7.4 mm / 189 g`・A14 Bionic / LiDAR / 2x望遠 / OLED / 6GB RAM）** |
 | **マイコン / 駆動** | ESP32-DevKitC-32E ＋ TB6612FNG ＋ TT ギヤードモーター (1:120 推奨) × 2 |
-| **電源** | 薄型 USB-C モバイルバッテリー（2ポート出力で iPhone 11 常時給電兼務） |
+| **電源** | 薄型 USB-C モバイルバッテリー（2ポート出力で iPhone 12 Pro 常時給電兼務） |
 | **新規部品予算** | **約 ¥7,500 〜 ¥9,500**（手持ち配線・コンデンサ流用時は **約 ¥5,500〜¥7,500**） |
 
 ---
@@ -77,7 +77,7 @@
 ```text
 ai-bot/
 ├── README.md                    ← このファイル
-├── app/                         ← iPhone 11 / 12 Pro 用 Flutter (iOS) アプリ（2.5D 多層 Rive / イラスト 7 顔表現 + CoreHaptics + サーマル制御 + ARKit LiDAR SLAM/A* + 2x望遠 + ビジョンモニター + Gemini Live API + BLE）
+├── app/                         ← iPhone 12 Pro 用 Flutter (iOS) アプリ（2.5D 多層 Rive / イラスト 7 顔表現 + オンデバイスウェイクワード + CoreHaptics + サーマル制御 + ARKit LiDAR SLAM/A* + 2x望遠 + ビジョンモニター + Gemini Live API + BLE）
 ├── rive/                        ← Rive CLI (RML) 顔アニメーションソース (`cat_face`, `oneesan_face`, `dog_face`, `kaomoji_face`)
 ├── docs/
 │   ├── getting_started_guide.md ← 部品調達〜完成までのステップバイステップガイド 👈 まずはこちら！
@@ -90,13 +90,13 @@ ai-bot/
 │   └── wiring.md                ← ESP32 ピンアサイン・電源スター配線・ユニバーサル基板配置・初回テスト手順
 ├── firmware/
 │   └── ai_bot/
-│       └── ai_bot.ino           ← ESP32 BLE + TB6612FNG + 前後 VL53L0X ファームウェア
+│       └── ai_bot.ino           ← ESP32 BLE + TB6612FNG + 水平前後・下向き段差用 VL53L0X × 4 ファームウェア
 ├── models/
 │   ├── README.md                ← 採寸・STEP書き出し・Bambu Lab P2S 印刷ガイド（実スライス統計付き）
-│   ├── ai_bot_chassis.py        ← build123d パラメトリック 3D モデル (iPhone 11 / 12 Pro クレードル含む5パーツ生成)
+│   ├── ai_bot_chassis.py        ← build123d パラメトリック 3D モデル (iPhone 12 Pro 専用クレードル含む 4 パーツ生成)
 │   ├── test_ai_bot_chassis.py   ← 自動幾何・干渉検証テスト (`unittest`)
 │   ├── history.md               ← 3Dモデル設計変更履歴
-│   └── *.step                   ← Bambu Studio / Fusion 直接読込用 STEP データ (5種)
+│   └── *.step                   ← Bambu Studio / Fusion 直接読込用 STEP データ (4種)
 └── images/                      ← 製品紹介プロモーション動画・完成イメージ画像・動作イメージ動画/GIF
 ```
 
@@ -112,8 +112,8 @@ ai-bot/
 - [**3D プリントモデル＆造形ガイド**](models/README.md) — Bambu Lab P2S 推奨設定＆`build123d` パラメトリックデータ（[`ai_bot_chassis.py`](models/ai_bot_chassis.py) / `.step`）
 - [**トラブルシューティング**](docs/troubleshooting.md) — Brownout・BLE切断・ToF・発熱・Gemini Live API の解決策
 - [**システム設計・アーキテクチャ**](docs/architecture.md) — BLE バイナリプロトコル・`AVCaptureMultiCamSession`・Gemini Live API 設計
-- [**ESP32 ファームウェア (`ai_bot.ino`)**](firmware/ai_bot/ai_bot.ino) — BLE 制御・500ms ウォッチドッグ・150mm ToF 衝突ガード・シリアルテスト対応
-- [**iPhone 11 / 12 Pro 用 Flutter アプリ (`app/`)**](app/README.md) — 2.5D 多層 Rive / イラスト 7 顔表現・RMS リップシンク・Gemini 3.8 Live・デモモード搭載
+- [**ESP32 ファームウェア (`ai_bot.ino`)**](firmware/ai_bot/ai_bot.ino) — BLE 制御・500ms ウォッチドッグ・150mm 衝突 & 90mm 段差ストップ・シリアルテスト対応
+- [**iPhone 12 Pro 用 Flutter アプリ (`app/`)**](app/README.md) — 2.5D 多層 Rive / イラスト 7 顔表現・ウェイクワード待機・LiDAR SLAM・Gemini 3.8 Live・デモモード搭載
 
 ---
 
@@ -122,6 +122,6 @@ ai-bot/
 - [x] **Phase 0**: コンセプト確定・BOM・配線図・製作ガイド・3D パラメトリックモデル・ESP32 ファームウェア・Flutter (iOS) アプリ完成
 - [ ] **Phase 1**: パーツ調達 & ブレッドボード配線・シリアルテスト（タイヤを浮かせて動作確認）
 - [ ] **Phase 2**: Bambu Lab P2S で 3D モデル印刷（実物採寸反映）・組み立て
-- [ ] **Phase 3**: iPhone 11 実機へ Flutter アプリ投入・BLE 接続＆180° ジャイロ旋回キャリブレーション
+- [ ] **Phase 3**: iPhone 12 Pro 実機へ Flutter アプリ投入・BLE 接続＆180° ジャイロ旋回キャリブレーション
 - [ ] **Phase 4**: 実機走行＋前面/背面デュアルカメラ＋Gemini Live API テスト＆子ども向け調整
 - [ ] **Phase 5**: （任意拡張）LEGO 互換天板 / 顔チルトサーボ / かくれんぼモード追加
