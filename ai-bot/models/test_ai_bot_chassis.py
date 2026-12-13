@@ -134,7 +134,7 @@ class TestAiBotChassis(unittest.TestCase):
             "Internal electronics stack collides with bottom chassis",
         )
 
-        # 3. 左右 65mm タイヤ (TIR-65BTT) ＋ TTモーターM3なべねじ頭(高さ2.0mm, 1.4mm座ぐり収納)
+        # 3. 左右 65mm タイヤ (TIR-65BTT) ＋ 実物ノギス計測 20.4mm 幅 TTモーター (突起込み) ＋ M3なべねじ頭
         for sx in (-1.0, 1.0):
             wheel = Cylinder(
                 radius=WHEEL_DIA / 2.0,
@@ -143,6 +143,51 @@ class TestAiBotChassis(unittest.TestCase):
                 align=(Align.CENTER, Align.CENTER, Align.CENTER),
             ).translate((sx * (WHEEL_OUTER_WALL + WHEEL_W / 2.0 + 1.5), 0.0, TT_SHAFT_Z))
             self.assertLess(_intersect_vol(bottom, wheel), 1.0, f"Wheel sx={sx} collides")
+
+            # 実物 TT モーター筐体:
+            #   1) 前部ギヤボックス本体 (幅18.8mm, 長さ70.0mm, 高さ22.4mm)
+            #   2) 前部内側白い副軸/丸ボス突起 (ノギス実測幅 20.4mm, Y=-18..+4mm)
+            #   3) 後部左右フック＋透明シリコンバンド (ノギス実測幅 22.1mm: 両側へ各約1.7mm突出, Y=-60..-26mm)
+            #   4) 後部外側赤黒リード線引き出し空間 (外側へ+4.5mm, Y=-56..-40mm) & 前端凸タブ (+2.5mm)
+            w_in = WHEEL_OUTER_WALL - 4.0  # WHEEL_INNER_X = 61.6mm
+            tt_body = Box(
+                18.8, 70.0, 22.4, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((sx * (w_in - 18.8 / 2.0 - 0.1), -23.75, TT_SHAFT_Z))
+            tt_front_protrusions = Box(
+                20.4, 24.0, 9.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((sx * (w_in - 20.4 / 2.0 - 0.1), -8.0, TT_SHAFT_Z))
+            tt_rear_strap = Box(
+                22.1, 34.0, 22.4, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((sx * (w_in - 18.8 / 2.0), -43.5, TT_SHAFT_Z))
+            tt_rear_wires = Box(
+                5.0, 16.0, 10.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((sx * (w_in + 3.0), -48.0, TT_SHAFT_Z))
+            tt_front_tab = Box(
+                6.0, 3.0, 8.0, align=(Align.CENTER, Align.MIN, Align.CENTER)
+            ).translate((sx * (w_in - 9.5), 11.2, TT_SHAFT_Z))
+            self.assertLess(
+                _intersect_vol(bottom, tt_body), 0.1, f"TT motor main body sx={sx} collides"
+            )
+            self.assertLess(
+                _intersect_vol(bottom, tt_front_protrusions),
+                0.1,
+                f"TT motor 20.4mm front boss/bushing protrusions sx={sx} collide",
+            )
+            self.assertLess(
+                _intersect_vol(bottom, tt_rear_strap),
+                0.1,
+                f"TT motor 22.1mm rear silicone strap/hooks sx={sx} collide",
+            )
+            self.assertLess(
+                _intersect_vol(bottom, tt_rear_wires),
+                0.1,
+                f"TT motor rear red/black lead wires sx={sx} collide with M3 boss",
+            )
+            self.assertLess(
+                _intersect_vol(bottom, tt_front_tab),
+                0.1,
+                f"TT motor front tab sx={sx} collides",
+            )
 
             for sz in (-1.0, 1.0):
                 bolt_z = TT_SHAFT_Z + sz * (TT_MOUNT_Z_PITCH / 2.0)
@@ -171,28 +216,44 @@ class TestAiBotChassis(unittest.TestCase):
             "Internal electronics stack (30.5mm) collides with top cover",
         )
 
-        # 4a. 水平前後 VL53L0X 基板モック (13.3×2.5×10.5mm) が落とし込みポケットに無干渉で収まる
-        wall_inner_r = RADIUS - WALL_T
+        # 4a. 水平前後 VL53L0X 耳付き実物基板モック (全幅25.0×板厚1.6×縦11.8mm + 中央表裏はんだ・5線ケーブル空間)
         for sy in (1.0, -1.0):
-            horiz_pcb = Box(
-                13.3, 2.5, 10.5, align=(Align.CENTER, Align.CENTER, Align.CENTER)
-            ).translate((0.0, sy * (wall_inner_r - HORIZ_TOF_PCB_Y / 2.0), TOF_WIN_Z))
+            slot_cy = sy * 89.0  # カードスロット中心 (87.8..90.2mm)
+            horiz_ears_pcb = Box(
+                25.0, 1.6, 11.8, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((0.0, slot_cy, TOF_WIN_Z + 0.3))
+            horiz_wire_exit = Box(
+                14.0, 6.0, 9.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((0.0, sy * 85.5, TOF_WIN_Z + 1.0))
             self.assertLess(
-                _intersect_vol(bottom, horiz_pcb),
+                _intersect_vol(bottom, horiz_ears_pcb),
                 0.1,
-                f"Horizontal ToF PCB sy={sy} collides with U-pocket",
+                f"Horizontal ear-type VL53L0X PCB (25.0x11.8mm) sy={sy} collides with slot",
+            )
+            self.assertLess(
+                _intersect_vol(bottom, horiz_wire_exit),
+                0.1,
+                f"Horizontal ToF 5-wire rear exit sy={sy} blocked by M3 boss or pocket wall",
             )
 
-        # 4b. 前後下向き VL53L0X 基板モック (13.3×10.5×2.5mm) と 25°光学FoV錐体が無干渉で収まる
+        # 4b. 前後下向き VL53L0X 耳付き実物基板モック (25.0×11.8×1.6mm + 中央下向きはんだ山1.5mm) & 25°光学FoV錐体
         for sy in (1.0, -1.0):
             cy = sy * CLIFF_TOF_Y
             cliff_pcb = Box(
-                13.3, 10.5, 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+                25.0, 11.8, 1.6, align=(Align.CENTER, Align.CENTER, Align.MIN)
             ).translate((CLIFF_TOF_X, cy, CLIFF_TOF_Z + 0.1))
+            cliff_solder_peaks = Box(
+                15.0, 11.8, 1.5, align=(Align.CENTER, Align.CENTER, Align.MAX)
+            ).translate((CLIFF_TOF_X, cy, CLIFF_TOF_Z))
             self.assertLess(
                 _intersect_vol(bottom, cliff_pcb),
                 0.1,
-                f"Cliff ToF PCB sy={sy} collides with bottom chassis",
+                f"Cliff ear-type VL53L0X PCB (25.0x11.8mm) sy={sy} collides with holder",
+            )
+            self.assertLess(
+                _intersect_vol(bottom, cliff_solder_peaks),
+                0.1,
+                f"Cliff VL53L0X underside solder joints sy={sy} collide with ear shelf",
             )
             fov_cone = Cone(
                 bottom_radius=6.4,
