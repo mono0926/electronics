@@ -304,6 +304,7 @@ class RobotController() extends Notifier<RobotUiState> {
           }
         case BleConnectionStatus.disconnected:
           _lastTelemetryAt = null;
+          _haltActiveMotion();
           if (_bleBannerIsError) {
             _bleBannerIsError = false;
           } else if (!state.liveConnected &&
@@ -768,11 +769,12 @@ class RobotController() extends Notifier<RobotUiState> {
     if (prevPin != next.blePin) {
       _ble.setAuthPin(next.blePin);
     }
-    if (prevDemo != next.demoMode && !state.liveConnected) {
+    if (prevDemo != next.demoMode) {
+      _haltActiveMotion();
       _ble.setDemoMode(next.demoMode);
-      state = state.copyWith(statusBanner: _defaultBanner(next));
-    } else if (prevDemo != next.demoMode) {
-      _ble.setDemoMode(next.demoMode);
+      if (!state.liveConnected) {
+        state = state.copyWith(statusBanner: _defaultBanner(next));
+      }
     }
     if (prevDual != next.dualCameraEnabled &&
         !kIsWeb &&
@@ -780,6 +782,20 @@ class RobotController() extends Notifier<RobotUiState> {
       await _startCameraIfPermitted(next);
     }
     await _syncWakeWordListening();
+  }
+
+  /// BLE 切断・デモ切替などのトランスポート遷移時に、全ての自律走行ループ・キュー・追従を即座に停止する。
+  void _haltActiveMotion() {
+    _cancelQueuedActions();
+    _cancelSpatialNavigation();
+    if (state.followMode != FollowMode.off || state.isSearchingTarget) {
+      state = state.copyWith(
+        followMode: FollowMode.off,
+        isSearchingTarget: false,
+        mode: state.liveConnected ? RobotMode.liveAi : RobotMode.idle,
+      );
+    }
+    unawaited(_ble.sendMotor(leftPct: 0, rightPct: 0));
   }
 
   String _connectedBanner(RobotSettings s) {

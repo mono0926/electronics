@@ -695,6 +695,93 @@ void main() {
         expect(badAuthed, isFalse);
       },
     );
+
+    test(
+      'sendMotor while disconnected never latches commands across reconnect',
+      () async {
+        final written = <Uint8List>[];
+        final svc = BleRobotService(
+          keepAliveInterval: const Duration(milliseconds: 25),
+        );
+        addTearDown(svc.dispose);
+
+        svc.setDemoMode(false);
+        // 切断中に前進指令を送ってもラッチされない
+        await svc.sendMotor(leftPct: 75, rightPct: 75);
+
+        svc.connectForTest(
+          onWrite: (p) async {
+            written.add(p);
+          },
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+
+        expect(written, isNotEmpty);
+        for (final p in written) {
+          expect(p[1].toSigned(8), 0);
+          expect(p[2].toSigned(8), 0);
+        }
+      },
+    );
+
+    test(
+      'BLE disconnect and demoMode toggle halt active follow mode cleanly',
+      () async {
+        final binding = TestWidgetsFlutterBinding.ensureInitialized();
+        const sensorsChannel = MethodChannel(
+          'dev.fluttercommunity.plus/sensors/method',
+        );
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          sensorsChannel,
+          (call) async => null,
+        );
+        addTearDown(
+          () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            sensorsChannel,
+            null,
+          ),
+        );
+        FlutterSecureStorage.setMockInitialValues({});
+        final fakeBle = _FakeControllerBleService();
+        final container = ProviderContainer(
+          overrides: [bleServiceProvider.overrideWithValue(fakeBle)],
+        );
+        addTearDown(container.dispose);
+
+        container.read(robotControllerProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        final ctrl = container.read(robotControllerProvider.notifier);
+
+        await ctrl.setFollowMode(FollowMode.person);
+        expect(
+          container.read(robotControllerProvider).followMode,
+          FollowMode.person,
+        );
+
+        // BLE 切断イベントで追従が自動 OFF になる
+        fakeBle.emitStatus(BleConnectionStatus.disconnected);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          container.read(robotControllerProvider).followMode,
+          FollowMode.off,
+        );
+
+        // デモ切替でも追従が自動 OFF になる
+        await ctrl.setFollowMode(FollowMode.face);
+        expect(
+          container.read(robotControllerProvider).followMode,
+          FollowMode.face,
+        );
+        final curSettings = container.read(robotControllerProvider).settings;
+        await ctrl.updateSettings(
+          curSettings.copyWith(demoMode: !curSettings.demoMode),
+        );
+        expect(
+          container.read(robotControllerProvider).followMode,
+          FollowMode.off,
+        );
+      },
+    );
   });
 }
 

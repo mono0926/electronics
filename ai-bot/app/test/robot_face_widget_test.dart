@@ -596,6 +596,82 @@ void main() {
     await repo.save(const RobotSettings(blePin: '987654'));
     expect((await repo.load()).blePin, '987654');
   });
+
+  test(
+    'Gemini tool queue survives malformed arg types and fails safe',
+    () async {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      const sensorsChannel = MethodChannel(
+        'dev.fluttercommunity.plus/sensors/method',
+      );
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        sensorsChannel,
+        (call) async => null,
+      );
+      addTearDown(
+        () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          sensorsChannel,
+          null,
+        ),
+      );
+      final fakeLive = _FakeGeminiLiveService();
+      final levelCtrl = StreamController<double>.broadcast();
+      final fakeAudio = _FakeLiveAudioService(levelCtrl.stream);
+      final container = ProviderContainer(
+        overrides: [
+          geminiLiveServiceProvider.overrideWithValue(fakeLive),
+          liveAudioServiceProvider.overrideWithValue(fakeAudio),
+        ],
+      );
+      addTearDown(() async {
+        await levelCtrl.close();
+        container.dispose();
+      });
+
+      container.read(robotControllerProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      // 1) 型異常引数 (direction=123, degrees="bad") と欠落引数 (mode=null) を連続投入
+      fakeLive.emitEvent(
+        const GeminiLiveServerEvent(
+          toolCalls: [
+            GeminiToolCall(
+              id: 't1',
+              name: 'move_robot',
+              args: {'direction': 123, 'speed': 'fast'},
+            ),
+            GeminiToolCall(
+              id: 't2',
+              name: 'turn_angle',
+              args: {'degrees': 'ninety'},
+            ),
+            GeminiToolCall(
+              id: 't3',
+              name: 'set_follow_mode',
+              args: <String, dynamic>{},
+            ),
+            GeminiToolCall(
+              id: 't4',
+              name: 'stop_robot',
+              args: <String, dynamic>{},
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      // 全 4 件のレスポンスがキュー停止せずに返ること
+      expect(fakeLive.toolResponses.length, 4);
+      expect(fakeLive.toolResponses[0]['queued'], isFalse);
+      expect(fakeLive.toolResponses[1]['queued'], isFalse);
+      expect(fakeLive.toolResponses[2]['follow_mode'], 'off');
+      expect(fakeLive.toolResponses[3]['stopped'], isTrue);
+      expect(
+        container.read(robotControllerProvider).followMode,
+        FollowMode.off,
+      );
+    },
+  );
 }
 
 class _FakeTelemetryBleService(final Stream<BotTelemetry> _telemStream)
@@ -650,7 +726,19 @@ class _FakeGeminiLiveService() extends GeminiLiveService {
   final List<String?> capturedResumptionHandles = <String?>[];
   final List<String?> capturedMemoryBlocks = <String?>[];
   final List<String> sentTexts = <String>[];
+  final List<Map<String, dynamic>> toolResponses = <Map<String, dynamic>>[];
   int clearResumptionCount = 0;
+
+  void emitEvent(GeminiLiveServerEvent event) => _eventsCtrl.add(event);
+
+  @override
+  void sendToolResponse({
+    required String id,
+    required String name,
+    required Map<String, dynamic> result,
+  }) {
+    toolResponses.add(result);
+  }
   bool nextConnectResult = true;
   Completer<void>? connectGate;
   bool _connected = false;

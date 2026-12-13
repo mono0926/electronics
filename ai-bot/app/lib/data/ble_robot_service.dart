@@ -27,7 +27,7 @@ class BleRobotService({
   final Future<void> Function()? stopScanFn,
   final Duration adapterReadyTimeout = const Duration(seconds: 15),
   final Duration scanTimeout = const Duration(seconds: 6),
-  final Duration commandLeaseDuration = const Duration(milliseconds: 350),
+  final Duration commandLeaseDuration = const Duration(milliseconds: 450),
   final Duration keepAliveInterval = const Duration(milliseconds: 100),
   final DateTime Function()? clock,
   final Future<void> Function(Uint8List payload)? writePayloadFn,
@@ -486,14 +486,15 @@ class BleRobotService({
     bool emergencyStop = false,
     bool bypassTofGuard = false,
   }) async {
+    if (_demoMode || _status != BleConnectionStatus.connected) {
+      _resetLatchedCommand();
+      return;
+    }
     _lastLeftPct = emergencyStop ? 0 : leftPct.clamp(-100, 100);
     _lastRightPct = emergencyStop ? 0 : rightPct.clamp(-100, 100);
     _lastEstop = emergencyStop;
     _lastBypassTofGuard = !emergencyStop && bypassTofGuard;
     _lastCommandAt = _now();
-    if (_demoMode || _status != BleConnectionStatus.connected) {
-      return;
-    }
     await _writeRaw(
       leftPct: _lastLeftPct,
       rightPct: _lastRightPct,

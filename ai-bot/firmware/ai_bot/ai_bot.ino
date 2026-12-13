@@ -278,14 +278,19 @@ void releaseMotorsToStandby() {
 }
 
 void hardStopMotors(bool useShortBrake = true) {
+  const uint32_t now = millis();
   const bool wasMoving = (currentLeftPct != 0 || currentRightPct != 0);
+  const bool brakeActive =
+      (brakeUntilMs != 0 && static_cast<int32_t>(now - brakeUntilMs) < 0);
   portENTER_CRITICAL(&cmdMux);
   targetLeftPct   = 0;
   targetRightPct  = 0;
   estopRequested  = false;
   portEXIT_CRITICAL(&cmdMux);
   if (useShortBrake && wasMoving) {
-    engageShortBrake(millis());
+    engageShortBrake(now);
+  } else if (useShortBrake && brakeActive) {
+    // 既に 150ms 短絡ブレーキ保持中（ESTOP ビット継続時の即時解除を防止）
   } else {
     releaseMotorsToStandby();
   }
@@ -834,18 +839,7 @@ void loop() {
         releaseMotorsToStandby();
       }
     } else if (brakeUntilMs != 0 && static_cast<int32_t>(now - brakeUntilMs) < 0) {
-      // 短絡ブレーキ残り時間（新規の安全な反対方向コマンドが来るまで保持）
-      if (effTargetL == 0 && effTargetR == 0) {
-        // ブレーキ保持継続
-      } else {
-        // 安全な反対方向（崖から離脱する後退等）への駆動開始時はブレーキ解除
-        brakeUntilMs = 0;
-        currentLeftPct  = stepToward(0, effTargetL, RAMP_MAX_STEP);
-        currentRightPct = stepToward(0, effTargetR, RAMP_MAX_STEP);
-        digitalWrite(PIN_STBY, HIGH);
-        applyMotorChannel(PIN_AIN1, PIN_AIN2, PIN_PWMA, LEDC_CH_LEFT, currentLeftPct);
-        applyMotorChannel(PIN_BIN1, PIN_BIN2, PIN_PWMB, LEDC_CH_RIGHT, currentRightPct);
-      }
+      // 短絡ブレーキ残り時間（150ms 完了までは即時プラッギング／電流スパイク防止のため保持）
     } else {
       brakeUntilMs = 0;
       currentLeftPct  = stepToward(currentLeftPct, effTargetL, RAMP_MAX_STEP);

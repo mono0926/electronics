@@ -467,12 +467,23 @@ extension RobotControllerLive on RobotController {
 
     // Gemini ツール呼び出しは順序逆転（move_robot の後に stop_robot 等）を防ぐため直列実行
     for (final call in event.toolCalls) {
-      _toolCallQueue = _toolCallQueue.then((_) async {
-        if (!_ref.mounted) {
-          return;
-        }
-        await _executeToolCall(call);
-      });
+      _toolCallQueue = _toolCallQueue
+          .then((_) async {
+            if (!_ref.mounted) {
+              return;
+            }
+            await _executeToolCall(call);
+          })
+          .catchError((Object err, StackTrace _) {
+            debugPrint('[RobotController] Tool call ${call.name} failed: $err');
+            if (_ref.mounted) {
+              _live.sendToolResponse(
+                id: call.id,
+                name: call.name,
+                result: {'error': 'tool_execution_failed: $err'},
+              );
+            }
+          });
     }
   }
 
@@ -542,23 +553,27 @@ extension RobotControllerLive on RobotController {
     );
   }
 
+  static String? _asString(Object? v) => v is String ? v : null;
+  static num? _asNum(Object? v) => v is num ? v : null;
+  static bool? _asBool(Object? v) => v is bool ? v : null;
+
   Future<void> _executeToolCall(GeminiToolCall call) async {
     var result = <String, dynamic>{'status': 'ok'};
     switch (call.name) {
       case 'move_robot':
-        final rawDir = (call.args['direction'] as String?)?.trim();
+        final rawDir = _asString(call.args['direction'])?.trim();
         if (rawDir == null || !_validMoveDirections.contains(rawDir)) {
           result = {
             'queued': false,
-            'error': 'invalid direction: ${rawDir ?? "null"}',
+            'error': 'invalid direction: ${call.args['direction']}',
           };
           break;
         }
         final dir = rawDir;
-        final durationMs = (call.args['duration_ms'] as num?)?.toInt();
-        final distanceCm = (call.args['distance_cm'] as num?)?.toInt();
-        final stopAtCm = (call.args['stop_at_obstacle_cm'] as num?)?.toInt();
-        final speed = (call.args['speed'] as num?)?.toInt();
+        final durationMs = _asNum(call.args['duration_ms'])?.toInt();
+        final distanceCm = _asNum(call.args['distance_cm'])?.toInt();
+        final stopAtCm = _asNum(call.args['stop_at_obstacle_cm'])?.toInt();
+        final speed = _asNum(call.args['speed'])?.toInt();
         final action = _buildDriveAction(
           direction: dir,
           durationMs: durationMs,
@@ -579,10 +594,15 @@ extension RobotControllerLive on RobotController {
           },
         };
       case 'turn_angle':
-        final deg = ((call.args['degrees'] as num?)?.toDouble() ?? 180.0).clamp(
-          -360.0,
-          360.0,
-        );
+        final rawDeg = _asNum(call.args['degrees'])?.toDouble();
+        if (rawDeg == null || !rawDeg.isFinite) {
+          result = {
+            'queued': false,
+            'error': 'missing or invalid degrees: ${call.args['degrees']}',
+          };
+          break;
+        }
+        final deg = rawDeg.clamp(-360.0, 360.0);
         unawaited(_enqueueActions([_TurnAction(deg)]));
         result = {'queued': true, 'turned_degrees': deg};
       case 'run_action_sequence':
@@ -593,7 +613,7 @@ extension RobotControllerLive on RobotController {
             if (item is! Map) {
               continue;
             }
-            final act = item['action'] as String? ?? '';
+            final act = _asString(item['action'])?.trim() ?? '';
             switch (act) {
               case 'forward':
               case 'backward':
@@ -602,20 +622,23 @@ extension RobotControllerLive on RobotController {
                 actions.add(
                   _buildDriveAction(
                     direction: act,
-                    durationMs: (item['duration_ms'] as num?)?.toInt(),
-                    distanceCm: (item['distance_cm'] as num?)?.toInt(),
-                    speed: (item['speed'] as num?)?.toInt(),
+                    durationMs: _asNum(item['duration_ms'])?.toInt(),
+                    distanceCm: _asNum(item['distance_cm'])?.toInt(),
+                    speed: _asNum(item['speed'])?.toInt(),
                   ),
                 );
               case 'turn':
-                final deg = ((item['degrees'] as num?)?.toDouble() ?? 90.0)
-                    .clamp(-360.0, 360.0);
-                actions.add(_TurnAction(deg));
+                final rawDeg = _asNum(item['degrees'])?.toDouble();
+                if (rawDeg != null && rawDeg.isFinite) {
+                  actions.add(_TurnAction(rawDeg.clamp(-360.0, 360.0)));
+                }
               case 'dance':
                 actions.add(const _DanceAction());
               case 'wait':
-                final ms = ((item['duration_ms'] as num?)?.toInt() ?? 500)
-                    .clamp(100, 3000);
+                final ms = (_asNum(item['duration_ms'])?.toInt() ?? 500).clamp(
+                  100,
+                  3000,
+                );
                 actions.add(_WaitAction(ms));
             }
           }
@@ -623,7 +646,7 @@ extension RobotControllerLive on RobotController {
         unawaited(_enqueueActions(actions));
         result = {'queued_steps': actions.length};
       case 'set_follow_mode':
-        final modeStr = call.args['mode'] as String? ?? 'person';
+        final modeStr = _asString(call.args['mode'])?.trim();
         final followMode = switch (modeStr) {
           'face' => FollowMode.face,
           'person' => FollowMode.person,
@@ -632,8 +655,8 @@ extension RobotControllerLive on RobotController {
         await setFollowMode(followMode);
         result = {'follow_mode': followMode.name};
       case 'save_memory':
-        final category = call.args['category'] as String? ?? 'episode';
-        final content = call.args['content'] as String? ?? '';
+        final category = _asString(call.args['category'])?.trim() ?? 'episode';
+        final content = _asString(call.args['content']) ?? '';
         _memorySnapshot = _memorySnapshot.addFact(
           category: category,
           content: content,
@@ -650,7 +673,7 @@ extension RobotControllerLive on RobotController {
           'total_memories': _memorySnapshot.facts.length,
         };
       case 'forget_memory':
-        final query = call.args['query'] as String? ?? '';
+        final query = _asString(call.args['query']) ?? '';
         final res = _memorySnapshot.forgetFacts(query);
         _memorySnapshot = res.snapshot;
         await _memoryRepo.save(_memorySnapshot);
@@ -662,7 +685,8 @@ extension RobotControllerLive on RobotController {
         );
         result = {'removed_count': res.removedCount};
       case 'switch_camera_view':
-        final modeStr = call.args['mode'] as String? ?? 'dual_composite';
+        final modeStr =
+            _asString(call.args['mode'])?.trim() ?? 'dual_composite';
         final camMode = switch (modeStr) {
           'front' => CameraCaptureMode.frontOnly,
           'rear' => CameraCaptureMode.rearUltraWide,
@@ -671,7 +695,7 @@ extension RobotControllerLive on RobotController {
         await setCameraMode(camMode);
         result = {'camera_mode': modeStr};
       case 'set_expression':
-        final moodStr = call.args['mood'] as String? ?? 'happy';
+        final moodStr = _asString(call.args['mood'])?.trim() ?? 'happy';
         final mood = RobotMood.values.firstWhere(
           (m) => m.name == moodStr,
           orElse: () => RobotMood.happy,
@@ -685,7 +709,7 @@ extension RobotControllerLive on RobotController {
         await emergencyStop();
         result = {'stopped': true};
       case 'start_spatial_exploration':
-        final autoTurn180 = call.args['auto_turn_180'] as bool? ?? true;
+        final autoTurn180 = _asBool(call.args['auto_turn_180']) ?? true;
         final ok = await startSpatialExploration(autoTurn180: autoTurn180);
         result = {
           'started': ok,
@@ -703,17 +727,17 @@ extension RobotControllerLive on RobotController {
           ],
         };
       case 'stop_spatial_exploration':
-        final autoTurnBack = call.args['auto_turn_back'] as bool? ?? false;
+        final autoTurnBack = _asBool(call.args['auto_turn_back']) ?? false;
         await stopSpatialExploration(autoTurnBack: autoTurnBack);
         result = {'stopped': true};
       case 'navigate_to_waypoint':
-        final wpId = (call.args['waypoint_id'] as num?)?.toInt();
-        final xM = (call.args['x_m'] as num?)?.toDouble();
-        final zM = (call.args['z_m'] as num?)?.toDouble();
+        final wpId = _asNum(call.args['waypoint_id'])?.toInt();
+        final xM = _asNum(call.args['x_m'])?.toDouble();
+        final zM = _asNum(call.args['z_m'])?.toDouble();
         var ok = false;
         if (wpId != null) {
           ok = await navigateToWaypoint(wpId);
-        } else if (xM != null && zM != null) {
+        } else if (xM != null && zM != null && xM.isFinite && zM.isFinite) {
           ok = await navigateToWorldPoint(xM, zM);
         }
         result = {
@@ -731,7 +755,7 @@ extension RobotControllerLive on RobotController {
           'waypoint_count': _ui.spatial.plannedPath.length,
         };
       case 'inspect_detail':
-        final autoTurn180 = call.args['auto_turn_180'] as bool? ?? false;
+        final autoTurn180 = _asBool(call.args['auto_turn_180']) ?? false;
         final res = await captureInspectDetailPreview(
           autoTurn180: autoTurn180,
         );
