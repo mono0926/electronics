@@ -99,7 +99,7 @@ _※画像は AI 生成による完成イメージです_
 
 **このステップで使う 5 枚の図解（すべて `breadboard_guide.md` 内に手順付きで収録）：**
 - [図解 1：400 穴ブレッドボード 2 枚連結 ＆ `+` / `−` レール鉄則](../images/guide_breadboard_prep.png)（`−` だけ繋ぐ、`+5V` と `+3.3V` は絶対繋がない！）
-- [図解 2：事前はんだ付け＆ケーブル加工ガイド](../images/guide_soldering_prep.png)（`TB6612`/`113080` 治具はんだ付け、ToF オス樹脂根元カット＆`GPIO1` 飛ばし、モーター線処理＆電池 3 秒極性テスト）
+- [図解 2：事前はんだ付け＆ケーブル加工ガイド](../images/guide_soldering_prep.png)（`TB6612`/`113080` 治具はんだ付け、ToF オス樹脂根元カット＆`GPIO1` 飛ばし、モーター直挿し＆電池 3 秒極性テスト）
 - [図解 3：部品の極性（向き）＆ `HIOKI 3244-60` 3 大チェック](../images/guide_component_polarity.png)
 - [全体実体配線図（穴座標つき）](../images/breadboard_layout.png) ＆ [5V 二重供給防止パターン図](../images/breadboard_power_safety.png)
 
