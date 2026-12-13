@@ -328,19 +328,20 @@ def build_bottom_chassis():
 
         # 6. モバイルバッテリー保持 L字ポスト ＋ 95×72mm 基板受け 45°面取り棚
         post_w = 16.0
+        post_x_len = 20.0            # X側壁を |Y|=41..61mm まで延ばし基板受け棚を100%支持
         post_t = 3.0
         post_h = 11.0
-        shelf_len = 9.0
+        shelf_len = 10.0             # |Y|=41.5..51.5mm（ストッパー突起 48..51mm も100%着地）
         shelf_in = 3.2
         for sx in (-1.0, 1.0):
             for sy in (-1.0, 1.0):
                 cx = sx * (BATTERY_W / 2.0)
                 cy = BATTERY_OFFSET_Y + sy * (BATTERY_L / 2.0)
-                # X側コーナー壁 (高さ PCB_SHELF_Z + 3.0)
-                with Locations((cx + sx * post_t / 2.0, cy - sy * (post_w / 2.0 - post_t), FLOOR_T)):
+                # X側コーナー壁 (高さ PCB_SHELF_Z + 3.0, |Y|=41..61mm)
+                with Locations((cx + sx * post_t / 2.0, cy - sy * (post_x_len / 2.0 - post_t), FLOOR_T)):
                     Box(
                         post_t,
-                        post_w,
+                        post_x_len,
                         PCB_SHELF_Z - FLOOR_T + 3.0,
                         align=(Align.CENTER, Align.CENTER, Align.MIN),
                     )
@@ -349,7 +350,7 @@ def build_bottom_chassis():
                     Box(post_w, post_t, post_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
                 # 45°サポート不要の基板受け棚 (断面 Polygon -> extrude でクリーン造形)
-                shelf_y = cy - sy * 12.0
+                shelf_y = cy - sy * 11.5
                 x_wall = cx + sx * 0.4
                 x_tip = cx - sx * shelf_in
                 pts = [
