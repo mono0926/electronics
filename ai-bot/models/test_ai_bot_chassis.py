@@ -11,11 +11,16 @@ from build123d import Align, Box, Cone, Cylinder, Plane, Pos, Rot
 
 from ai_bot_chassis import (
     BASE_H,
+    BATTERY_L,
+    BATTERY_OFFSET_Y,
     CASTER_BOLT_ANGLES,
     CASTER_BOLT_R,
     CASTER_H,
     CASTER_OFFSET_Y,
     CHASSIS_DIA,
+    CLIFF_FRONT_ROT_DEG,
+    CLIFF_FRONT_X,
+    CLIFF_FRONT_Y,
     CLIFF_TOF_X,
     CLIFF_TOF_Y,
     CLIFF_TOF_Z,
@@ -34,9 +39,20 @@ from ai_bot_chassis import (
     IPHONE_TILT_DEG,
     IPHONE_W,
     LID_LIP_H,
+    M3_INSERT_DEPTH,
     PCB_SHELF_Z,
     RADIUS,
+    REAR_USBC_ANG_DEG,
+    REAR_USBC_CLAMP_T,
+    REAR_USBC_EAR_H,
+    REAR_USBC_FLOOR_Z,
+    REAR_USBC_INSERT_R,
+    REAR_USBC_INSERT_U,
     SKID_H,
+    SW_CENTER_Z,
+    SW_CUT_H,
+    SW_CUT_W,
+    SW_OFFSET_X,
     TOF_WIN_Z,
     TOP_H,
     TT_BOLT_COUNTERBORE_DEPTH,
@@ -52,6 +68,7 @@ from ai_bot_chassis import (
     build_bottom_hardware,
     build_cradle_clip,
     build_iphone_cradle,
+    build_rear_usbc_clamp,
     build_top_cover,
     export_all_steps,
 )
@@ -70,6 +87,7 @@ class TestAiBotChassis(unittest.TestCase):
             "top": build_top_cover(),
             "cradle": build_iphone_cradle(),
             "cradle_clip": build_cradle_clip(),
+            "rear_usbc_clamp": build_rear_usbc_clamp(),
             "hardware": build_bottom_hardware(),
         }
 
@@ -123,11 +141,36 @@ class TestAiBotChassis(unittest.TestCase):
         top = self.parts["top"]
         cradle = self.parts["cradle"]
 
-        # 1. Anker A1257 (114x71x16mm) 実寸バッテリー
+        # 1. Anker A1257 (114x71x16mm, USBポート＝前方 +Y 向き) 実寸バッテリー ＋ 全 3 ポート前方プラグ空間検証
         batt = Box(71.2, 114.2, 16.0, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate(
-            (0, 0, FLOOR_T + 0.1)
+            (0, BATTERY_OFFSET_Y, FLOOR_T + 0.1)
         )
         self.assertLess(_intersect_vol(bottom, batt), 1.0, "Battery collides with bottom chassis")
+        batt_front_y = BATTERY_OFFSET_Y + 114.0 / 2.0  # +55.5mm
+        # 全 3 ポート前方クリアランス検証 (USB-C1: X=+17 / USB-A: X=-2 / USB-C2: X=-20)
+        for pname, px, pw, plen in (
+            ("USB-C1_front", 17.0, 12.5, 31.0),
+            ("USB-A_front", -2.0, 15.0, 29.0),
+            ("USB-C2_front", -20.0, 12.5, 30.5),
+        ):
+            plug_corridor = Box(pw, plen, 9.0, align=(Align.CENTER, Align.MIN, Align.CENTER)).translate(
+                (px, batt_front_y + 0.2, FLOOR_T + 8.0)
+            )
+            self.assertLess(
+                _intersect_vol(bottom, plug_corridor),
+                0.1,
+                f"Battery front port {pname} corridor blocked",
+            )
+        # 両外側 USB-C1/C2 上方 (Z=15..55mm) は水平 ToF からも完全離隔しケーブル立ち上げ自由
+        for pname, px in (("USB-C1_rise", 19.0), ("USB-C2_rise", -21.0)):
+            rise_corridor = Box(8.0, 24.0, 40.0, align=(Align.CENTER, Align.MIN, Align.MIN)).translate(
+                (px, batt_front_y + 2.0, 15.0)
+            )
+            self.assertLess(
+                _intersect_vol(bottom, rise_corridor),
+                0.1,
+                f"Battery front port {pname} vertical cable rise blocked",
+            )
 
         # 2. 秋月 100518 Bタイプユニバーサル基板 (72x95x1.6mm) ＋ 実装パーツ縦スタック検証
         #    ESP32+ソケット(17.4mm), 1000µF電解(16mm), 垂直ピンヘッダ+メスDuPont+配線曲げ(30.5mm)
@@ -267,35 +310,106 @@ class TestAiBotChassis(unittest.TestCase):
             )
 
         # 4b. 前後下向き VL53L0X 耳付き実物基板モック (25.0×11.8×1.6mm + 中央下向きはんだ山1.5mm) & 25°光学FoV錐体
-        for sy in (1.0, -1.0):
-            cy = sy * CLIFF_TOF_Y
+        #     前方 (0x32) は前右斜め外寄り接線配置、後方 (0x33) は (31.0, -70.5)
+        cliff_specs = (
+            ("front_0x32", CLIFF_FRONT_X, CLIFF_FRONT_Y, CLIFF_FRONT_ROT_DEG),
+            ("rear_0x33", CLIFF_TOF_X, -CLIFF_TOF_Y, 0.0),
+        )
+        for label, cx, cy, rot_deg in cliff_specs:
+            pose = Pos(cx, cy, 0.0) * Rot(Z=rot_deg)
             cliff_pcb = Box(
                 25.0, 11.8, 1.6, align=(Align.CENTER, Align.CENTER, Align.MIN)
-            ).translate((CLIFF_TOF_X, cy, CLIFF_TOF_Z + 0.1))
+            ).moved(pose * Pos(0.0, 0.0, CLIFF_TOF_Z + 0.1))
             cliff_solder_peaks = Box(
                 15.0, 11.8, 1.5, align=(Align.CENTER, Align.CENTER, Align.MAX)
-            ).translate((CLIFF_TOF_X, cy, CLIFF_TOF_Z))
+            ).moved(pose * Pos(0.0, 0.0, CLIFF_TOF_Z))
             self.assertLess(
                 _intersect_vol(bottom, cliff_pcb),
                 0.1,
-                f"Cliff ear-type VL53L0X PCB (25.0x11.8mm) sy={sy} collides with holder",
+                f"Cliff ear-type VL53L0X PCB (25.0x11.8mm) {label} collides with holder",
             )
             self.assertLess(
                 _intersect_vol(bottom, cliff_solder_peaks),
                 0.1,
-                f"Cliff VL53L0X underside solder joints sy={sy} collide with ear shelf",
+                f"Cliff VL53L0X underside solder joints {label} collide with ear shelf",
             )
             fov_cone = Cone(
                 bottom_radius=6.4,
                 top_radius=1.0,
                 height=CLIFF_TOF_Z,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
-            ).translate((CLIFF_TOF_X, cy, 0.0))
+            ).translate((cx, cy, 0.0))
             self.assertLess(
                 _intersect_vol(bottom, fov_cone),
                 0.1,
-                f"Cliff ToF 25-deg FoV cone sy={sy} occluded by bottom chassis",
+                f"Cliff ToF 25-deg FoV cone {label} occluded by bottom chassis",
             )
+
+        # 4c. 背面パネル内蔵・外部 USB-C 充電ポート (ang=235°) ＋ 上部押さえクランプ ＋ 電源スイッチ非干渉検証
+        usbc_rot = Rot(Z=REAR_USBC_ANG_DEG)
+        # 厚型市販 USB-C メス (14.4×8.8×22.0mm) がクレードル底面 (リブ上 Z=39.5mm) に無干渉収容
+        usbc_female_mock = Box(
+            22.0, 14.4, 8.8, align=(Align.CENTER, Align.CENTER, Align.MIN)
+        ).moved(usbc_rot * Pos(83.0, 0.0, REAR_USBC_FLOOR_Z + 0.5))
+        self.assertLess(
+            _intersect_vol(bottom, usbc_female_mock),
+            0.1,
+            "Rear USB-C female plug (14.4x8.8x22mm) collides with rear cradle",
+        )
+        # 外壁から充電用オスプラグ (幅 13.6×厚 8.0mm) が完全に貫通進入できること
+        usbc_male_entry = Box(
+            18.0, 13.6, 8.0, align=(Align.CENTER, Align.CENTER, Align.MIN)
+        ).moved(usbc_rot * Pos(95.0, 0.0, REAR_USBC_FLOOR_Z + 0.4))
+        self.assertLess(
+            _intersect_vol(bottom, usbc_male_entry),
+            0.05,
+            "Rear USB-C outer wall charging window is blocked",
+        )
+        # 上部クランプ押さえ (ai_bot_rear_usbc_clamp) を厚型 8.8mm メス上へ反転装着＋M3×10mm DIN912 頭が蓋と非干渉
+        clamp = self.parts["rear_usbc_clamp"]
+        # 印刷時 X=接線(±15.5), Y=半径(±5.6), Z=0..3.8(リブ上向き) -> 組立時は反転してリブ下向き・ローカル+X=半径方向へ回転
+        clamp_top_z = REAR_USBC_FLOOR_Z + 0.5 + 8.8 + REAR_USBC_CLAMP_T  # 51.5mm
+        clamp_assembled = clamp.moved(
+            usbc_rot * Pos(REAR_USBC_INSERT_R, 0.0, clamp_top_z) * Rot(Z=90) * Rot(X=180)
+        )
+        self.assertLess(
+            _intersect_vol(bottom, clamp_assembled),
+            0.1,
+            "Assembled rear USB-C clamp collides with bottom chassis curved wall",
+        )
+        self.assertLess(
+            _intersect_vol(top_assembled, clamp_assembled),
+            0.1,
+            "Assembled rear USB-C clamp collides with top cover",
+        )
+        # M3×10mm ボルト軸 (薄型6.0mmメス時の最大貫入 Z=38.6..44.6mm) ＆ DIN912頭 (厚型8.8mmメス時 Z=51.5..54.5mm)
+        ear_top_z = REAR_USBC_FLOOR_Z + REAR_USBC_EAR_H
+        for su in (-1.0, 1.0):
+            bolt_shaft = Cylinder(
+                radius=1.5, height=9.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            ).moved(usbc_rot * Pos(REAR_USBC_INSERT_R, su * REAR_USBC_INSERT_U, ear_top_z - 9.4))
+            self.assertLess(
+                _intersect_vol(bottom, bolt_shaft),
+                0.05,
+                f"Rear USB-C M3x10mm bolt clearance bore blocked on su={su}",
+            )
+            bolt_head = Cylinder(
+                radius=5.6 / 2.0, height=3.1, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            ).moved(usbc_rot * Pos(REAR_USBC_INSERT_R, su * REAR_USBC_INSERT_U, clamp_top_z))
+            self.assertLess(
+                _intersect_vol(top_assembled, bolt_head),
+                0.05,
+                f"Rear USB-C M3 DIN912 bolt head collides with top cover on su={su}",
+            )
+        # 背面電源ロッカースイッチ (DS-850K: 内側スナップ爪込み 16×22mm × 内向き奥行 20mm) が新設 USB-C クレードルと完全非干渉
+        sw_body_mock = Box(
+            16.0, 20.0, 22.0, align=(Align.CENTER, Align.MIN, Align.CENTER)
+        ).translate((SW_OFFSET_X, -83.5, SW_CENTER_Z))
+        self.assertLess(
+            _intersect_vol(bottom, sw_body_mock),
+            0.05,
+            "Rear DS-850K power switch inward body/clips collide with rear USB-C cradle",
+        )
 
         # 5. iPhone 12 Pro 実測 (147.0 × 72.4 × 8.3mm 保護ガラス貼付) ドロップイン無干渉 & ソフト板バネ検証
         tilt_12pro = Pos(*CRADLE_TILT_ORIGIN) * Rot(X=IPHONE_TILT_DEG)
@@ -451,6 +565,7 @@ class TestAiBotChassis(unittest.TestCase):
                 "ai_bot_top.step",
                 "ai_bot_cradle.step",
                 "ai_bot_cradle_clip.step",
+                "ai_bot_rear_usbc_clamp.step",
                 "ai_bot_hardware.step",
             }
             self.assertEqual(set(exported.keys()), expected)

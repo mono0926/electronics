@@ -4,8 +4,17 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 設計要件:
     - iPhone 12 Pro を顔兼マルチセンサー（前面カメラ=顔認識 / 背面3眼+LiDAR=周囲認識・深度）として
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
-    - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・底面スキッドの 5 パーツを生成する
-      (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_hardware.step)。
+    - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・背面USB-C充電クランプ・底面スキッドの 6 パーツを生成する
+      (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_rear_usbc_clamp.step, ai_bot_hardware.step)。
+    - 下部シャーシ (v3.0 理想版):
+      ・前方下向き段差 ToF ホルダ (0x32) を前右斜め外寄り (ang=+53°, r=80mm 接線配置) へ移設し、
+        モバイルバッテリー (Anker A1257) を USB ポート＝前方 (+Y) 向きで収めることで全 3 ポート
+        (USB-C1 基板電源 / USB-A iPhone 給電 / USB-C2 外部 20W 充電) 前方に 33.5〜35.7mm の障害物ゼロ空間を確保。
+      ・背面パネル左後ろ (ang=231.5°: 電源スイッチ DS-850K のすぐ隣, Z=39.6..53.6mm) に 45° セルフサポートの
+        ユニバーサル外部 USB-C 充電ポートクレードルを内蔵し、上からの M3×10mm×2＋別体クランプ押さえ
+        (ai_bot_rear_usbc_clamp.step) で市販の普通 USB-C オス–メス延長ケーブル (20〜30cm) を確実に固定
+        （上蓋開閉で充電ケーブルが引っ張られず、天板 22×12mm 穴も丸ごと iPhone L 字 Lightning 専用に開放）。
+      ・基板受け棚の出っ張りを 2.4mm へ最適化し、バッテリー着脱のしやすさと棚下クリアランス (+1.3mm) を両立。
     - iPhone 12 Pro クレードルは実測 (147.0×72.4×8.3mm 保護ガラス貼付) 準拠のドロップイン式（一体上フックを撤去し、
       横幅 148.0mm 維持・厚み内寸 9.4mm・左右エンドストッパー＋前面 L 字ガイド [高さ 26mm: 背面3眼+LiDARバンプ
       Z>=36.6・L字Lightning Z≈30..45・OLED表示領域を完全回避]・背面ソフト板バネ・下辺マナー/音量ボタン逃げ溝 1.6mm）。
@@ -31,7 +40,7 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       4) 上部カバー内縁嵌合リップ（PETGクリアランス 0.35mm）のホイールハウス・ボス干渉逃がし。
       5) クレードル下部の 45° 補強ガセット＋上下 45° 尖頭六角放熱窓＋導入スロープ付きフック＋背面3眼・LiDAR完全露出。
       6) 左右丸耳付き GY-VL53L0XV2 (25.0×11.8mm) ×4 対応の前後水平カードスロット（45°ペンタゴン窓）および
-         下向き段差防止耳受けホルダ×2（前: +70.5mm / 後: -70.5mm, X=+31mm, Z=24mm受光面で床距離40mm）。
+         下向き段差防止耳受けホルダ×2（前: (+48.1, +63.9) 外寄り接線配置 / 後: (+31.0, -70.5), Z=24mm受光面で床距離40mm）。
     - 詳細は同ディレクトリの README.md を参照。
 
 推奨フィラメント:
@@ -47,20 +56,22 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
     - トップ / ボトムシェル層数 (Top / Bottom shell layers): 各 5層（1.0mm）
     - インフィル (Sparse infill): 15〜20% / ジャイロイド (Gyroid)（軽量・等方性強度）
     - サポート材 (Support):
-        ・bottom / top / cradle_clip / hardware : 無効 (なし / Z=0 完全フラット造形・Bambu Studio 警告ゼロ)
+        ・bottom / top / cradle_clip / rear_usbc_clamp / hardware : 無効 (なし / Z=0 完全フラット造形・Bambu Studio 警告ゼロ)
         ・cradle : ツリーサポート (自動 / tree(auto)) ※ 左右張り出しトレイ底面のみ
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
-    [Bambu PETG HF / 20% Gyroid (clip は 100% 直線)]
-    - ai_bot_bottom.step: 印刷時間 約5時間27分（開始準備込 / 純造形 約5時間19分）、フィラメント使用量 225.01g（73.09m / 290層 / サポートなし）
+    [Bambu PETG HF / 20% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
+    - ai_bot_bottom.step: 印刷時間 約5時間39分（開始準備込 / 純造形 約5時間32分）、フィラメント使用量 227.66g（73.95m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間19分（開始準備込 / 純造形 約2時間12分）、フィラメント使用量 53.11g（17.25m / 382層 / ツリーサポート有効）
+    - ai_bot_rear_usbc_clamp.step: 印刷時間 約11分（開始準備込 / 純造形 約4分）、フィラメント使用量 1.19g（0.39m / 19層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.49g（1.13m / 75層 / サポートなし）
-    - 必須4パーツ合計: 印刷時間 約10時間28分（開始準備込 / 純造形 約9時間59分）、フィラメント使用量 371.89g（120.79m）
+    - 必須5パーツ合計: 印刷時間 約10時間52分（開始準備込 / 純造形 約10時間16分）、フィラメント使用量 375.73g（122.04m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
-    [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip は 100% 直線)]
-    - ai_bot_bottom.step: 約10時間2分（純造形 約9時間54分）・217.83g / ai_bot_top.step: 約3時間41分・84.69g /
-      ai_bot_cradle.step: 約2時間50分・50.87g (tree(auto)) / ai_bot_hardware.step: 約19分・3.25g（必須4パーツ合計 356.64g）
+    [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
+    - ai_bot_bottom.step: 約10時間12分（純造形 約10時間5分）・220.29g / ai_bot_top.step: 約3時間41分・84.69g /
+      ai_bot_cradle.step: 約2時間50分・50.87g (tree(auto)) / ai_bot_rear_usbc_clamp.step: 約11分（純造形 約4分）・1.16g /
+      ai_bot_hardware.step: 約19分・3.25g（必須5パーツ合計 約17時間14分・360.26g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -130,11 +141,12 @@ PETG_CLEARANCE = 0.35
 LID_LIP_T = 2.4              # 6ライン
 LID_LIP_H = 2.4              # 12層
 
-# モバイルバッテリー収納ポケット (Anker A1257: 114x71x16mm + 余裕)
+# モバイルバッテリー収納ポケット (Anker A1257: 114x71x16mm + 余裕 / USBポート＝前方 +Y 向き)
 BATTERY_L = 116.0
 BATTERY_W = 73.0
 BATTERY_H = 16.5
-BATTERY_OFFSET_Y = 0.0
+BATTERY_OFFSET_Y = -1.5      # 後方へ 1.5mm 寄せ、前方 3 ポート空間を 33.5〜35.7mm 確保 (後方段差 ToF に対し +0.5mm 余裕)
+PCB_SHELF_IN = 2.4           # 基板受け棚せり出し量 (内幅 68.2mm で着脱しやすく、72mm基板を4隅1.9mm確実支持＋棚下+1.3mm余裕)
 
 # TT ギヤードモーター (秋月 118271: MERCURY TTY1120D-06100) + 65mmタイヤ (131524)
 # ※ 実物ノギス計測:
@@ -211,8 +223,14 @@ HORIZ_TOF_POCKET_H = 12.6    # ポケット高さ (Z=20.0..32.6mm)
 
 # 玄関段差防止・下向き ToF センサー (GY-VL53L0XV2 × 2: 左右丸耳付き全幅 25.0×縦 11.8mm)
 # ※ 中央 16.6×12.6mm は完全貫通でピン列はんだ山・チップに非接触、左右の丸耳のみを 45° セルフサポート棚で水平支持
-CLIFF_TOF_X = 31.0           # +X 側配置（前部スキッド X<=16・後部キャスター・TTモーター後端 Y=-59と完全非干渉）
-CLIFF_TOF_Y = 70.5           # 前(+70.5) / 後(-70.5): ホルダ内端 |Y|=62.2mm でモーター後端から+3.2mm離隔
+# ※ 前方 (0x32) は前右斜め外寄り接線配置 (ang=+53°, r=80mm) へ移設し、前方バッテリー 3 ポート帯 (|X|<=28mm) を完全開放
+CLIFF_TOF_X = 31.0           # 後方 (0x33) X 座標（後部キャスター・TTモーター後端 Y=-59と完全非干渉）
+CLIFF_TOF_Y = 70.5           # 後方 (0x33) |Y| 座標 (Y=-70.5mm: ホルダ内端 Y=-62.2mm)
+CLIFF_FRONT_ANG_DEG = 53.0   # 前方 (0x32) 配置角 (+X軸基準: 接線配置で min_X=+31.3mm、3ポート帯完全開放)
+CLIFF_FRONT_R = 80.0         # 前方 (0x32) 中心半径 (最外角 r=89.5mm < 内壁91.2mm、35°ボスから+8.2mm離隔)
+CLIFF_FRONT_X = CLIFF_FRONT_R * math.cos(math.radians(CLIFF_FRONT_ANG_DEG))   # +48.145mm
+CLIFF_FRONT_Y = CLIFF_FRONT_R * math.sin(math.radians(CLIFF_FRONT_ANG_DEG))   # +63.891mm
+CLIFF_FRONT_ROT_DEG = CLIFF_FRONT_ANG_DEG - 90.0                              # -37.0° (長辺が外周接線方向)
 CLIFF_TOF_Z = 24.0           # センサー受光面高さ（床まで 24.0 + 16.0 = 40.0mm）
 CLIFF_PCB_X = 25.8           # 左右丸耳込み落とし込みポケット X 幅 (25.0mm + 0.8mm余裕)
 CLIFF_PCB_Y = 12.6           # 基板落とし込みポケット Y 幅 (11.8mm + 0.8mm余裕)
@@ -226,6 +244,20 @@ SW_CUT_W = 13.4
 SW_CUT_H = 19.6
 SW_OFFSET_X = -28.0
 SW_CENTER_Z = 26.0
+
+# 背面パネル内蔵・外部 USB-C 充電ポートクレードル (左後ろ ang=235°: 電源SWすぐ隣・下側段差ToFなし・蓋開閉時ケーブル非牽引)
+# 市販の普通 USB-C オス–メス延長ケーブル (メス外寸 幅11.0〜14.4 × 厚6.0〜8.8mm) を上から落とし、
+# 別体クランプ押さえ (ai_bot_rear_usbc_clamp.step) ＋ M3×10mm×2 (縦向きヒートセットインサート) で確実に固定
+REAR_USBC_ANG_DEG = 231.5    # 215°ボス・DS-850K電源SW内側クリップ(16×22mm)・左TTモーター(22.1mmバンド)すべてと 0.00mm³ 非干渉
+REAR_USBC_FLOOR_Z = 39.6     # USB-Cメス底面高さ (厚6.0〜9.0mm対応、クランプ+M3頭最頂54.6mm < 蓋リップ55.6mm/天井58.0mm)
+REAR_USBC_POCKET_W = 14.8    # U溝内幅 (市販USB-Cメス幅11.0〜14.4mmを汎用収容)
+REAR_USBC_CRADLE_W = 31.0    # クレードル全幅 (左右M3インサート耳 u=±11.2mm 周囲に肉厚>=1.5/2.0mm確保)
+REAR_USBC_EAR_H = 5.6        # 耳上面 Z = 39.6+5.6 = 45.2mm (最薄6.0mmメス上端45.6mmより0.4mm低く確実に締まる)
+REAR_USBC_R_IN = 77.4        # クレードル内端半径 (内壁91.2mmから13.8mm＋外壁2.8mm＝16.6mm支持、45°下面ガセットでサポート不要)
+REAR_USBC_INSERT_U = 11.2    # M3インサート中心の接線方向オフセット (ピッチ 22.4mm)
+REAR_USBC_INSERT_R = 83.8    # M3インサート中心半径 (曲面内壁 u=±15.5 で r=89.87mm に対し余裕確保)
+REAR_USBC_CLAMP_T = 3.2      # 別体クランプ押さえ板厚 (0.20mm × 16層)
+REAR_USBC_CLAMP_D = 10.4     # 別体クランプ押さえ奥行き (r = 78.6..89.0mm: 曲面内壁 89.87mm と +0.87mm 非干渉)
 
 # M3 ネジ / ヒートセットインサート (外径5.0mm × 長さ4.0mm 用)
 M3_CLEAR_D = 3.4
@@ -368,33 +400,36 @@ def build_bottom_chassis():
                 Box(2.0, 10.0, 7.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
         # 6. モバイルバッテリー保持 L字ポスト ＋ 95×72mm 基板受け 真45°面取り棚
-        post_y_tab = 8.5             # 短辺中央 60.8mm を開放し Anker A1257 の全USBポート干渉を回避
-        post_x_len = 20.0            # X側壁を |Y|=40.2..60.2mm まで延ばし基板受け棚を100%支持
+        post_y_tab = 8.5             # 短辺中央 60.4mm を開放し Anker A1257 の全 3 USB ポート干渉を回避
         post_t = 2.2                 # 外側面 |X|=38.7mm: 後部22.1mmモーターバンドに対し 63.6-38.7 = 24.9mm (+2.8mm余裕) を確保
         post_h = 11.0
-        shelf_len = 10.0             # |Y|=41.5..51.5mm（ストッパー突起 48..51mm も100%着地）
-        shelf_in = 3.2
+        shelf_len = 10.0             # |Y|=41.5..51.5mm（基板中心 Y=0 基準・ストッパー突起 48..51mm も100%着地）
+        shelf_in = PCB_SHELF_IN      # 2.4mm (内幅 68.2mm: PETG 弾性着脱しやすく棚下 +1.3mm 余裕)
         for sx in (-1.0, 1.0):
             for sy in (-1.0, 1.0):
                 cx = sx * (BATTERY_W / 2.0)
                 cy = BATTERY_OFFSET_Y + sy * (BATTERY_L / 2.0)
-                # X側コーナー壁 (高さ PCB_SHELF_Z + 3.0, |Y|=40.4..60.4mm)
-                with Locations((cx + sx * post_t / 2.0, cy - sy * (post_x_len / 2.0 - post_t), FLOOR_T)):
+                # X側コーナー壁 (内端 |Y|=40.5mm からバッテリー外端 cy+sy*post_t まで連続支持)
+                y_inner = sy * 40.5
+                y_outer = cy + sy * post_t
+                x_wall_len = abs(y_outer - y_inner)
+                x_wall_cy = (y_inner + y_outer) / 2.0
+                with Locations((cx + sx * post_t / 2.0, x_wall_cy, FLOOR_T)):
                     Box(
                         post_t,
-                        post_x_len,
+                        x_wall_len,
                         PCB_SHELF_Z - FLOOR_T + 3.0,
                         align=(Align.CENTER, Align.CENTER, Align.MIN),
                     )
-                # Y側コーナー爪 (端のみ優しく保持し中央USBポート群をフルオープン化)
+                # Y側コーナー爪 (端のみ優しく保持し前方 3 USB ポート群をフルオープン化)
                 with Locations((cx - sx * (post_y_tab / 2.0 - post_t), cy + sy * post_t / 2.0, FLOOR_T)):
                     Box(post_y_tab, post_t, post_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
-                # 真45°サポート不要の基板受け棚 (ΔX=3.6mm, ΔZ=3.6mm)
-                shelf_y = cy - sy * 11.5
+                # 真45°サポート不要の基板受け棚 (ΔX=2.8mm, ΔZ=2.8mm, 基板中心 Y=0 対称配置 |Y|=41.5..51.5mm)
+                shelf_y = sy * 46.5
                 x_wall = cx + sx * 0.4
                 x_tip = cx - sx * shelf_in
-                taper_h = abs(x_wall - x_tip)  # 3.6mm (きっちり45.0°)
+                taper_h = abs(x_wall - x_tip)  # 2.8mm (きっちり45.0°)
                 pts = [
                     (x_wall, PCB_SHELF_Z - 0.8 - taper_h),
                     (x_tip, PCB_SHELF_Z - 0.8),
@@ -407,9 +442,9 @@ def build_bottom_chassis():
                     extrude(amount=shelf_len / 2.0, both=True)
                 add(shelf.part)
 
-                # Y方向 位置決めストッパー突起 (|Y|=48..51mm)
-                with Locations((cx - sx * 1.5, sy * 49.5, PCB_SHELF_Z)):
-                    Box(3.0, 3.0, 3.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                # Y方向 位置決めストッパー突起 (|Y|=48..51mm, 棚先端 |X|=34.1mm と面一)
+                with Locations((cx - sx * (shelf_in / 2.0), sy * 49.5, PCB_SHELF_Z)):
+                    Box(shelf_in, 3.0, 3.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
         # 7. 前後 水平 VL53L0X (耳付き実寸 25.0×11.8mm) 45°ペンタゴン窓 & 45°セルフサポートカードスロット
         pocket_outer_w = HORIZ_TOF_PCB_X + 2.0 * HORIZ_TOF_WALL_T  # 30.6mm
@@ -601,10 +636,13 @@ def build_bottom_chassis():
             extrude(amount=CLIFF_PCB_Y / 2.0, both=True)
         cliff_cut_solid = cliff_cut_part.part
 
-        for sy in (1.0, -1.0):
-            cy = sy * CLIFF_TOF_Y
+        cliff_placements = (
+            (CLIFF_FRONT_X, CLIFF_FRONT_Y, CLIFF_FRONT_ROT_DEG),
+            (CLIFF_TOF_X, -CLIFF_TOF_Y, 0.0),
+        )
+        for cx, cy, rot_deg in cliff_placements:
             with BuildPart(mode=Mode.PRIVATE) as c_holder:
-                with Locations((CLIFF_TOF_X, cy, FLOOR_T)):
+                with Locations(Pos(cx, cy, FLOOR_T) * Rot(Z=rot_deg)):
                     Box(
                         holder_outer_x,
                         holder_outer_y,
@@ -618,7 +656,96 @@ def build_bottom_chassis():
                     mode=Mode.INTERSECT,
                 )
             add(c_holder.part)
-            add(cliff_cut_solid.translate((CLIFF_TOF_X, cy, 0.0)), mode=Mode.SUBTRACT)
+            add(cliff_cut_solid.moved(Pos(cx, cy, 0.0) * Rot(Z=rot_deg)), mode=Mode.SUBTRACT)
+
+        # 12. 背面パネル内蔵・外部 USB-C 充電ポートクレードル (ang=235°: 45°セルフサポート＋縦M3インサート×2)
+        #     ローカル座標: +X=外向き半径方向, +Y=反時計回り接線方向, +Z=上方向
+        usbc_r_wall = RADIUS - 0.8  # 93.2mm (外筒肉内へ確実に食い込ませて Cylinder 交差)
+        usbc_z_ear = REAR_USBC_FLOOR_Z + REAR_USBC_EAR_H       # 44.6mm
+        usbc_z_bot_in = REAR_USBC_FLOOR_Z - 2.6                # 36.4mm (底肉厚 2.6mm)
+        usbc_z_bot_wall = usbc_z_bot_in - (usbc_r_wall - REAR_USBC_R_IN)  # 19.4mm (厳密45.0°下面ガセット)
+        with BuildPart(mode=Mode.PRIVATE) as local_usbc:
+            # 12a. クレードル本体＋厳密45.0°下面ガセット
+            with BuildSketch(Plane.XZ):
+                Polygon(
+                    (REAR_USBC_R_IN, usbc_z_bot_in),
+                    (REAR_USBC_R_IN, usbc_z_ear),
+                    (usbc_r_wall, usbc_z_ear),
+                    (usbc_r_wall, usbc_z_bot_wall),
+                )
+            extrude(amount=REAR_USBC_CRADLE_W / 2.0, both=True)
+
+            # 12b. 中央 U 字ポケット (幅 14.8mm、上向き開放で市販 USB-C メスを上から落とし込み)
+            with Locations(((REAR_USBC_R_IN + usbc_r_wall) / 2.0, 0.0, REAR_USBC_FLOOR_Z)):
+                Box(
+                    (usbc_r_wall - REAR_USBC_R_IN) + 2.0,
+                    REAR_USBC_POCKET_W,
+                    usbc_z_ear - REAR_USBC_FLOOR_Z + 4.0,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.SUBTRACT,
+                )
+
+            # 12c. 底面滑り止めリブ × 2本 (高さ 0.4mm × 幅 1.6mm: クランプ締付時に押し込み・引き抜きを防止)
+            for ridge_r in (REAR_USBC_INSERT_R - 2.6, REAR_USBC_INSERT_R + 2.6):
+                with Locations((ridge_r, 0.0, REAR_USBC_FLOOR_Z - 0.1)):
+                    Box(
+                        1.6,
+                        REAR_USBC_POCKET_W - 0.8,
+                        0.5,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    )
+
+            # 12d. 左右耳 M3 ヒートセットインサート穴 (Ø4.6×5.0mm) ＋ 下部ネジ先端逃げ穴 (Ø3.6×5.0mm)
+            #      ※ 深さ計 10.0mm の貫通予備穴により M3×10mm ボルトが薄型 6.0mm メスでも底突きゼロ、厚型 9.0mm でも 3.4mm 掛かり
+            for su in (-1.0, 1.0):
+                uy = su * REAR_USBC_INSERT_U
+                with Locations((REAR_USBC_INSERT_R, uy, usbc_z_ear - M3_INSERT_DEPTH)):
+                    Cylinder(
+                        radius=M3_INSERT_D / 2.0,
+                        height=M3_INSERT_DEPTH + 0.6,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        mode=Mode.SUBTRACT,
+                    )
+                with Locations((REAR_USBC_INSERT_R, uy, usbc_z_ear - M3_INSERT_DEPTH - 5.0)):
+                    Cylinder(
+                        radius=3.6 / 2.0,
+                        height=5.5,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        mode=Mode.SUBTRACT,
+                    )
+
+        placed_usbc = local_usbc.part.rotate(Axis.Z, REAR_USBC_ANG_DEG)
+        with BuildPart(mode=Mode.PRIVATE) as rear_usbc_cradle:
+            add(placed_usbc)
+            Cylinder(
+                radius=RADIUS - 0.2,
+                height=BASE_H,
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                mode=Mode.INTERSECT,
+            )
+        add(rear_usbc_cradle.part)
+
+        # 12e. 外壁 USB-C 挿入口貫通窓 (幅 14.8mm × 下辺 Z=39.0mm〜軒 Z=48.4mm＋厳密 45° 上部面取り頂点 Z=53.0mm)
+        #      ※ 上辺マイクロブリッジ幅 5.6mm のみでサポート不要・Bambu Studio 警告ゼロ、蓋リップ (Z=55.6mm) から +2.6mm 離隔
+        #      ※ 四角系厚型メス (14.4×8.8mm) でもリブ上 (Z=39.5..48.3mm) で角まで 0.0mm³ 完全無干渉
+        usbc_hw = REAR_USBC_POCKET_W / 2.0      # 7.4mm
+        usbc_z_bot = REAR_USBC_FLOOR_Z          # 39.0mm
+        usbc_z_eave = REAR_USBC_FLOOR_Z + 9.4   # 48.4mm
+        usbc_chamfer = 4.6                      # 45° 面取り -> 上辺幅 5.6mm、頂点 Z=53.0mm
+        with BuildPart(mode=Mode.PRIVATE) as local_usbc_win:
+            with BuildSketch(
+                Plane(origin=(RADIUS - WALL_T / 2.0, 0.0, 0.0), x_dir=(0, 1, 0), z_dir=(1, 0, 0))
+            ):
+                Polygon(
+                    (-usbc_hw, usbc_z_bot),
+                    (usbc_hw, usbc_z_bot),
+                    (usbc_hw, usbc_z_eave),
+                    (usbc_hw - usbc_chamfer, usbc_z_eave + usbc_chamfer),
+                    (-(usbc_hw - usbc_chamfer), usbc_z_eave + usbc_chamfer),
+                    (-usbc_hw, usbc_z_eave),
+                )
+            extrude(amount=WALL_T + 8.0, both=True)
+        add(local_usbc_win.part.rotate(Axis.Z, REAR_USBC_ANG_DEG), mode=Mode.SUBTRACT)
 
     return part.part
 
@@ -1007,6 +1134,45 @@ def build_cradle_clip():
     return part.part
 
 
+def build_rear_usbc_clamp():
+    """
+    下部シャーシ背面 USB-C 充電ポート用の上部押さえクランプを生成する（Z=0 完全フラット・サポート不要）。
+    市販の普通 USB-C オス–メス延長ケーブルのメス口（厚 6.0〜9.0mm）を背面クレードルへ上から落とし、
+    本パーツ＋M3×10mm ボルト×2 で真上から締め付けて確実に固定する。
+    """
+    with BuildPart() as part:
+        with BuildSketch(Plane.XY):
+            RectangleRounded(REAR_USBC_CRADLE_W, REAR_USBC_CLAMP_D, radius=2.0)
+        extrude(amount=REAR_USBC_CLAMP_T)
+
+        z0_edges = part.edges().filter_by(lambda e: abs(e.center().Z) < 0.01)
+        if z0_edges:
+            chamfer(z0_edges, length=0.4)
+
+        # USB-C メス上面への食い込みリブ × 2本 (印刷時は上面 Z=3.2..3.8mm に上向き造形 → サポート不要！)
+        for ry in (-2.6, 2.6):
+            with Locations((0.0, ry, REAR_USBC_CLAMP_T - 0.1)):
+                Box(
+                    REAR_USBC_POCKET_W - 1.2,
+                    1.6,
+                    0.7,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+
+        # 左右 M3 貫通穴 × 2 (ピッチ 22.4mm)
+        for sx in (-1.0, 1.0):
+            with Locations((sx * REAR_USBC_INSERT_U, 0.0, -0.5)):
+                Cylinder(
+                    radius=M3_CLEAR_D / 2.0,
+                    height=REAR_USBC_CLAMP_T + 1.5,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.SUBTRACT,
+                )
+
+    part.part.label = "ai_bot_rear_usbc_clamp"
+    return part.part
+
+
 def build_bottom_hardware():
     """底面パーツ（前部 1mm 浮かせスキッド＋必要時キャスタースペーサー）を生成する。"""
     dome_r = 4.0
@@ -1066,7 +1232,7 @@ def build_bottom_hardware():
 
 
 def export_all_steps(out_dir: str | None = None) -> dict[str, str]:
-    """全パーツ（5 STEP: 必須4パーツ＋任意後付けクレードルクリップ）を構築し、STEP ファイルとして保存する。"""
+    """全パーツ（6 STEP: 必須5パーツ＋任意後付けクレードルクリップ）を構築し、STEP ファイルとして保存する。"""
     target_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     os.makedirs(target_dir, exist_ok=True)
 
@@ -1075,6 +1241,7 @@ def export_all_steps(out_dir: str | None = None) -> dict[str, str]:
         "ai_bot_top.step": build_top_cover(),
         "ai_bot_cradle.step": build_iphone_cradle(),
         "ai_bot_cradle_clip.step": build_cradle_clip(),
+        "ai_bot_rear_usbc_clamp.step": build_rear_usbc_clamp(),
         "ai_bot_hardware.step": build_bottom_hardware(),
     }
     exported = {}
