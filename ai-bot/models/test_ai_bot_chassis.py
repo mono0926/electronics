@@ -11,7 +11,10 @@ from build123d import Align, Box, Cone, Cylinder, Plane, Pos, Rot
 
 from ai_bot_chassis import (
     BASE_H,
+    CASTER_BOLT_ANGLES,
+    CASTER_BOLT_R,
     CASTER_H,
+    CASTER_OFFSET_Y,
     CHASSIS_DIA,
     CLIFF_TOF_X,
     CLIFF_TOF_Y,
@@ -347,6 +350,33 @@ class TestAiBotChassis(unittest.TestCase):
             0.1,
             "L-shaped Lightning plug collides with -X end stopper",
         )
+
+    def test_04b_caster_3hole_thru_and_nut_clearance(self) -> None:
+        """タミヤ70144 高さ16mm構成(H2+H3) の正三角形3穴貫通と内側M3ナット空間を検証する。"""
+        bottom = self.parts["bottom"]
+        self.assertEqual(len(CASTER_BOLT_ANGLES), 3)
+        self.assertAlmostEqual(CASTER_BOLT_R, 10.0, places=3)
+        for ang in CASTER_BOLT_ANGLES:
+            px = CASTER_BOLT_R * math.cos(math.radians(ang))
+            py = CASTER_OFFSET_Y + CASTER_BOLT_R * math.sin(math.radians(ang))
+            # M3 シャフト (Ø3.0mm) が底板を完全貫通していること
+            bolt_probe = Cylinder(
+                radius=1.5, height=FLOOR_T + 1.0, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            ).translate((px, py, -0.5))
+            self.assertLess(
+                _intersect_vol(bottom, bolt_probe),
+                1e-4,
+                f"Caster 3-hole at ang={ang} is blocked",
+            )
+            # シャーシ内側 Z=FLOOR_T+0.1..FLOOR_T+6.0 に M3 ナット (R=3.5mm) 締結空間があること
+            nut_probe = Cylinder(
+                radius=3.5, height=5.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            ).translate((px, py, FLOOR_T + 0.1))
+            self.assertLess(
+                _intersect_vol(bottom, nut_probe),
+                1e-4,
+                f"Caster interior nut clearance blocked at ang={ang}",
+            )
 
     def test_05_step_files_exported(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

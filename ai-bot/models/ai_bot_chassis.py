@@ -51,14 +51,14 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
     [Bambu PETG HF / 20% Gyroid]
-    - ai_bot_bottom.step: 印刷時間 約5時間28分（開始準備込 / 純造形 約5時間21分）、フィラメント使用量 226.04g（73.42m / 290層 / サポートなし）
+    - ai_bot_bottom.step: 印刷時間 約5時間27分（開始準備込 / 純造形 約5時間19分）、フィラメント使用量 225.01g（73.09m / 290層 / サポートなし）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間37分（開始準備込 / 純造形 約2時間30分）、フィラメント使用量 60.38g（19.61m / 440層 / ツリーサポート有効）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.49g（1.13m / 75層 / サポートなし）
-    - 4パーツ合計: 印刷時間 約10時間48分（開始準備込 / 純造形 約10時間18分）、フィラメント使用量 380.19g（123.48m）
+    - 4パーツ合計: 印刷時間 約10時間47分（開始準備込 / 純造形 約10時間17分）、フィラメント使用量 379.16g（123.15m）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid]
-    - ai_bot_bottom.step: 約10時間4分（純造形 約9時間57分）・218.83g / ai_bot_top.step: 約3時間41分・84.69g /
-      ai_bot_cradle.step: 約3時間14分・58.31g (tree(auto)) / ai_bot_hardware.step: 約19分・3.25g（合計 365.08g）
+    - ai_bot_bottom.step: 約10時間2分（純造形 約9時間54分）・217.83g / ai_bot_top.step: 約3時間41分・84.69g /
+      ai_bot_cradle.step: 約3時間14分・58.31g (tree(auto)) / ai_bot_hardware.step: 約19分・3.25g（合計 364.08g）
 
 履歴とプロンプト経緯:
     - 詳細は同ディレクトリの history.md を参照。
@@ -157,10 +157,13 @@ TT_BOLT_COUNTERBORE_DEPTH = 1.4  # タイヤ側壁からの座ぐり深さ (残�
 WHEEL_WELL_HALF_Y = 36.5     # ホイールハウスY半長 (開口Y長 73.0mm)
 BULKHEAD_T = 2.8             # ホイールハウス前後泥除け隔壁厚
 
-# タミヤ ボールキャスター ITEM 70144 (20x20mm 4穴, 16mm組立) & 前部スキッド (1mm浮かせ)
+# タミヤ ボールキャスター ITEM 70144 (高さ16mm構成 = H2+H3: 正三角形3穴 R=10.0mm / PCD 20.0mm) & 前部スキッド (1mm浮かせ)
 CASTER_H = 16.0
 CASTER_DIA = 26.0
 CASTER_OFFSET_Y = -73.0
+CASTER_BOLT_R = 10.0         # 正三角形3穴のPCD半径 (1辺 17.32mm, 120°等間隔)
+CASTER_BOLT_ANGLES = (90.0, 210.0, 330.0)  # 前頂点(+Y)配置でリアToF下から離隔
+CASTER_HOLE_D = 3.5          # M3通し穴 (PETG収縮＋3穴同時組付け余裕込)
 SKID_OFFSET_Y = 74.0
 
 # 接地計算: タイヤ最下端は Z = -(WHEEL_DIA/2 - TT_SHAFT_Z)
@@ -478,10 +481,23 @@ def build_bottom_chassis():
                 mode=Mode.SUBTRACT,
             )
 
-        # 9. 底面: タミヤ ボールキャスター 70144 (20×20mm 4穴) & 前部スキッド M3 貫通穴
-        caster_pts = [(dx, CASTER_OFFSET_Y + dy) for dx in (-10.0, 10.0) for dy in (-10.0, 10.0)]
+        # 9. 底面: タミヤ ボールキャスター 70144 (高さ16mm: 正三角形3穴 R=10.0mm / PCD 20.0mm) & 前部スキッド M3 貫通穴
+        caster_pts = [
+            (
+                CASTER_BOLT_R * math.cos(math.radians(ang)),
+                CASTER_OFFSET_Y + CASTER_BOLT_R * math.sin(math.radians(ang)),
+            )
+            for ang in CASTER_BOLT_ANGLES
+        ]
         skid_pts = [(dx, SKID_OFFSET_Y) for dx in (-10.0, 10.0)]
-        with Locations(*[(px, py, -0.5) for px, py in caster_pts + skid_pts]):
+        with Locations(*[(px, py, -0.5) for px, py in caster_pts]):
+            Cylinder(
+                radius=CASTER_HOLE_D / 2.0,
+                height=FLOOR_T + 1.0,
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                mode=Mode.SUBTRACT,
+            )
+        with Locations(*[(px, py, -0.5) for px, py in skid_pts]):
             Cylinder(
                 radius=M3_CLEAR_D / 2.0,
                 height=FLOOR_T + 1.0,
@@ -865,14 +881,22 @@ def build_bottom_hardware():
                 mode=Mode.SUBTRACT,
             )
 
-        # キャスター高さ調整が必要な場合のみスペーサーも隣に配置
+        # キャスター高さ調整が必要な場合のみスペーサーも隣に配置 (高さ16mm系 正三角形3穴)
         if CASTER_SPACER_H > 0.2:
             with BuildSketch(Plane(origin=(0.0, -30.0, 0.0))):
                 RectangleRounded(28.0, 28.0, radius=4.0)
             extrude(amount=CASTER_SPACER_H)
-            with Locations(*[(dx, -30.0 + dy, -0.5) for dx in (-10.0, 10.0) for dy in (-10.0, 10.0)]):
+            spacer_pts = [
+                (
+                    CASTER_BOLT_R * math.cos(math.radians(ang)),
+                    -30.0 + CASTER_BOLT_R * math.sin(math.radians(ang)),
+                    -0.5,
+                )
+                for ang in CASTER_BOLT_ANGLES
+            ]
+            with Locations(*spacer_pts):
                 Cylinder(
-                    radius=M3_CLEAR_D / 2.0,
+                    radius=CASTER_HOLE_D / 2.0,
                     height=CASTER_SPACER_H + 1.0,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                     mode=Mode.SUBTRACT,
