@@ -157,13 +157,13 @@ TT_BOLT_COUNTERBORE_DEPTH = 1.4  # タイヤ側壁からの座ぐり深さ (残�
 WHEEL_WELL_HALF_Y = 36.5     # ホイールハウスY半長 (開口Y長 73.0mm)
 BULKHEAD_T = 2.8             # ホイールハウス前後泥除け隔壁厚
 
-# タミヤ ボールキャスター ITEM 70144 (高さ16mm構成 = H2+H3: 正三角形3穴 R=10.0mm / PCD 20.0mm) & 前部スキッド (1mm浮かせ)
+# タミヤ ボールキャスター ITEM 70144 (高さ16mm構成 = H2+H3: 正三角形3穴 ノギス実測 R=9.50mm / PCD 19.0mm / 1辺16.45mm) & 前部スキッド (1mm浮かせ)
 CASTER_H = 16.0
 CASTER_DIA = 26.0
 CASTER_OFFSET_Y = -73.0
-CASTER_BOLT_R = 10.0         # 正三角形3穴のPCD半径 (1辺 17.32mm, 120°等間隔)
+CASTER_BOLT_R = 9.50         # ノギス実測確定値 (2穴外端19.6mm / 内端13.3mm -> 1辺16.45mm, PCD 19.0mm, 120°等間隔)
 CASTER_BOLT_ANGLES = (90.0, 210.0, 330.0)  # 前頂点(+Y)配置でリアToF下から離隔
-CASTER_HOLE_D = 3.5          # M3通し穴 (PETG収縮＋3穴同時組付け余裕込)
+CASTER_HOLE_D = 3.5          # M3通し穴 (実穴Ø3.15mmに対しPETG収縮＋3穴同時組付け余裕込)
 SKID_OFFSET_Y = 74.0
 
 # 接地計算: タイヤ最下端は Z = -(WHEEL_DIA/2 - TT_SHAFT_Z)
@@ -481,7 +481,7 @@ def build_bottom_chassis():
                 mode=Mode.SUBTRACT,
             )
 
-        # 9. 底面: タミヤ ボールキャスター 70144 (高さ16mm: 正三角形3穴 R=10.0mm / PCD 20.0mm) & 前部スキッド M3 貫通穴
+        # 9. 底面: タミヤ ボールキャスター 70144 (高さ16mm: 正三角形3穴 R=9.50mm / PCD 19.0mm) & 前部スキッド M3 貫通穴
         caster_pts = [
             (
                 CASTER_BOLT_R * math.cos(math.radians(ang)),

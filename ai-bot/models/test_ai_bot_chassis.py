@@ -355,7 +355,7 @@ class TestAiBotChassis(unittest.TestCase):
         """タミヤ70144 高さ16mm構成(H2+H3) の正三角形3穴貫通と内側M3ナット空間を検証する。"""
         bottom = self.parts["bottom"]
         self.assertEqual(len(CASTER_BOLT_ANGLES), 3)
-        self.assertAlmostEqual(CASTER_BOLT_R, 10.0, places=3)
+        self.assertAlmostEqual(CASTER_BOLT_R, 9.50, places=3)
         for ang in CASTER_BOLT_ANGLES:
             px = CASTER_BOLT_R * math.cos(math.radians(ang))
             py = CASTER_OFFSET_Y + CASTER_BOLT_R * math.sin(math.radians(ang))
