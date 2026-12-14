@@ -125,6 +125,8 @@ _※画像は AI 生成による完成イメージです_
 | [`ai_bot_cradle.step`](../models/ai_bot_cradle.step) | **ON：ツリー（自動）** | **このパーツだけサポート ON！** ドロップイン式＋背面ソフト板バネ（約 2時間19分 / `53g`） |
 | [`ai_bot_hardware.step`](../models/ai_bot_hardware.step) | **OFF（なし）** | 前部 1mm 浮きスキッド・警告ゼロ。そのまま印刷（約 21分 / `3.5g`） |
 | 【任意】[`ai_bot_cradle_clip.step`](../models/ai_bot_cradle_clip.step) | **OFF（なし）** | 逆さ落下止めが欲しい場合のみ追加（横向き印刷・100%充填・約 21分 / `2.1g`） |
+| 【オプション】[`ai_bot_usb_charge_mount.step`](../models/ai_bot_usb_charge_mount.step) | **OFF（なし）** | フタを開けずに外部から USB-C 充電できる天板長丸穴マウント（100%充填・約 30分 / `5.4g`） |
+| 【任意】[`ai_bot_lid_thumbscrew_knobs.step`](../models/ai_bot_lid_thumbscrew_knobs.step) | **OFF（なし）** | 装着は任意：`M3×10mm` DIN912 を圧入して上蓋を工具不要開閉（6個一括・100%充填・約 24分 / `4.3g`） |
 
 ### Step 2-3. M3 ヒートセットインサート圧入（計 12 箇所）
 
@@ -254,7 +256,8 @@ _※画像は AI 生成による完成イメージです_
    - 2 層目（45° 受け棚の上）：ユニバーサル基板を **部品面＝上** で載せてインシュロック等で固定し、USB-C・JST-SM（SW・L・R）・ToF 5P×4 のコネクタを差し込む（モーター線は ESP32 アンテナから離す）。**蓋を閉める前に一度電源 ON して動作チェック！**
 3. **上部カバー ＆ クレードル固定（図解 B Step 6〜7）**：
    - 上部カバー（`ai_bot_top.step`、印刷時と上下反転して天面が上！）の裏から、クレードル（`ai_bot_cradle.step`）を **`M3×8mm` ねじ 4 本** で固定（L 字 Lightning 給電を使う場合は先に長穴へ通しておく。⚠️ `M3×10mm` はインサート穴深さ `5.0mm` で底突きするため NG）。
-   - 蓋を被せて外周 6 箇所の 45° 座ぐりへ **`M3×8mm` ねじ 6 本** で締める（ここも ⚠️ `10mm` は底突き NG）。
+   - **【外部充電ポートを使う場合】**：`Anker A1257` の空き USB-C ポートに短尺の USB-C オス–メス延長ケーブル（15〜30cm）を繋ぎ、[`ai_bot_usb_charge_mount.step`](../models/ai_bot_usb_charge_mount.step) を使って天板の `22×12mm` 長丸穴へ固定します（上パーツの横スリットから線を通してメス口を落とし、天板裏から下カラー＋M3 ナット×2＋`M3×8mm`×2 でロック。充電時は必ず **背面電源スイッチ OFF** で挿してください）。
+   - 蓋を被せて外周 6 箇所の 45° 座ぐりへ **`M3×8mm` ねじ 6 本** で締めます（⚠️ 素の `10mm` は底突き NG。任意で [`ai_bot_lid_thumbscrew_knobs.step`](../models/ai_bot_lid_thumbscrew_knobs.step) に **`M3×10mm` DIN912** を圧入した手回しつまみを全数または対角 2〜3 本だけ使うこともできます）。
 4. **iPhone 12 Pro を正しい向きで装着（図解 5 下部）**：
    - **画面側から見て「左＝ノッチ（前面カメラ）、右＝L 字 Lightning ケーブル」** の向き（`DeviceOrientation.landscapeRight` 固定）で、**上から 18° の角度に沿って左右 L 字ガイドの内側へスーッと差し込みます**（背面ソフト板バネが裸〜保護ガラスまで優しくホールドします。逆さ落下止めが欲しい場合のみ、別体の `ai_bot_cradle_clip.step` を背面上端へ `M3×8mm` 1 本で高さ合わせ固定してください）。
    - 背面 3 眼＋LiDAR が `52mm` 支柱から完全に露出し、下辺の音量ボタンが逃げ溝に収まっていることを確認します（※ iPhone 12 Pro を内蔵バッテリー単体で運用する場合は L 字 Lightning は不要です）。
