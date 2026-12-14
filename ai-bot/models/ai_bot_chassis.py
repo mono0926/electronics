@@ -418,23 +418,7 @@ def build_bottom_chassis():
         slot_back_abs_y = slot_front_abs_y - slot_ear_depth_y      # 87.8mm
         pocket_inner_abs_y = slot_back_abs_y - HORIZ_TOF_WALL_T    # 85.4mm
         for sy in (1.0, -1.0):
-            # 外壁側 14mm幅 光学窓くり抜き（上辺を45°切妻屋根ペンタゴンにして円筒曲面の水平ブリッジを完全撤廃）
-            hw = TOF_WIN_W / 2.0
-            z_bot = TOF_WIN_Z - TOF_WIN_H / 2.0
-            z_eave = TOF_WIN_Z + 3.0
-            z_peak = z_eave + hw  # ΔZ = ΔX = 7.0mm (厳密45.0°)
-            with BuildSketch(Plane(origin=(0.0, sy * (RADIUS - WALL_T / 2.0), 0.0),
-                                   x_dir=(1, 0, 0), z_dir=(0, 1, 0))):
-                Polygon(
-                    (-hw, z_bot),
-                    (hw, z_bot),
-                    (hw, z_eave),
-                    (0.0, z_peak),
-                    (-hw, z_eave),
-                )
-            extrude(amount=WALL_T + 10.0, both=True, mode=Mode.SUBTRACT)
-
-            # 内壁から 45° テーパーで立ち上がるサポート不要ポケット本体
+            # 内壁から 45° テーパーで立ち上がるサポート不要ポケット本体 (先に追加してから窓と溝をくり抜く！)
             y_wall = sy * (wall_inner_r + 1.0)
             y_in = sy * pocket_inner_abs_y
             dy_taper = abs(y_wall - y_in)
@@ -455,6 +439,23 @@ def build_bottom_chassis():
                     mode=Mode.INTERSECT,
                 )
             add(h_pocket.part)
+
+            # 外壁側 14mm幅 光学窓くり抜き（上辺を45°切妻屋根ペンタゴンにして円筒曲面の水平ブリッジを完全撤廃）
+            # ※ 右手系: x_dir=(1,0,0), z_dir=(0,-1,0) -> y_dir = z_dir × x_dir = (0,0,+1) = World +Z!
+            hw = TOF_WIN_W / 2.0
+            z_bot = TOF_WIN_Z - TOF_WIN_H / 2.0
+            z_eave = TOF_WIN_Z + 3.5
+            z_peak = z_eave + hw  # ΔZ = ΔX = 7.0mm (厳密45.0°, 頂点 Z=36.5mm)
+            with BuildSketch(Plane(origin=(0.0, sy * (RADIUS - WALL_T / 2.0), 0.0),
+                                   x_dir=(1, 0, 0), z_dir=(0, -1, 0))):
+                Polygon(
+                    (-hw, z_bot),
+                    (hw, z_bot),
+                    (hw, z_eave),
+                    (0.0, z_peak),
+                    (-hw, z_eave),
+                )
+            extrude(amount=WALL_T + 10.0, both=True, mode=Mode.SUBTRACT)
 
             # 左右丸耳込み基板スロット溝 (25.8 × 2.4mm, 外筒内壁 90.28mm を削らないため上抜き不要・段差ゼロ)
             slot_cy = sy * ((slot_front_abs_y + slot_back_abs_y) / 2.0)

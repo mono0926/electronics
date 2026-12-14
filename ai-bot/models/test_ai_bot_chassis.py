@@ -216,12 +216,15 @@ class TestAiBotChassis(unittest.TestCase):
             "Internal electronics stack (30.5mm) collides with top cover",
         )
 
-        # 4a. 水平前後 VL53L0X 耳付き実物基板モック (全幅25.0×板厚1.6×縦11.8mm + 中央表裏はんだ・5線ケーブル空間)
+        # 4a. 水平前後 VL53L0X 耳付き実物基板モック (全幅25.0×板厚1.6×縦11.8mm + 外壁光学貫通ビーム + 背面5線ケーブル)
         for sy in (1.0, -1.0):
             slot_cy = sy * 89.0  # カードスロット中心 (87.8..90.2mm)
             horiz_ears_pcb = Box(
                 25.0, 1.6, 11.8, align=(Align.CENTER, Align.CENTER, Align.CENTER)
             ).translate((0.0, slot_cy, TOF_WIN_Z + 0.3))
+            horiz_optical_beam = Box(
+                13.8, 12.0, 7.8, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((0.0, sy * 93.5, TOF_WIN_Z - 0.5))
             horiz_wire_exit = Box(
                 14.0, 6.0, 9.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
             ).translate((0.0, sy * 85.5, TOF_WIN_Z + 1.0))
@@ -229,6 +232,11 @@ class TestAiBotChassis(unittest.TestCase):
                 _intersect_vol(bottom, horiz_ears_pcb),
                 0.1,
                 f"Horizontal ear-type VL53L0X PCB (25.0x11.8mm) sy={sy} collides with slot",
+            )
+            self.assertLess(
+                _intersect_vol(bottom, horiz_optical_beam),
+                0.01,
+                f"Horizontal ToF optical window sy={sy} is blocked (not cut through outer wall)!",
             )
             self.assertLess(
                 _intersect_vol(bottom, horiz_wire_exit),
