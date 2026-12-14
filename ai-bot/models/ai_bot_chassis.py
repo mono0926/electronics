@@ -4,11 +4,12 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 設計要件:
     - iPhone 12 Pro を顔兼マルチセンサー（前面カメラ=顔認識 / 背面3眼+LiDAR=周囲認識・深度）として
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
-    - 下部シャーシ・上部カバー・専用クレードル・底面スキッドの 4 パーツを生成する
-      (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_hardware.step)。
-    - iPhone 12 Pro クレードルは左右 X 方向脱落防止エンドストッパー（幅 154.4mm / 壁厚 3.2mm /
-      高さ Z=24mm: 背面3眼+LiDARバンプ Z>=36.6・L字Lightning Z≈30..45 を完全回避）・
-      上辺サイドボタン非接触フック・下辺マナー/音量ボタン逃げ溝（1.6mm深さ、溝下肉厚2.0mm確保）を備える。
+    - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・底面スキッドの 5 パーツを生成する
+      (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_hardware.step)。
+    - iPhone 12 Pro クレードルは実測 (147.0×72.4×8.3mm 保護ガラス貼付) 準拠のドロップイン式（一体上フックを撤去し、
+      横幅 148.0mm 維持・厚み内寸 9.4mm・左右エンドストッパー＋前面 L 字ガイド [高さ 26mm: 背面3眼+LiDARバンプ
+      Z>=36.6・L字Lightning Z≈30..45・OLED表示領域を完全回避]・背面ソフト板バネ・下辺マナー/音量ボタン逃げ溝 1.6mm）。
+      任意で横向き印刷の別体やわらかトップクリップ (ai_bot_cradle_clip.step) を背面 M3 ネジ 1 本で高さ調整後付け可能。
     - 下部シャーシは BASE_H=58mm（基板棚上 35.5mm 確保）・TTモーター実物ノギス計測準拠（前部突起込み 20.4mm /
       後部シリコンバンド＋左右フック込み 22.1mm 逃げ凹み＆45°ティアドロップ穴）・丸耳付き実物 GY-VL53L0XV2
       (25.0×11.8mm) 4個対応カードスロット＆耳受けホルダ・45°上部ガセットM3ボスを一体化し、Bambu Studio警告ゼロ。
@@ -46,19 +47,21 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
     - トップ / ボトムシェル層数 (Top / Bottom shell layers): 各 5層（1.0mm）
     - インフィル (Sparse infill): 15〜20% / ジャイロイド (Gyroid)（軽量・等方性強度）
     - サポート材 (Support):
-        ・bottom / top / hardware : 無効 (なし / Z=0 完全フラット造形・Bambu Studio 警告ゼロ)
-        ・cradle : ツリーサポート (自動 / tree(auto)) ※ 左右張り出しトレイ底面・上部フックのみ
+        ・bottom / top / cradle_clip / hardware : 無効 (なし / Z=0 完全フラット造形・Bambu Studio 警告ゼロ)
+        ・cradle : ツリーサポート (自動 / tree(auto)) ※ 左右張り出しトレイ底面のみ
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
-    [Bambu PETG HF / 20% Gyroid]
+    [Bambu PETG HF / 20% Gyroid (clip は 100% 直線)]
     - ai_bot_bottom.step: 印刷時間 約5時間27分（開始準備込 / 純造形 約5時間19分）、フィラメント使用量 225.01g（73.09m / 290層 / サポートなし）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
-    - ai_bot_cradle.step: 印刷時間 約2時間37分（開始準備込 / 純造形 約2時間30分）、フィラメント使用量 60.38g（19.61m / 440層 / ツリーサポート有効）
+    - ai_bot_cradle.step: 印刷時間 約2時間19分（開始準備込 / 純造形 約2時間12分）、フィラメント使用量 53.11g（17.25m / 382層 / ツリーサポート有効）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.49g（1.13m / 75層 / サポートなし）
-    - 4パーツ合計: 印刷時間 約10時間47分（開始準備込 / 純造形 約10時間17分）、フィラメント使用量 379.16g（123.15m）
-    [Bambu PETG Translucent (半透明PETG) / 15% Gyroid]
+    - 必須4パーツ合計: 印刷時間 約10時間28分（開始準備込 / 純造形 約9時間59分）、フィラメント使用量 371.89g（120.79m）
+    - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
+    [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip は 100% 直線)]
     - ai_bot_bottom.step: 約10時間2分（純造形 約9時間54分）・217.83g / ai_bot_top.step: 約3時間41分・84.69g /
-      ai_bot_cradle.step: 約3時間14分・58.31g (tree(auto)) / ai_bot_hardware.step: 約19分・3.25g（合計 364.08g）
+      ai_bot_cradle.step: 約2時間50分・50.87g (tree(auto)) / ai_bot_hardware.step: 約19分・3.25g（必須4パーツ合計 356.64g）
+    - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
     - 詳細は同ディレクトリの history.md を参照。
@@ -171,21 +174,29 @@ GROUND_DROP = WHEEL_DIA / 2.0 - TT_SHAFT_Z        # 16.0mm
 CASTER_SPACER_H = max(0.0, GROUND_DROP - CASTER_H)
 SKID_H = max(4.0, GROUND_DROP - 1.0)              # 15.0mm (床から1.0mm浮き)
 
-# iPhone 12 Pro クレードル寸法 (実寸 146.7 x 71.5 x 7.4 mm + 保護ガラス余裕)
+# iPhone 12 Pro クレードル寸法 (monoさん実測: 147.0 x 72.4 x 8.3 mm [保護ガラス貼付] / 裸厚 7.4mm)
 # landscapeRight固定: 画面側左=ノッチ/+X、下辺=音量/-Z、上辺=サイド/+Z
-IPHONE_W = 148.0             # 実寸 146.7 + 1.3mm
-IPHONE_H = 72.8              # 実寸 71.5 + 1.3mm
-IPHONE_T = 8.3               # 実寸 7.4 + 0.9mm (保護ガラス余裕込)
+# ドロップイン式（一体上フック撤去＋左右L字ガイド＋背面ソフト板バネ＋任意後付け横向きクリップ）
+IPHONE_W = 148.0             # 実測 147.0 + 1.0mm (左右各0.5mm余裕: 実機確認済のジャスト幅)
+IPHONE_H = 72.4              # 実測 72.4mm (ドロップイン本体は上端開放・別体クリップは縦長穴で70.5..75.0mm対応)
+IPHONE_T = 9.4               # 保護ガラス貼付実測 8.3 + 1.1mm 余裕 (裸7.4mm〜保護ガラス8.3mm〜薄ケース9.0mm対応)
 IPHONE_TILT_DEG = 18.0
 CRADLE_TILT_ORIGIN = (0.0, -2.0, 7.5)
 CRADLE_CLAMP_W = 52.0        # 背面3眼+LiDARバンプ (X≈+38..+71mm) から12mm以上離隔
 CRADLE_END_WALL_T = 3.2      # 左右X方向脱落防止エンドストッパー肉厚 (0.4mm×8ライン)
-CRADLE_END_WALL_H = 24.0     # エンドストッパー上端Z (カメラバンプZ≥36.6 / Lightning Z≈30..45を完全回避)
+CRADLE_END_WALL_H = 26.0     # エンドストッパー＆前面L字ガイド上端Z (カメラバンプZ≥36.6 / Lightning Z≈30..45を完全回避)
+CRADLE_SIDE_LIP_IN = 2.8     # 左右前面L字ガイドの内側回り込み幅 (iPhone左右ベゼル~3.5mm内、画面表示に非干渉)
 CRADLE_TRAY_W = IPHONE_W + 2.0 * CRADLE_END_WALL_T  # 154.4mm (X=-77.2..+77.2mm, 左右エンド壁一体)
 CRADLE_TRAY_BOTTOM_Z = -1.6  # ボタン逃げ溝下も2.0mm(10層)肉厚を確保
 CRADLE_FRONT_LIP_W = 70.0
-CRADLE_HOOK_W = 34.0         # X=-23..+11mm (上辺サイドボタン X≈+15.3..+31.3mm と完全非接触)
-CRADLE_HOOK_X = -6.0
+CRADLE_FRONT_LIP_T = 3.6     # 前面保持リップ・左右L字ガイド前壁厚
+CRADLE_BACK_T = 5.2          # 背面支柱厚
+CRADLE_RAIL_H = 74.0         # 背面支柱高さ (iPhone上端 Z=2.0+72.4=74.4mm 付近まで背面をフル支持)
+CRADLE_CLIP_BOSS_Z = 63.0    # 任意後付けクリップ用 M3インサート中心 (ローカルZ, 背面側 -Y)
+CRADLE_CLIP_W = 16.0         # 別体やわらかトップクリップ幅 (X=-8..+8mm: サイドボタン X=+15.3..+31.3 から7.3mm以上離隔)
+CRADLE_SPRING_W = 11.0       # 背面一体ソフト板バネ幅 (厚さ1.6mm, 長さ32mm, 先端せり出し2.3mm -> 裸〜ガラスを~1Nで優しく保持)
+CRADLE_SPRING_T = 1.6
+CRADLE_SPRING_PROTRUDE = 2.3 # 背面壁 -pt/2 からの前方せり出し量 (自然有効幅 9.4-2.3=7.1mm < 裸7.4mm)
 CRADLE_BUTTON_RELIEF = (6.0, 50.0, 1.6)  # 下辺マナー/音量ボタン帯 (X≈+9..+48mm) に1.6mm逃げ溝
 
 # 水平 ToF センサー (Amazon購入実物 GY-VL53L0XV2 / CJVL53L0XV2: 左右取付丸耳付き全幅 25.0×縦 11.8mm, 中央部 15.7mm)
@@ -689,68 +700,151 @@ def build_top_cover():
 
 
 def build_iphone_cradle():
-    """iPhone 12 Pro クレードル（18°上向き傾斜・背面3眼+LiDAR完全露出・45°補強ガセット）を生成する。"""
-    ph = IPHONE_H
+    """
+    iPhone 12 Pro ドロップイン・クレードルを生成する。
+    - 一体上フックを撤去し、上から18°に沿って1秒で傷ゼロ着脱できるオープン構造。
+    - 横幅148.0mm維持・厚み内寸9.4mm（保護ガラス8.3mm+1.1mm余裕）＋左右前面L字ガイド＋背面ソフト板バネで
+      裸(7.4mm)〜保護ガラス(8.3mm)を優しくガタゼロ保持。
+    - 背面支柱上端に任意後付けやわらかクリップ用の M3インサート穴×1＋回り止めガイド溝を内蔵。
+    """
     pt = IPHONE_T
     clamp_w = CRADLE_CLAMP_W
     tray_w = CRADLE_TRAY_W
     tray_bottom_z = CRADLE_TRAY_BOTTOM_Z
     front_lip_w = CRADLE_FRONT_LIP_W
-    hook_w = CRADLE_HOOK_W
-    hook_x = CRADLE_HOOK_X
+    front_lip_t = CRADLE_FRONT_LIP_T
+    back_t = CRADLE_BACK_T
+    rail_h = CRADLE_RAIL_H
     x_min, x_max, relief_depth = CRADLE_BUTTON_RELIEF
 
-    back_t = 5.2
-    rail_h = ph + 8.0
     flange_h = 8.0
     tilt_loc = Pos(*CRADLE_TILT_ORIGIN) * Rot(X=IPHONE_TILT_DEG)
 
+    y_back_in = -pt / 2.0                 # -4.7mm (iPhone 背面基準壁)
+    y_back_out = y_back_in - back_t       # -9.9mm
+    y_front_in = pt / 2.0                 # +4.7mm (iPhone 前面基準壁)
+    y_front_out = y_front_in + front_lip_t  # +8.3mm
+
     # 18° 傾斜ヘッド部は親 BuildPart の外で組み上げ、二重追加を防ぐ
     with BuildPart() as head:
-        # 背面支柱 (local Y = -pt/2 - back_t .. -pt/2, Z = 0..rail_h)
-        with BuildSketch(Plane.XZ.offset(-(-pt / 2.0 - back_t / 2.0))):
+        # 1. 背面支柱 (local Y = y_back_out .. y_back_in, Z = 0..rail_h)
+        with BuildSketch(Plane.XZ.offset(-((y_back_in + y_back_out) / 2.0))):
             with Locations((0.0, rail_h / 2.0)):
                 RectangleRounded(clamp_w, rail_h, radius=3.0)
         extrude(amount=back_t / 2.0, both=True)
 
-        # 六角形 (上下45°尖頭アーチ) 冷却窓で水平ブリッジ垂れと窓内ツリーサポート発生を完全回避
+        # 2. 冷却窓兼ソフト板バネ開放窓 (X = -13..+13mm, Z = 15..56.5mm, 上下45°尖頭六角形でサポート不要)
         w_half = 13.0
-        h_straight = 7.0
+        win_z_bot = 15.0
+        win_z_top = 56.5
         win_pts = [
-            (0.0, h_straight + w_half),
-            (w_half, h_straight),
-            (w_half, -h_straight),
-            (0.0, -(h_straight + w_half)),
-            (-w_half, -h_straight),
-            (-w_half, h_straight),
+            (0.0, win_z_top),
+            (w_half, win_z_top - w_half),
+            (w_half, win_z_bot + w_half),
+            (0.0, win_z_bot),
+            (-w_half, win_z_bot + w_half),
+            (-w_half, win_z_top - w_half),
         ]
-        with BuildSketch(Plane.XZ.offset(-(-pt / 2.0 - back_t / 2.0))):
-            with Locations((0.0, rail_h / 2.0 + 3.0)):
-                Polygon(*win_pts)
+        with BuildSketch(Plane.XZ.offset(-((y_back_in + y_back_out) / 2.0))):
+            Polygon(*win_pts)
         extrude(amount=back_t + 2.0, both=True, mode=Mode.SUBTRACT)
 
-        # 下受けトレイ U字断面 (local Z = tray_bottom_z..+9, Y = -(pt+10)/2..+(pt+10)/2)
-        # 左右端 (|X| = IPHONE_W/2 .. CRADLE_TRAY_W/2) に X方向脱落防止エンドストッパーを一体造形
+        # 3. 任意後付けクリップ用 背面インサートボス (Z=57.5..72.0mm, 後ろへ+2.0mm増厚し総厚7.2mm確保, 下端45°テーパー)
+        boss_extra = 2.0
+        boss_w = 22.0
+        boss_z_top = CRADLE_CLIP_BOSS_Z + 9.0   # 72.0mm
+        boss_z_bot = CRADLE_CLIP_BOSS_Z - 5.5   # 57.5mm
+        with BuildSketch(Plane.YZ):
+            Polygon(
+                (y_back_out + 0.5, boss_z_bot - boss_extra - 0.5),
+                (y_back_out + 0.5, boss_z_top),
+                (y_back_out - boss_extra, boss_z_top),
+                (y_back_out - boss_extra, boss_z_bot),
+            )
+        extrude(amount=boss_w / 2.0, both=True)
+
+        # クリップ回り止め用 縦ガイドリブ×2 (幅16.4mmの溝を挟む X=±(8.2..11.0), 後ろへ+1.2mm, 下端45°テーパー)
+        rib_extra = 1.2
+        rib_w = 2.8
+        for sx in (-1.0, 1.0):
+            with BuildSketch(Plane.YZ.offset(sx * (CRADLE_CLIP_W / 2.0 + 0.2 + rib_w / 2.0))):
+                Polygon(
+                    (y_back_out - boss_extra + 0.2, boss_z_bot - rib_extra - 0.2),
+                    (y_back_out - boss_extra + 0.2, boss_z_top),
+                    (y_back_out - boss_extra - rib_extra, boss_z_top),
+                    (y_back_out - boss_extra - rib_extra, boss_z_bot),
+                )
+            extrude(amount=rib_w / 2.0, both=True)
+
+        # クリップ固定用 M3 ヒートセットインサート穴 (背面 -Y 側から深さ 5.0mm, 前面残肉 2.2mm で非貫通)
+        with Locations(
+            Plane(
+                origin=(0.0, y_back_out - boss_extra - 0.5, CRADLE_CLIP_BOSS_Z),
+                x_dir=(1, 0, 0),
+                z_dir=(0, 1, 0),
+            )
+        ):
+            Cylinder(
+                radius=M3_INSERT_D / 2.0,
+                height=M3_INSERT_DEPTH + 0.5,
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                mode=Mode.SUBTRACT,
+            )
+
+        # 4. 下受けトレイ (Z = tray_bottom_z..+9.0, Y = y_back_out .. y_front_out)
         tray_h = 9.0 - tray_bottom_z
-        tray_center_z = (tray_bottom_z + 9.0) / 2.0
-        with Locations((0.0, 0.0, tray_center_z)):
-            Box(tray_w, pt + 10.0, tray_h, align=(Align.CENTER, Align.CENTER, Align.CENTER))
-        # 左右エンドストッパー壁 (Z = tray_bottom_z .. CRADLE_END_WALL_H=24.0mm)
-        # +X側: 背面カメラバンプ (Z>=36.6) を完全回避 / -X側: L字Lightning (Z≈30..45) を完全回避
+        tray_cy = (y_back_out + y_front_out) / 2.0
+        tray_depth_y = y_front_out - y_back_out
+        with Locations((0.0, tray_cy, (tray_bottom_z + 9.0) / 2.0)):
+            Box(tray_w, tray_depth_y, tray_h, align=(Align.CENTER, Align.CENTER, Align.CENTER))
+
+        # 5. 左右エンドストッパー壁 ＋ 前面 L 字ガイド爪 (Z = tray_bottom_z .. CRADLE_END_WALL_H=26.0mm)
+        #    +X側: カメラバンプ (Z≥36.6) を完全回避 / -X側: L字Lightning (Z≈30..45) を完全回避
         end_wall_cx = IPHONE_W / 2.0 + CRADLE_END_WALL_T / 2.0
-        end_wall_depth_y = pt + 7.2
         end_wall_h = CRADLE_END_WALL_H - tray_bottom_z
         for sx in (-1.0, 1.0):
-            with Locations((sx * end_wall_cx, 0.0, tray_bottom_z)):
+            # 側面壁
+            with Locations((sx * end_wall_cx, tray_cy, tray_bottom_z)):
                 Box(
                     CRADLE_END_WALL_T,
-                    end_wall_depth_y,
+                    tray_depth_y,
                     end_wall_h,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 )
-        # iPhone 本体幅 (IPHONE_W=148.0mm) のみくり抜くことで左右 3.2mm エンド壁を確実に残す
+            # 前面 L 字ガイド (端から内側へ CRADLE_SIDE_LIP_IN=2.8mm 回り込み、画面ベゼルのみを優しく抱える)
+            lip_total_x = CRADLE_END_WALL_T + CRADLE_SIDE_LIP_IN
+            lip_cx = sx * (IPHONE_W / 2.0 + CRADLE_END_WALL_T - lip_total_x / 2.0)
+            with Locations((lip_cx, (y_front_in + y_front_out) / 2.0, tray_bottom_z)):
+                Box(
+                    lip_total_x,
+                    front_lip_t,
+                    end_wall_h,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+            # 前面 L 字ガイド上端内側に 45° 導入面取り (上からスーッと吸い込まれる)
+            with BuildSketch(Plane.YZ.offset(lip_cx)):
+                Polygon(
+                    (y_front_in - 0.2, CRADLE_END_WALL_H - 1.6),
+                    (y_front_in + 1.6, CRADLE_END_WALL_H + 0.2),
+                    (y_front_in - 0.2, CRADLE_END_WALL_H + 0.2),
+                )
+            extrude(amount=lip_total_x / 2.0 + 0.2, both=True, mode=Mode.SUBTRACT)
+
+        # 6. 下部前面保持リップ (中央幅 70mm, Z = tray_bottom_z .. 14.0mm + 上端内側 45° 導入面取り)
+        front_lip_top_z = 14.0
+        with Locations((0.0, (y_front_in + y_front_out) / 2.0, (tray_bottom_z + front_lip_top_z) / 2.0)):
+            Box(front_lip_w, front_lip_t, front_lip_top_z - tray_bottom_z, align=(Align.CENTER, Align.CENTER, Align.CENTER))
+        with BuildSketch(Plane.YZ):
+            Polygon(
+                (y_front_in - 0.2, front_lip_top_z - 1.4),
+                (y_front_in + 1.4, front_lip_top_z + 0.2),
+                (y_front_in - 0.2, front_lip_top_z + 0.2),
+            )
+        extrude(amount=front_lip_w / 2.0 + 0.2, both=True, mode=Mode.SUBTRACT)
+
+        # 7. iPhone ドロップイン溝 (幅 IPHONE_W=148.0, 厚み pt=9.4) と下辺ボタン逃げ溝をくり抜き
         with Locations((0.0, 0.0, 2.0)):
-            Box(IPHONE_W, pt, 24.0, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+            Box(IPHONE_W, pt, 30.0, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
         with Locations(((x_min + x_max) / 2.0, 0.0, 2.0 - relief_depth)):
             Box(
                 x_max - x_min,
@@ -760,26 +854,24 @@ def build_iphone_cradle():
                 mode=Mode.SUBTRACT,
             )
 
-        # 前面保持リップ（下部）
-        with Locations((0.0, pt / 2.0 + 2.1, 8.0)):
-            Box(front_lip_w, 4.2, 12.0, align=(Align.CENTER, Align.CENTER, Align.CENTER))
-
-        # 上部脱落防止スナップフック（背面支柱 top Z=rail_h と確実に接合＋手前下縁に導入スロープ付き）
-        with Locations((hook_x, 0.0, rail_h - 1.5)):
-            Box(hook_w, pt + back_t + 4.0, 5.0, align=(Align.CENTER, Align.CENTER, Align.CENTER))
-        y_lip_in = pt / 2.0
-        y_lip_out = pt / 2.0 + 4.2
-        z_lip_bot = rail_h - 8.0
-        z_lip_top = rail_h - 1.0
-        with BuildSketch(Plane(origin=(hook_x, 0.0, 0.0), x_dir=(0, 1, 0), z_dir=(1, 0, 0))):
+    # 8. 背面一体ソフト板バネ (冷却窓の下端 Z=14mm から上向き片持ち、上端 Z=47.0mm は窓天井 50.0mm から 3.0mm 解放)
+    #    ※ iPhone 溝くり抜きとは独立に後から結合することで、先端 +2.3mm の柔らかな押さえ山を保持
+    y_sp_root = y_back_in - 2.6                       # -7.3mm (背面支柱中央から起立、後ろへ 2.6mm 逃げ空間あり)
+    y_sp_peak = y_back_in + CRADLE_SPRING_PROTRUDE    # -2.4mm (有効自然幅 4.7-(-2.4)=7.1mm -> 裸7.4/ガラス8.3を優しく保持)
+    sp_t = CRADLE_SPRING_T
+    with BuildPart() as leaf_spring:
+        with BuildSketch(Plane.YZ):
             Polygon(
-                (y_lip_in, z_lip_bot),
-                (y_lip_in + 1.8, z_lip_bot),
-                (y_lip_out, z_lip_bot + 2.4),
-                (y_lip_out, z_lip_top),
-                (y_lip_in, z_lip_top),
+                (y_sp_root - sp_t, 14.0),
+                (y_sp_root, 14.0),
+                (y_sp_peak, 40.5),
+                (y_sp_peak, 43.5),
+                (y_back_in - 0.5, 47.0),              # 上端は背面壁より奥へ 35° 導入スロープ（窓天井と 3.0mm 完全分離！）
+                (y_back_in - 0.5 - sp_t, 47.0),
+                (y_sp_peak - sp_t, 43.2),
+                (y_sp_peak - sp_t, 40.8),
             )
-        extrude(amount=hook_w / 2.0, both=True)
+        extrude(amount=CRADLE_SPRING_W / 2.0, both=True)
 
     with BuildPart() as part:
         # 1. 台座フランジ (Z = 0..8mm)
@@ -796,21 +888,21 @@ def build_iphone_cradle():
         with BuildPart(mode=Mode.PRIVATE) as gusset:
             with BuildSketch(Plane.YZ):
                 Polygon(
-                    (-18.0, 5.0),
-                    (10.0, 5.0),
-                    (7.5, 8.2),
-                    (-12.5, 22.0),
-                    (-17.5, 22.0),
+                    (-18.5, 5.0),
+                    (11.0, 5.0),
+                    (8.5, 8.2),
+                    (-13.0, 22.0),
+                    (-18.0, 22.0),
                 )
             extrude(amount=24.0, both=True)
         add(gusset.part)
 
-        # 4. iPhone 挿入空間のクリアランス確保（フランジ/ガセットとの干渉を完全に除去、左右エンド壁は保持）
+        # 4. iPhone ドロップイン空間（フランジ/ガセットのはみ出しのみ完全除去、左右エンド壁・L字ガイドは保持）
         with Locations(tilt_loc * Pos(0.0, 0.0, 2.0)):
             Box(
                 IPHONE_W,
                 pt,
-                ph,
+                rail_h + 10.0,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
                 mode=Mode.SUBTRACT,
             )
@@ -823,15 +915,8 @@ def build_iphone_cradle():
                 mode=Mode.SUBTRACT,
             )
 
-        # 5. 外周エッジの安全面取り/フィレット（iPhoneに当たる箇所・角を優しく）
-        sharp_top_edges = part.edges().filter_by(
-            lambda e: e.center().Z > rail_h - 4.0 and e.length > 8.0
-        )
-        if sharp_top_edges:
-            try:
-                fillet(sharp_top_edges, radius=1.0)
-            except Exception:
-                pass
+        # 5. 背面ソフト板バネをクリアランス切り抜き後に結合（窓内で自由に後方へたわむ）
+        add(leaf_spring.part.moved(tilt_loc))
 
         # 6. 底面 Z < 0 のはみ出しをフラット切除し、底面 M3 ヒートセットインサート穴 4箇所を開口
         with Locations((0.0, 0.0, 0.0)):
@@ -844,6 +929,81 @@ def build_iphone_cradle():
                 mode=Mode.SUBTRACT,
             )
 
+    return part.part
+
+
+def build_cradle_clip():
+    """
+    任意後付け・横向き印刷（Z=0 側面密着・サポート不要）の「やわらかトップクリップ」を生成する。
+    - 積層線が U 字バネの弧に完全に沿うため、厚さ 1.8mm の PETG でも折れず指 1 本でフワッと開閉できる。
+    - 背面 8.0×3.4mm 縦長穴＋M3×8mm ねじ 1 本で、実測 iPhone 高さ 70.5〜75.0mm へ隙間ゼロで位置合わせ可能。
+    - 普段不要と感じたら取り付けずドロップイン運用のみで完結できる完全オプションパーツ。
+    """
+    pt = IPHONE_T
+    back_t = CRADLE_BACK_T
+    boss_extra = 2.0
+    # クレードルローカル座標系 (Y=前後, Z=上下) の断面をそのまま XY 平面 (X=Y, Y=Z) として Z=0..CRADLE_CLIP_W へ押し出す
+    y_boss_out = -pt / 2.0 - back_t - boss_extra  # -11.9mm (クリップ内面の当接面)
+    plate_t = 3.2                                  # 背面固定プレート厚 (M3×8mm: 3.2 + 5.0インサート = 8.2mm 底突きゼロ)
+    arm_t = 1.8                                    # しなやか板バネ厚 (0.4mm×4.5ライン完全ソリッド)
+    y_front_lip_in = pt / 2.0 + 0.2                # +4.9mm (iPhone 前面基準 +4.7mm より +0.2mm 逃がして画面ガラス非接触)
+    z_top_nom = 2.0 + IPHONE_H + 0.2               # 74.6mm (基準位置での iPhone 上端 +0.2mm)
+
+    # 断面ポリゴン (X = クレードル local Y, Y = クレードル local Z)
+    # 背面プレート: X = [y_boss_out - plate_t, y_boss_out], Y = [55.0 .. z_top_nom + arm_t]
+    # 上アーム: Y = [z_top_nom .. z_top_nom + arm_t], X = [y_boss_out - plate_t .. y_front_lip_in + arm_t]
+    # 前ツメ: X = [y_front_lip_in .. y_front_lip_in + arm_t], Y = [z_top_nom - 2.2 .. z_top_nom + arm_t]
+    # 摘みレバー: 上前方から斜め後ろ上へ 6mm 伸びる指掛けタブ
+    x_outer_back = y_boss_out - plate_t            # -15.1mm
+    x_inner_back = y_boss_out                      # -11.9mm
+    x_inner_front = y_front_lip_in                 # +4.9mm
+    x_outer_front = y_front_lip_in + arm_t         # +6.7mm
+    z_plate_bot = CRADLE_CLIP_BOSS_Z - 8.5         # 54.5mm
+    z_arm_in = z_top_nom                           # 74.6mm
+    z_arm_out = z_top_nom + arm_t                  # 76.4mm
+    z_claw_tip = z_top_nom - 2.2                   # 72.4mm (2.2mm だけ優しく引っ掛ける)
+
+    # XY 原点中心へシフトして配置
+    cx_shift = (x_outer_back + x_outer_front) / 2.0
+    cy_shift = (z_plate_bot + z_arm_out + 4.0) / 2.0
+
+    profile_pts = [
+        (x_outer_back, z_plate_bot),
+        (x_inner_back, z_plate_bot),
+        (x_inner_back, z_arm_in - 2.0),            # 付け根の応力集中を逃がす 45° 内側フィレット相当
+        (x_inner_back + 2.0, z_arm_in),
+        (x_inner_front - 0.8, z_arm_in),
+        (x_inner_front, z_arm_in - 0.6),
+        (x_inner_front, z_claw_tip + 0.8),
+        (x_inner_front + 0.8, z_claw_tip),         # 45° 導入スロープ（下から押してもスッと逃げる）
+        (x_outer_front, z_claw_tip + 0.6),
+        (x_outer_front, z_arm_out + 4.5),          # 指 1 本で後ろへ倒せる摘みタブ
+        (x_outer_front - arm_t, z_arm_out + 4.5),
+        (x_outer_front - arm_t, z_arm_out),
+        (x_outer_back + 2.0, z_arm_out),
+        (x_outer_back, z_arm_out - 2.0),
+    ]
+    shifted_pts = [(x - cx_shift, y - cy_shift) for x, y in profile_pts]
+
+    with BuildPart() as part:
+        with BuildSketch(Plane.XY):
+            Polygon(*shifted_pts)
+        extrude(amount=CRADLE_CLIP_W)
+
+        # 背面固定用 縦長穴 (長さ 8.0mm × 幅 3.4mm: 上下 ±2.3mm 調整して iPhone 70.5..75.0mm へ隙間ゼロ合わせ)
+        slot_x = (x_outer_back + x_inner_back) / 2.0 - cx_shift
+        slot_y = CRADLE_CLIP_BOSS_Z - cy_shift
+        with BuildSketch(
+            Plane(
+                origin=(slot_x, slot_y, CRADLE_CLIP_W / 2.0),
+                x_dir=(0, 1, 0),
+                z_dir=(1, 0, 0),
+            )
+        ):
+            SlotOverall(8.0, M3_CLEAR_D)
+        extrude(amount=plate_t + 2.0, both=True, mode=Mode.SUBTRACT)
+
+    part.part.label = "ai_bot_cradle_clip"
     return part.part
 
 
@@ -906,7 +1066,7 @@ def build_bottom_hardware():
 
 
 def export_all_steps(out_dir: str | None = None) -> dict[str, str]:
-    """全パーツ（4 STEP）を構築し、STEP ファイルとして保存する。"""
+    """全パーツ（5 STEP: 必須4パーツ＋任意後付けクレードルクリップ）を構築し、STEP ファイルとして保存する。"""
     target_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     os.makedirs(target_dir, exist_ok=True)
 
@@ -914,6 +1074,7 @@ def export_all_steps(out_dir: str | None = None) -> dict[str, str]:
         "ai_bot_bottom.step": build_bottom_chassis(),
         "ai_bot_top.step": build_top_cover(),
         "ai_bot_cradle.step": build_iphone_cradle(),
+        "ai_bot_cradle_clip.step": build_cradle_clip(),
         "ai_bot_hardware.step": build_bottom_hardware(),
     }
     exported = {}

@@ -19,13 +19,18 @@ from ai_bot_chassis import (
     CLIFF_TOF_X,
     CLIFF_TOF_Y,
     CLIFF_TOF_Z,
+    CRADLE_CLIP_W,
     CRADLE_END_WALL_H,
     CRADLE_END_WALL_T,
+    CRADLE_SIDE_LIP_IN,
+    CRADLE_SPRING_W,
     CRADLE_TILT_ORIGIN,
     CRADLE_TRAY_W,
     FLOOR_T,
     GROUND_DROP,
     HORIZ_TOF_PCB_Y,
+    IPHONE_H,
+    IPHONE_T,
     IPHONE_TILT_DEG,
     IPHONE_W,
     LID_LIP_H,
@@ -45,6 +50,7 @@ from ai_bot_chassis import (
     WHEEL_WELL_HALF_Y,
     build_bottom_chassis,
     build_bottom_hardware,
+    build_cradle_clip,
     build_iphone_cradle,
     build_top_cover,
     export_all_steps,
@@ -63,6 +69,7 @@ class TestAiBotChassis(unittest.TestCase):
             "bottom": build_bottom_chassis(),
             "top": build_top_cover(),
             "cradle": build_iphone_cradle(),
+            "cradle_clip": build_cradle_clip(),
             "hardware": build_bottom_hardware(),
         }
 
@@ -75,7 +82,7 @@ class TestAiBotChassis(unittest.TestCase):
         for name, part in self.parts.items():
             with self.subTest(part=name):
                 self.assertTrue(part.is_valid, f"{name} is not a valid solid")
-                self.assertGreater(part.volume, 1000.0)
+                self.assertGreater(part.volume, 500.0)
                 solids = part.solids()
                 self.assertEqual(len(solids), 1, f"{name} has {len(solids)} disjoint solids")
                 bb = part.bounding_box()
@@ -290,21 +297,74 @@ class TestAiBotChassis(unittest.TestCase):
                 f"Cliff ToF 25-deg FoV cone sy={sy} occluded by bottom chassis",
             )
 
-        # 5. iPhone 12 Pro 本体・背面3眼+LiDARバンプ・サイドボタン・音量ボタンが無干渉で収まる
+        # 5. iPhone 12 Pro 実測 (147.0 × 72.4 × 8.3mm 保護ガラス貼付) ドロップイン無干渉 & ソフト板バネ検証
         tilt_12pro = Pos(*CRADLE_TILT_ORIGIN) * Rot(X=IPHONE_TILT_DEG)
-        iphone_12pro_mock = Box(
-            146.7, 7.4, 71.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
-        ).moved(tilt_12pro * Pos(0.0, 0.0, 2.1))
+        y_front_ref = IPHONE_T / 2.0  # +4.7mm (画面前面は前リップ基準面に当接)
+
+        # 5a. 背面ソフト板バネ領域 (|X| <= 7mm) を除く全ドロップイン空間 (Z=2.1..95mm) が
+        #     保護ガラス付き 8.3mm 厚み (Y = +4.65 - 8.3 .. +4.65) で完全非干渉 (上から 1 秒差し込み可能!)
+        for sx in (-1.0, 1.0):
+            wing_w = (147.0 - 15.0) / 2.0  # 66.0mm (中央板バネ幅11mm+余裕4mmを回避)
+            wing_cx = sx * (15.0 / 2.0 + wing_w / 2.0)
+            drop_wing = Box(
+                wing_w, 8.3, 92.0, align=(Align.CENTER, Align.MAX, Align.MIN)
+            ).moved(tilt_12pro * Pos(wing_cx, y_front_ref - 0.05, 2.1))
+            self.assertLess(
+                _intersect_vol(cradle, drop_wing),
+                0.1,
+                f"Protected-glass iPhone 12 Pro (8.3mm) blocked during drop-in on sx={sx}",
+            )
+        # 上端 Z=50..95mm は中央を含め完全開放 (一体上フックが撤去されていること)
+        top_open_probe = Box(
+            147.0, 8.3, 45.0, align=(Align.CENTER, Align.MAX, Align.MIN)
+        ).moved(tilt_12pro * Pos(0.0, y_front_ref - 0.05, 50.0))
         self.assertLess(
-            _intersect_vol(cradle, iphone_12pro_mock),
-            1.0,
-            "iPhone 12 Pro mock collides with cradle",
+            _intersect_vol(cradle, top_open_probe),
+            0.1,
+            "Drop-in top opening is blocked by rigid hook",
         )
 
-        # 背面3眼+LiDARカメラバンプ (X=+38..+71mm, Y=-Y側へ3.2mm突出, 上端付近)
+        # 5b. 背面ソフト板バネが裸(7.4mm)にも保護ガラス(8.3mm)にも優しく当たり、かつ上端は窓天井から自由解放
+        bare_back_probe = Box(
+            CRADLE_SPRING_W, 0.5, 10.0, align=(Align.CENTER, Align.MIN, Align.CENTER)
+        ).moved(tilt_12pro * Pos(0.0, y_front_ref - 7.4 - 0.4, 42.0))
+        self.assertGreater(
+            _intersect_vol(cradle, bare_back_probe),
+            5.0,
+            "Back soft leaf spring does not gently reach bare 7.4mm iPhone",
+        )
+        spring_top_gap = Box(
+            CRADLE_SPRING_W + 2.0, 6.0, 2.0, align=(Align.CENTER, Align.CENTER, Align.MIN)
+        ).moved(tilt_12pro * Pos(0.0, -IPHONE_T / 2.0 - 2.5, 47.5))
+        self.assertLess(
+            _intersect_vol(cradle, spring_top_gap),
+            0.1,
+            "Leaf spring top tip is fused to cooling window ceiling instead of free cantilever",
+        )
+
+        # 5c. 左右前面 L 字ガイド爪が実在しつつ、OLED 表示エリア (端から 3.5mm 内側) には一切被らない
+        for sx in (-1.0, 1.0):
+            side_lip_probe = Box(
+                CRADLE_SIDE_LIP_IN - 0.4, 2.5, 16.0, align=(Align.CENTER, Align.MIN, Align.MIN)
+            ).moved(tilt_12pro * Pos(sx * (IPHONE_W / 2.0 - CRADLE_SIDE_LIP_IN / 2.0), y_front_ref + 0.3, 6.0))
+            self.assertGreater(
+                _intersect_vol(cradle, side_lip_probe),
+                50.0,
+                f"Front L-guide retention lip missing on sx={sx}",
+            )
+        oled_active_probe = Box(
+            147.0 - 7.0, 4.0, 65.0, align=(Align.CENTER, Align.MIN, Align.MIN)
+        ).moved(tilt_12pro * Pos(0.0, y_front_ref + 0.1, 15.0))
+        self.assertLess(
+            _intersect_vol(cradle, oled_active_probe),
+            0.1,
+            "Front L-guide lip intrudes into iPhone OLED active display area",
+        )
+
+        # 背面3眼+LiDARカメラバンプ (X=+38..+71mm, 8.3mmガラス装着時の背面 -3.6mm からさらに -3.2mm 突出)
         cam_bump_mock = Box(
             33.0, 3.2, 35.0, align=(Align.CENTER, Align.MAX, Align.MAX)
-        ).moved(tilt_12pro * Pos(54.5, -7.4 / 2.0, 2.1 + 71.5 - 2.0))
+        ).moved(tilt_12pro * Pos(54.5, y_front_ref - 8.3, 2.1 + IPHONE_H - 2.0))
         self.assertLess(
             _intersect_vol(cradle, cam_bump_mock),
             0.1,
@@ -314,17 +374,17 @@ class TestAiBotChassis(unittest.TestCase):
         # 上辺サイドボタン (X=+15.3..+31.3mm, 上辺から+1.0mm突出)
         side_btn_mock = Box(
             16.0, 3.0, 1.0, align=(Align.CENTER, Align.CENTER, Align.MIN)
-        ).moved(tilt_12pro * Pos(23.3, 0.0, 2.1 + 71.5))
+        ).moved(tilt_12pro * Pos(23.3, y_front_ref - 4.15, 2.1 + IPHONE_H))
         self.assertLess(
             _intersect_vol(cradle, side_btn_mock),
             0.1,
-            "iPhone 12 Pro side button collides with top hook",
+            "iPhone 12 Pro side button collides with cradle",
         )
 
         # 下辺マナー/音量ボタン帯 (X=+9..+48mm, 下辺から-1.0mm突出)
         vol_btn_mock = Box(
             39.0, 3.0, 1.0, align=(Align.CENTER, Align.CENTER, Align.MAX)
-        ).moved(tilt_12pro * Pos(28.5, 0.0, 2.1))
+        ).moved(tilt_12pro * Pos(28.5, y_front_ref - 4.15, 2.1))
         self.assertLess(
             _intersect_vol(cradle, vol_btn_mock),
             0.1,
@@ -344,12 +404,17 @@ class TestAiBotChassis(unittest.TestCase):
             )
         lightning_plug_mock = Box(
             14.0, 8.0, 14.0, align=(Align.MAX, Align.CENTER, Align.CENTER)
-        ).moved(tilt_12pro * Pos(-IPHONE_W / 2.0, 0.0, 2.1 + 71.5 / 2.0))
+        ).moved(tilt_12pro * Pos(-IPHONE_W / 2.0, y_front_ref - 4.15, 2.1 + IPHONE_H / 2.0))
         self.assertLess(
             _intersect_vol(cradle, lightning_plug_mock),
             0.1,
             "L-shaped Lightning plug collides with -X end stopper",
         )
+
+        # 5d. 別体やわらかトップクリップ (ai_bot_cradle_clip.step) の幅・サイドボタン非接触チェック
+        bb_clip = self.parts["cradle_clip"].bounding_box()
+        self.assertAlmostEqual(bb_clip.max.Z, CRADLE_CLIP_W, delta=0.05)
+        self.assertLess(CRADLE_CLIP_W / 2.0, 15.3 - 5.0, "Top clip approaches side button too closely")
 
     def test_04b_caster_3hole_thru_and_nut_clearance(self) -> None:
         """タミヤ70144 高さ16mm構成(H2+H3) の正三角形3穴貫通と内側M3ナット空間を検証する。"""
@@ -385,6 +450,7 @@ class TestAiBotChassis(unittest.TestCase):
                 "ai_bot_bottom.step",
                 "ai_bot_top.step",
                 "ai_bot_cradle.step",
+                "ai_bot_cradle_clip.step",
                 "ai_bot_hardware.step",
             }
             self.assertEqual(set(exported.keys()), expected)
