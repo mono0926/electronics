@@ -291,17 +291,6 @@ def build_bottom_chassis():
             s = r * math.sqrt(0.5)
             Polygon((-s, s), (0.0, r * math.sqrt(2.0)), (s, s), (0.0, 0.0))
 
-        def _add_teardrop_slot(overall_w: float, h: float) -> None:
-            """水平長穴上辺の90°オーバーハングを解消する45°切妻屋根付きティアドロップスロットを描く。"""
-            SlotOverall(overall_w, h)
-            r = h / 2.0
-            half_flat = max(0.0, (overall_w - h) / 2.0)
-            s = r * math.sqrt(0.5)
-            x_edge = half_flat + s
-            y_edge = s
-            y_peak = y_edge + x_edge  # 両端円弧の45°接線から中央頂点へきっちり45°で結ぶ
-            Polygon((-x_edge, y_edge), (0.0, y_peak), (x_edge, y_edge), (x_edge, 0.0), (-x_edge, 0.0))
-
         for sx in (-1.0, 1.0):
             with BuildPart(mode=Mode.PRIVATE) as w_wall:
                 with Locations((sx * wall_cx, 0.0, 0.0)):
@@ -319,18 +308,19 @@ def build_bottom_chassis():
                     _add_teardrop_circle(TT_MOUNT_NUB_D / 2.0)
                 extrude(amount=WHEEL_WALL_T + 4.0, both=True, mode=Mode.SUBTRACT)
 
-                # TT モーター M3 縦2穴長穴 ＋ タイヤ側 1.4mm 座ぐり (両方とも上辺45°セルフサポート)
+                # TT モーター M3 縦2穴長穴 (4.8×3.4mm: ±0.7mm調整, 縦3.4mm固定でØ5.5mmネジ頭が確実に座る)
+                # ＋ タイヤ側 1.4mm 座ぐり (8.0×6.6mm: 直線部1.4mmのみでサポート不要)
                 for sz in (-1.0, 1.0):
                     slot_z = TT_SHAFT_Z + sz * (TT_MOUNT_Z_PITCH / 2.0)
                     with BuildSketch(Plane(origin=(sx * wall_cx, TT_MOUNT_Y, slot_z),
                                            x_dir=(0, 1, 0), z_dir=(1, 0, 0))):
-                        _add_teardrop_slot(8.0, M3_CLEAR_D)
+                        SlotOverall(4.8, M3_CLEAR_D)
                     extrude(amount=WHEEL_WALL_T + 4.0, both=True, mode=Mode.SUBTRACT)
 
                     cb_cx = sx * (WHEEL_OUTER_WALL - TT_BOLT_COUNTERBORE_DEPTH / 2.0 + 0.2)
                     with BuildSketch(Plane(origin=(cb_cx, TT_MOUNT_Y, slot_z),
                                            x_dir=(0, 1, 0), z_dir=(1, 0, 0))):
-                        _add_teardrop_slot(11.2, TT_BOLT_COUNTERBORE_D)
+                        SlotOverall(8.0, TT_BOLT_COUNTERBORE_D)
                     extrude(amount=(TT_BOLT_COUNTERBORE_DEPTH + 0.4) / 2.0, both=True, mode=Mode.SUBTRACT)
 
                 # 後部モーター缶の黄色バンド掛けフック＋透明シリコンバンド (実測幅22.1mm → 外側突出約1.7mm) 逃げ凹み

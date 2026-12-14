@@ -204,6 +204,18 @@ class TestAiBotChassis(unittest.TestCase):
                     0.01,
                     f"TT motor M3 pan-head collides with wheel (sx={sx}, sz={sz})",
                 )
+                # M3 なべ小ねじ頭 (Ø5.5mm) が貫通穴へ抜け落ちず座ぐり底面 (残肉厚 2.6mm) で確実に受け止められることを検証
+                seat_probe = Cylinder(
+                    radius=5.5 / 2.0,
+                    height=1.0,
+                    rotation=(0, 90, 0),
+                    align=(Align.CENTER, Align.CENTER, Align.CENTER),
+                ).translate((sx * (WHEEL_OUTER_WALL - TT_BOLT_COUNTERBORE_DEPTH - 0.5), TT_MOUNT_Y, bolt_z))
+                self.assertGreater(
+                    _intersect_vol(bottom, seat_probe),
+                    8.0,
+                    f"TT motor M3 screw head (Ø5.5mm) has insufficient bearing seat (sx={sx}, sz={sz})",
+                )
 
         # 4. 上部カバー組立姿勢 (X軸180°反転 -> Z=BASE_H..BASE_H+TOP_H) ＋ 基板縦スタック無干渉
         top_assembled = top.moved(
