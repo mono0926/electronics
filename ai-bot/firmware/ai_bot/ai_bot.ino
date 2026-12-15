@@ -855,20 +855,24 @@ void loop() {
     }
   }
 
-  // 3. テレメトリ Notify (10Hz)
+  // 3. テレメトリ Notify (10Hz, 12 Bytes: Front/Rear + Flags + Uptime + CliffF/CliffR)
   static uint32_t lastTelemMs = 0;
   if (bleConnected && pTelemetryChar != nullptr && (now - lastTelemMs >= TELEM_INTERVAL_MS)) {
     lastTelemMs = now;
-    uint8_t packet[8];
+    uint8_t packet[12];
     uint16_t uptime100ms = static_cast<uint16_t>((now / 100) & 0xFFFF);
-    packet[0] = static_cast<uint8_t>(frontTof.distMm & 0xFF);
-    packet[1] = static_cast<uint8_t>((frontTof.distMm >> 8) & 0xFF);
-    packet[2] = static_cast<uint8_t>(rearTof.distMm & 0xFF);
-    packet[3] = static_cast<uint8_t>((rearTof.distMm >> 8) & 0xFF);
-    packet[4] = safetyFlags;
-    packet[5] = safetyFlags2;
-    packet[6] = static_cast<uint8_t>(uptime100ms & 0xFF);
-    packet[7] = static_cast<uint8_t>((uptime100ms >> 8) & 0xFF);
+    packet[0]  = static_cast<uint8_t>(frontTof.distMm & 0xFF);
+    packet[1]  = static_cast<uint8_t>((frontTof.distMm >> 8) & 0xFF);
+    packet[2]  = static_cast<uint8_t>(rearTof.distMm & 0xFF);
+    packet[3]  = static_cast<uint8_t>((rearTof.distMm >> 8) & 0xFF);
+    packet[4]  = safetyFlags;
+    packet[5]  = safetyFlags2;
+    packet[6]  = static_cast<uint8_t>(uptime100ms & 0xFF);
+    packet[7]  = static_cast<uint8_t>((uptime100ms >> 8) & 0xFF);
+    packet[8]  = static_cast<uint8_t>(cliffFrontTof.distMm & 0xFF);
+    packet[9]  = static_cast<uint8_t>((cliffFrontTof.distMm >> 8) & 0xFF);
+    packet[10] = static_cast<uint8_t>(cliffRearTof.distMm & 0xFF);
+    packet[11] = static_cast<uint8_t>((cliffRearTof.distMm >> 8) & 0xFF);
     pTelemetryChar->setValue(packet, sizeof(packet));
     pTelemetryChar->notify();
   }

@@ -555,8 +555,9 @@ void main() {
           BotTelemetry(
             frontMm: dist,
             rearMm: 610,
-            safetyFlags:
-                BleProtocol.flagFrontTofOk | BleProtocol.flagRearTofOk,
+            cliffFrontMm: 42,
+            cliffRearMm: 46,
+            safetyFlags: BleProtocol.flagFrontTofOk | BleProtocol.flagRearTofOk,
             safetyFlags2:
                 BleProtocol.flag2CliffFrontOk | BleProtocol.flag2CliffRearOk,
             uptime100ms: tick++,
@@ -567,7 +568,10 @@ void main() {
       }
 
       // 画面上部のテレメトリ表示は最新値へ更新される
-      expect(find.textContaining('F:415mm  R:610mm'), findsOneWidget);
+      expect(
+        find.textContaining('F:415mm  R:610mm  CF:42mm  CR:46mm'),
+        findsOneWidget,
+      );
 
       // 一方で Face レイヤーは .select() により一切リビルドされない
       final faceAfterTelemetry = tester.widget<KawaiiCatFaceView>(
@@ -579,9 +583,7 @@ void main() {
       final container = ProviderScope.containerOf(
         tester.element(find.byType(KawaiiCatFaceView)),
       );
-      container
-          .read(robotControllerProvider.notifier)
-          .setMood(RobotMood.happy);
+      container.read(robotControllerProvider.notifier).setMood(RobotMood.happy);
       await tester.pump();
       final faceAfterMood = tester.widget<KawaiiCatFaceView>(
         find.byType(KawaiiCatFaceView),
@@ -739,6 +741,7 @@ class _FakeGeminiLiveService() extends GeminiLiveService {
   }) {
     toolResponses.add(result);
   }
+
   bool nextConnectResult = true;
   Completer<void>? connectGate;
   bool _connected = false;

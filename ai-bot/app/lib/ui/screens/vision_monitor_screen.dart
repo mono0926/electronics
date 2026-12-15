@@ -635,11 +635,14 @@ class _VisionMonitorScreenState() extends ConsumerState<VisionMonitorScreen> {
                               (ui) => (
                                 front: ui.telemetry.frontDisplay,
                                 rear: ui.telemetry.rearDisplay,
+                                cliffFront: ui.telemetry.cliffFrontDisplay,
+                                cliffRear: ui.telemetry.cliffRearDisplay,
                               ),
                             ),
                           );
                           return Text(
-                            'ESP32 ToF  F:${tof.front}  R:${tof.rear}',
+                            'ESP32 ToF  F:${tof.front}  R:${tof.rear}  '
+                            'CF:${tof.cliffFront}  CR:${tof.cliffRear}',
                             style: const TextStyle(
                               color: Colors.white70,
                               fontSize: 11,

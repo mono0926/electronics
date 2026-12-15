@@ -170,6 +170,8 @@ class BleRobotService({
         BotTelemetry(
           frontMm: frontMm,
           rearMm: rearMm,
+          cliffFrontMm: 42,
+          cliffRearMm: 45,
           safetyFlags:
               BleProtocol.flagFrontTofOk |
               BleProtocol.flagRearTofOk |

@@ -67,8 +67,8 @@
 | `2` | `int8` | 右モーター目標値 | `-100 〜 +100`（正＝前進、負＝後退、0＝停止） |
 | `3` | `uint8` | 制御フラグ | `bit0 (0x01)`: 緊急停止（即座に `STBY=LOW`）<br>`bit1 (0x02)`: ToF 衝突ガード一時バイパス（至近距離手動操作用） |
 
-### 3-2. テレメトリ（ESP32 → iPhone：8 Bytes・Little Endian）
-通知周期：**100ms（10Hz）**
+### 3-2. テレメトリ（ESP32 → iPhone：12 Bytes・Little Endian）
+通知周期：**100ms（10Hz）**（アプリ側は 8 Bytes 旧形式とも後方互換）
 
 | Byte | 型 | 内容 | 意味 |
 | :---: | :---: | :--- | :--- |
@@ -77,6 +77,8 @@
 | `4` | `uint8` | `safety_flags` | `bit0`: 前方衝突ブロック中<br>`bit1`: 後方衝突ブロック中<br>`bit2`: ウォッチドッグ停止中<br>`bit3`: 緊急停止フラグ受信中<br>`bit4`: Front ToF 生存<br>`bit5`: Rear ToF 生存<br>`bit6`: 前方段差（崖）検知中<br>`bit7`: 後方段差（崖）検知中 |
 | `5` | `uint8` | `safety_flags2` | `bit0`: 下向き Front ToF 生存 (`0x32`)<br>`bit1`: 下向き Rear ToF 生存 (`0x33`)<br>`bit2`: センサー欠落による安全デグレード低速中（40% 上限）<br>`bit3`: 初期化済み ToF の I2C 固着/エラー検知<br>`bit4`: BLE アプリ層チャレンジ認証待ち |
 | `6..7` | `uint16` | `uptime_100ms` | 起動経過時間（0.1秒単位、ロールオーバーあり） |
+| `8..9` | `uint16` | `cliff_front_mm` | 下向き前（崖）ToF 距離（mm）。未接続 / 範囲外は `0xFFFF` |
+| `10..11` | `uint16` | `cliff_rear_mm` | 下向き後（崖）ToF 距離（mm）。未接続 / 範囲外は `0xFFFF` |
 
 ### 3-3. ESP32 側安全機能（＋ iPhone 側コマンドリース連携）
 1. **500ms BLE ウォッチドッグ ＋ iPhone 側 350ms コマンドリース**:

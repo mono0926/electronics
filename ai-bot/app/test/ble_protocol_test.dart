@@ -52,7 +52,7 @@ void main() {
       expect(bytes[3], 0);
     });
 
-    test('decodes 8-byte little-endian telemetry packet', () {
+    test('decodes 8-byte little-endian telemetry packet (legacy compat)', () {
       final bd = ByteData(8)
         ..setUint16(0, 320, Endian.little)
         ..setUint16(2, 0xFFFF, Endian.little)
@@ -72,8 +72,12 @@ void main() {
       expect(telem, isNotNull);
       expect(telem!.frontMm, 320);
       expect(telem.rearMm, 0xFFFF);
+      expect(telem.cliffFrontMm, BleProtocol.invalidDistanceMm);
+      expect(telem.cliffRearMm, BleProtocol.invalidDistanceMm);
       expect(telem.frontDisplay, '320mm');
       expect(telem.rearDisplay, '---');
+      expect(telem.cliffFrontDisplay, '---');
+      expect(telem.cliffRearDisplay, '---');
       expect(telem.isFrontTofAvailable, isTrue);
       expect(telem.isFrontBlocked, isTrue);
       expect(telem.isRearBlocked, isFalse);
@@ -83,6 +87,30 @@ void main() {
       expect(telem.isCliffFrontTofAvailable, isTrue);
       expect(telem.isCliffRearTofAvailable, isTrue);
       expect(telem.uptime100ms, 1234);
+    });
+
+    test('decodes 12-byte little-endian telemetry packet with cliff mm', () {
+      final bd = ByteData(12)
+        ..setUint16(0, 410, Endian.little)
+        ..setUint16(2, 580, Endian.little)
+        ..setUint8(4, BleProtocol.flagFrontTofOk | BleProtocol.flagRearTofOk)
+        ..setUint8(
+          5,
+          BleProtocol.flag2CliffFrontOk | BleProtocol.flag2CliffRearOk,
+        )
+        ..setUint16(6, 5678, Endian.little)
+        ..setUint16(8, 44, Endian.little)
+        ..setUint16(10, 0xFFFF, Endian.little);
+
+      final telem = BleProtocol.decodeTelemetry(bd.buffer.asUint8List());
+      expect(telem, isNotNull);
+      expect(telem!.frontMm, 410);
+      expect(telem.rearMm, 580);
+      expect(telem.cliffFrontMm, 44);
+      expect(telem.cliffRearMm, BleProtocol.invalidDistanceMm);
+      expect(telem.cliffFrontDisplay, '44mm');
+      expect(telem.cliffRearDisplay, '---');
+      expect(telem.uptime100ms, 5678);
     });
 
     test('returns null when telemetry packet is shorter than 8 bytes', () {

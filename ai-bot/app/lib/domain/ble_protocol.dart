@@ -73,7 +73,7 @@ class BleProtocol._() {
     ]);
   }
 
-  /// ESP32 -> iPhone テレメトリ (8 Bytes, Little Endian) をパースする。
+  /// ESP32 -> iPhone テレメトリ (12 Bytes, Little Endian; 8 Bytes 旧形式とも互換) をパースする。
   static BotTelemetry? decodeTelemetry(
     List<int> bytes, {
     DateTime? receivedAt,
@@ -87,9 +87,17 @@ class BleProtocol._() {
     final safetyFlags = data.getUint8(4);
     final safetyFlags2 = data.getUint8(5);
     final uptime100ms = data.getUint16(6, Endian.little);
+    final cliffFrontMm = bytes.length >= 12
+        ? data.getUint16(8, Endian.little)
+        : invalidDistanceMm;
+    final cliffRearMm = bytes.length >= 12
+        ? data.getUint16(10, Endian.little)
+        : invalidDistanceMm;
     return BotTelemetry(
       frontMm: frontMm,
       rearMm: rearMm,
+      cliffFrontMm: cliffFrontMm,
+      cliffRearMm: cliffRearMm,
       safetyFlags: safetyFlags,
       safetyFlags2: safetyFlags2,
       uptime100ms: uptime100ms,
@@ -102,6 +110,8 @@ class BleProtocol._() {
 class const BotTelemetry({
   required final int frontMm,
   required final int rearMm,
+  final int cliffFrontMm = BleProtocol.invalidDistanceMm,
+  final int cliffRearMm = BleProtocol.invalidDistanceMm,
   required final int safetyFlags,
   final int safetyFlags2 = 0,
   required final int uptime100ms,
@@ -118,8 +128,7 @@ class const BotTelemetry({
   bool get isRearBlocked => (safetyFlags & BleProtocol.flagRearBlocked) != 0;
   bool get isCliffFrontBlocked =>
       (safetyFlags & BleProtocol.flagCliffFront) != 0;
-  bool get isCliffRearBlocked =>
-      (safetyFlags & BleProtocol.flagCliffRear) != 0;
+  bool get isCliffRearBlocked => (safetyFlags & BleProtocol.flagCliffRear) != 0;
   bool get isCliffBlocked => isCliffFrontBlocked || isCliffRearBlocked;
   bool get isWatchdogStopped =>
       (safetyFlags & BleProtocol.flagWatchdogStop) != 0;
@@ -155,4 +164,9 @@ class const BotTelemetry({
       frontMm == BleProtocol.invalidDistanceMm ? '---' : '${frontMm}mm';
   String get rearDisplay =>
       rearMm == BleProtocol.invalidDistanceMm ? '---' : '${rearMm}mm';
+  String get cliffFrontDisplay => cliffFrontMm == BleProtocol.invalidDistanceMm
+      ? '---'
+      : '${cliffFrontMm}mm';
+  String get cliffRearDisplay =>
+      cliffRearMm == BleProtocol.invalidDistanceMm ? '---' : '${cliffRearMm}mm';
 }

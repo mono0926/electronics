@@ -244,6 +244,8 @@ class const _TelemetryStatusPill() extends ConsumerWidget {
         (ui) => (
           frontDisplay: ui.telemetry.frontDisplay,
           rearDisplay: ui.telemetry.rearDisplay,
+          cliffFrontDisplay: ui.telemetry.cliffFrontDisplay,
+          cliffRearDisplay: ui.telemetry.cliffRearDisplay,
           isFrontBlocked: ui.telemetry.isFrontBlocked,
           isRearBlocked: ui.telemetry.isRearBlocked,
           isCliffBlocked: ui.telemetry.isCliffBlocked,
@@ -253,8 +255,10 @@ class const _TelemetryStatusPill() extends ConsumerWidget {
     return _StatusPill(
       icon: Icons.sensors,
       label: telem.isCliffBlocked
-          ? '段差! F:${telem.frontDisplay} R:${telem.rearDisplay}'
-          : 'F:${telem.frontDisplay}  R:${telem.rearDisplay}',
+          ? '段差! F:${telem.frontDisplay} R:${telem.rearDisplay} '
+                'CF:${telem.cliffFrontDisplay} CR:${telem.cliffRearDisplay}'
+          : 'F:${telem.frontDisplay}  R:${telem.rearDisplay}  '
+                'CF:${telem.cliffFrontDisplay}  CR:${telem.cliffRearDisplay}',
       color:
           (telem.isFrontBlocked || telem.isRearBlocked || telem.isCliffBlocked)
           ? Colors.red
