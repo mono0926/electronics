@@ -33,19 +33,27 @@ void main() {
 
     test('matches keywords and extracts clean trailingText', () {
       final hit1 = WakeWordMatcher.match(
-        'ミイチャン、こっち来て！',
+        'ミミチャン、こっち来て！',
         CharacterProfile.cat.wakeWords,
       );
       expect(hit1, isNotNull);
-      expect(hit1!.keyword, 'みぃちゃん');
+      expect(hit1!.keyword, 'みみちゃん');
       expect(hit1.trailingText, 'こっち来て');
 
       final hit2 = WakeWordMatcher.match(
-        'みぃちゃん',
+        'みみちゃん',
         CharacterProfile.cat.wakeWords,
       );
       expect(hit2, isNotNull);
       expect(hit2!.trailingText, isEmpty);
+
+      final hitKanji = WakeWordMatcher.match(
+        '耳ちゃん、おどって',
+        CharacterProfile.cat.wakeWords,
+      );
+      expect(hitKanji, isNotNull);
+      expect(hitKanji!.keyword, '耳ちゃん');
+      expect(hitKanji.trailingText, 'おどって');
 
       final hitDog = WakeWordMatcher.match(
         'ラブさん、こっち来て！',
@@ -67,73 +75,80 @@ void main() {
     test(
       'handles MethodChannel, EventChannel, and MissingPluginException',
       () async {
-      final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      const methodCh = MethodChannel('ai_bot/wake_word');
-      const eventChName = 'ai_bot/wake_word_events';
-      const codec = StandardMethodCodec();
-      final calls = <MethodCall>[];
+        final binding = TestWidgetsFlutterBinding.ensureInitialized();
+        const methodCh = MethodChannel('ai_bot/wake_word');
+        const eventChName = 'ai_bot/wake_word_events';
+        const codec = StandardMethodCodec();
+        final calls = <MethodCall>[];
 
-      binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, (
-        call,
-      ) async {
-        calls.add(call);
-        if (call.method == 'isSupported') {
-          return true;
-        }
-        if (call.method == 'startListening') {
-          return true;
-        }
-        return null;
-      });
-      binding.defaultBinaryMessenger.setMockMessageHandler(eventChName, (
-        msg,
-      ) async {
-        final call = codec.decodeMethodCall(msg);
-        if (call.method == 'listen' || call.method == 'cancel') {
-          return codec.encodeSuccessEnvelope(null);
-        }
-        return null;
-      });
-      addTearDown(() {
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, (
+          call,
+        ) async {
+          calls.add(call);
+          if (call.method == 'isSupported') {
+            return true;
+          }
+          if (call.method == 'startListening') {
+            return true;
+          }
+          return null;
+        });
+        binding.defaultBinaryMessenger.setMockMessageHandler(eventChName, (
+          msg,
+        ) async {
+          final call = codec.decodeMethodCall(msg);
+          if (call.method == 'listen' || call.method == 'cancel') {
+            return codec.encodeSuccessEnvelope(null);
+          }
+          return null;
+        });
+        addTearDown(() {
+          binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            methodCh,
+            null,
+          );
+          binding.defaultBinaryMessenger.setMockMessageHandler(
+            eventChName,
+            null,
+          );
+        });
+
+        final svc = WakeWordService();
+        expect(await svc.isSupported(), isTrue);
+        expect(
+          await svc.startListening(keywords: CharacterProfile.cat.wakeWords),
+          isTrue,
+        );
+        expect(svc.isListening, isTrue);
+
+        final hits = <WakeWordHit>[];
+        final sub = svc.events.listen(hits.add);
+        await Future<void>.delayed(Duration.zero);
+        await binding.defaultBinaryMessenger.handlePlatformMessage(
+          eventChName,
+          codec.encodeSuccessEnvelope({
+            'keyword': 'みみちゃん',
+            'transcript': 'みみちゃん、おどって',
+            'trailingText': 'おどって',
+          }),
+          (_) {},
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(hits.single.keyword, 'みみちゃん');
+        expect(hits.single.trailingText, 'おどって');
+
+        await svc.stopListening();
+        expect(svc.isListening, isFalse);
+        expect(calls.last.method, 'stopListening');
+        await sub.cancel();
+
+        // MissingPluginException 時も安全にフォールバックする
         binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, null);
-        binding.defaultBinaryMessenger.setMockMessageHandler(eventChName, null);
-      });
-
-      final svc = WakeWordService();
-      expect(await svc.isSupported(), isTrue);
-      expect(
-        await svc.startListening(keywords: CharacterProfile.cat.wakeWords),
-        isTrue,
-      );
-      expect(svc.isListening, isTrue);
-
-      final hits = <WakeWordHit>[];
-      final sub = svc.events.listen(hits.add);
-      await Future<void>.delayed(Duration.zero);
-      await binding.defaultBinaryMessenger.handlePlatformMessage(
-        eventChName,
-        codec.encodeSuccessEnvelope({
-          'keyword': 'みぃちゃん',
-          'transcript': 'みぃちゃん、おどって',
-          'trailingText': 'おどって',
-        }),
-        (_) {},
-      );
-      await Future<void>.delayed(Duration.zero);
-      expect(hits.single.keyword, 'みぃちゃん');
-      expect(hits.single.trailingText, 'おどって');
-
-      await svc.stopListening();
-      expect(svc.isListening, isFalse);
-      expect(calls.last.method, 'stopListening');
-      await sub.cancel();
-
-      // MissingPluginException 時も安全にフォールバックする
-      binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, null);
-      expect(await svc.isSupported(), isFalse);
-      expect(await svc.startListening(keywords: ['みぃちゃん']), isFalse);
-      await svc.stopListening();
-    });
+        expect(await svc.isSupported(), isFalse);
+        expect(await svc.startListening(keywords: ['みみちゃん']), isFalse);
+        await svc.stopListening();
+      },
+    );
   });
 
   group('RobotController wake word integration', () {
@@ -219,7 +234,7 @@ void main() {
           isFalse,
         );
 
-        // API キー設定で自動待機開始（既定キャラ=みぃちゃん）
+        // API キー設定で自動待機開始（既定キャラ=みみちゃん）
         await ctrl.updateSettings(
           container
               .read(robotControllerProvider)

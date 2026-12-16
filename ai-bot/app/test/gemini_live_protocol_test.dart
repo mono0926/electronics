@@ -52,12 +52,12 @@ void main() {
                 as List<dynamic>;
         final sysText =
             (sysParts.first as Map<String, dynamic>)['text'] as String;
-        expect(sysText, contains('みぃちゃん'));
+        expect(sysText, contains('みみちゃん'));
         expect(sysText, contains('音声発話ルール'));
         expect(sysText, contains('犬が大好き'));
 
         final expectedByStyle = <FaceStyle, (String voice, String keyword)>{
-          FaceStyle.catRive: ('Leda', 'みぃちゃん'),
+          FaceStyle.catRive: ('Leda', 'みみちゃん'),
           FaceStyle.catIllust: ('Leda', '〜にゃん'),
           FaceStyle.oneesanRive: ('Achernar', 'ここねお姉さん'),
           FaceStyle.oneesanIllust: ('Achernar', 'ここねお姉さん'),

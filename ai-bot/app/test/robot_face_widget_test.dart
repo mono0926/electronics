@@ -285,11 +285,11 @@ void main() {
 
       expect(fakeLive.connectedStyles, [FaceStyle.catRive]);
       expect(fakeLive.capturedResumptionHandles, ['handle_initial']);
-      expect(fakeLive.capturedMemoryBlocks.last, contains('みぃちゃん: こんにちは'));
+      expect(fakeLive.capturedMemoryBlocks.last, contains('みみちゃん: こんにちは'));
 
       // Live 会話中なでなででキャラ別 petLiveCue を送信する
       ctrl.onPetted();
-      expect(fakeLive.sentTexts.last, contains('みぃちゃんらしくゴロゴロ'));
+      expect(fakeLive.sentTexts.last, contains('みみちゃんらしくゴロゴロ'));
 
       // catRive -> catIllust は同一ペルソナのため再接続しない
       await ctrl.updateSettings(

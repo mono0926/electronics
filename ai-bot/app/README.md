@@ -5,7 +5,7 @@
 ## ✨ 主な機能
 
 1. **2.5D 多層 Rive ベクター × 統一トーンイラストの選べる 7 スタイル＆60/120Hz スプリング連動**
-   - **`ねこ (Rive)`（既定 / 「みぃちゃん」）** ＆ **`ねこ (イラスト)`**：クリップ済みギャラクシー虹彩＋逆視差キャッチライト・2.5D 多層パララックス・4段 `BlendState1D` 口パク・しっぽ揺れ・なでなでハートを備えた Rive リグと、2.5D 透視チルト連動 4 枚表情差分イラストを比較できます（声: **`Leda`** / 甘えん坊な子猫口調 `〜にゃん`）。
+   - **`ねこ (Rive)`（既定 / 「みみちゃん」）** ＆ **`ねこ (イラスト)`**：クリップ済みギャラクシー虹彩＋逆視差キャッチライト・2.5D 多層パララックス・4段 `BlendState1D` 口パク・しっぽ揺れ・なでなでハートを備えた Rive リグと、2.5D 透視チルト連動 4 枚表情差分イラストを比較できます（声: **`Leda`** / 甘えん坊な子猫口調 `〜にゃん`）。
    - **`お姉さん (Rive)`** ＆ **`お姉さん (イラスト)`（「ここねお姉さん」）**：揺れるサイドロック・リボン・ローズアンバー宝石瞳・4段リップシンクを備えた新規 Rive リグ（`oneesan_face.riv`）とアニメ調 4 表情差分イラストの双方で、優しく滑らかなおしゃべり＆おひるね表現に対応（声: **`Achernar`** / 柔らかく優しいお姉さん口調）。
    - **`犬 (Rive)`** ＆ **`犬 (イラスト)`（「ラブさん」）**：まろ眉・垂れ耳・赤首輪＆鈴・しっぽ振りを備えた Rive リグと、絵本調アニメで統一刷新した 4 表情差分イラストを比較可能（声: **`Puck`** / 明るく元気な子犬口調 `〜だワン！`）。
    - **`顔文字 (Rive)`（「カオモジボット」）**：OLED 真黒背景に感情連動ホログラフィックオーラ＋音声反応左右 EQ バー＋遠近ブラケット 2.5D 追従を備えた `(　´･‿･｀)` フェイス（声: **`Zephyr`** / 透明感のあるゆるふわロボ口調）。
@@ -22,7 +22,7 @@
    - `ios/Runner/CoreHapticsPlugin.swift` が「なでなで（ゴロゴロ / 尻尾 / やさしい鼓動 / シンセ）」「緊急停止（ブルッ）」「ダンス」「おひるね心拍」「笑顔反応」を連続波形で再生し、なでるだけで Live 自動起動（無会話 60 秒で自動省エネ切断）にも対応しています。
    - `ios/Runner/ThermalMonitorPlugin.swift` + [ThermalPolicy](lib/domain/thermal_policy.dart) により、3D プリント筐体内の発熱（`serious` / `critical`）に応じて Vision FPS・SLAM 更新頻度・映像品質を自動スロットルし、`critical` 時はキャラクターらしい休憩セリフとともに単眼省電力へ退避・冷却後自動復帰します。
 4. **Gemini 3.8 Live API 双方向音声会話 ＋ オンデバイス・ウェイクワード待機 ＋ 長期メモリ**
-   - **`WakeWordPlugin.swift`（API コスト ¥0 待機）**: Apple Speech（`SFSpeechRecognizer` + `requiresOnDeviceRecognition = true`）でキャラクター名（「みぃちゃん」「ここね」「ラブさん」「カオモジ」）を完全オンデバイスで聞き取り、呼びかけだけでマイクを排他解放して Gemini Live を自動起動・後続発話文も引き継ぎます（無会話アイドル切断後は自動で待機へ復帰）。
+   - **`WakeWordPlugin.swift`（API コスト ¥0 待機）**: Apple Speech（`SFSpeechRecognizer` + `requiresOnDeviceRecognition = true`）でキャラクター名（「みみちゃん」「ここね」「ラブさん」「カオモジ」）を完全オンデバイスで聞き取り、呼びかけだけでマイクを排他解放して Gemini Live を自動起動・後続発話文も引き継ぎます（無会話アイドル切断後は自動で待機へ復帰）。
    - `ios/Runner/LiveAudioPlugin.swift`（`AVAudioEngine` `.voiceChat`）でハードウェアエコーキャンセル付きの 16kHz マイク送信 / 24kHz 再生を実現。
    - 会話中の大事な情報（名前・好み・約束など）や直近会話のあらすじを端末 Keychain（`flutter_secure_storage`）へ暗号化保存し、次回セッション起動時に自動注入（設定画面から一覧・個別削除・全消去、および保存/忘却時のバナー通知に対応）。`contextWindowCompression` と `sessionResumption`（`GoAway` 時自動引き継ぎ）も備えています。
    - 会話しながら AI が `move_robot` / `turn_angle` / `run_action_sequence` / `set_follow_mode` / `save_memory` / `forget_memory` / `switch_camera_view` / `set_expression` / `do_happy_dance` / `stop_robot` / `start_spatial_exploration` / `stop_spatial_exploration` / `navigate_to_waypoint` / `return_home` / `inspect_detail` の計 **15 ツール** を自律実行します。
