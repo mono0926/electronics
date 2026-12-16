@@ -6,15 +6,15 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
     - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・背面USB-C充電クランプ・底面スキッドの 6 パーツを生成する
       (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_rear_usbc_clamp.step, ai_bot_hardware.step)。
-    - 下部シャーシ (v3.0 理想版):
-      ・前方下向き段差 ToF ホルダ (0x32) を前右斜め外寄り (ang=+53°, r=80mm 接線配置) へ移設し、
+    - 下部シャーシ (v3.1 改良版):
+      ・タイヤ軸の嵌合深化 (+1.2mm): ホイールハウス内壁厚を 4.0mm → 2.8mm（TTモーター M3 ボルト頭座ぐり 1.2mm・残肉 1.6mm・後部シリコンバンド逃げ凹み 1.8mm）へ最適化し、タイヤをより奥深く確実に差し込める化。
+      ・下向き崖 ToF ポケット短辺拡大: 基板短辺ロット差・はんだ膨らみを吸収するためポケット幅を 25.8×12.6mm → 26.2×14.2mm へ拡大。
+      ・水平前後 ToF 上の 90°/270° 上蓋ボス退避: M3 インサートボスの 45° ガセット開始高さを Z=36.4mm → Z=40.4mm へ +4.0mm 引き上げ、既印刷 ai_bot_top.step 互換を保ちつつ挿入・取り出し余裕を拡大。
+      ・(v3.0継承) 前方下向き段差 ToF ホルダ (0x32) を前右斜め外寄り (ang=+53°, r=80mm 接線配置) へ移設し、
         モバイルバッテリー (Anker A1257) を USB ポート＝前方 (+Y) 向きで収めることで全 3 ポート
         (USB-C1 基板電源 / USB-A iPhone 給電 / USB-C2 外部 20W 充電) 前方に 33.5〜35.7mm の障害物ゼロ空間を確保。
-      ・背面パネル左後ろ (ang=231.5°: 電源スイッチ DS-850K のすぐ隣, Z=39.6..53.6mm) に 45° セルフサポートの
-        ユニバーサル外部 USB-C 充電ポートクレードルを内蔵し、上からの M3×10mm×2＋別体クランプ押さえ
-        (ai_bot_rear_usbc_clamp.step) で市販の普通 USB-C オス–メス延長ケーブル (20〜30cm) を確実に固定
-        （上蓋開閉で充電ケーブルが引っ張られず、天板 22×12mm 穴も丸ごと iPhone L 字 Lightning 専用に開放）。
-      ・基板受け棚の出っ張りを 2.4mm へ最適化し、バッテリー着脱のしやすさと棚下クリアランス (+1.3mm) を両立。
+      ・(v3.0継承) 背面パネル左後ろ (ang=231.5°: Z=39.6..53.6mm) に 45° セルフサポートの外部 USB-C 充電ポートクレードルを内蔵し、
+        別体クランプ (ai_bot_rear_usbc_clamp.step) ＋ M3×10mm×2 で延長ケーブルを固定。基板受け棚せり出し量は 2.4mm。
     - iPhone 12 Pro クレードルは実測 (147.0×72.4×8.3mm 保護ガラス貼付) 準拠のドロップイン式（一体上フックを撤去し、
       横幅 148.0mm 維持・厚み内寸 9.4mm・左右エンドストッパー＋前面 L 字ガイド [高さ 26mm: 背面3眼+LiDARバンプ
       Z>=36.6・L字Lightning Z≈30..45・OLED表示領域を完全回避]・背面ソフト板バネ・下辺マナー/音量ボタン逃げ溝 1.6mm）。
@@ -61,17 +61,17 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
     [Bambu PETG HF / 20% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 印刷時間 約5時間39分（開始準備込 / 純造形 約5時間32分）、フィラメント使用量 227.66g（73.95m / 290層 / サポートなし・警告ゼロ）
+    - ai_bot_bottom.step: 印刷時間 約4時間51分（開始準備込 / 純造形 約4時間43分）、フィラメント使用量 209.71g（68.11m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間19分（開始準備込 / 純造形 約2時間12分）、フィラメント使用量 53.11g（17.25m / 382層 / ツリーサポート有効）
     - ai_bot_rear_usbc_clamp.step: 印刷時間 約11分（開始準備込 / 純造形 約4分）、フィラメント使用量 1.19g（0.39m / 19層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.49g（1.13m / 75層 / サポートなし）
-    - 必須5パーツ合計: 印刷時間 約10時間52分（開始準備込 / 純造形 約10時間16分）、フィラメント使用量 375.73g（122.04m）
+    - 必須5パーツ合計: 印刷時間 約10時間3分（開始準備込 / 純造形 約9時間27分）、フィラメント使用量 357.78g（116.20m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 約10時間12分（純造形 約10時間5分）・220.29g / ai_bot_top.step: 約3時間41分・84.69g /
+    - ai_bot_bottom.step: 約9時間1分（純造形 約8時間53分）・202.50g / ai_bot_top.step: 約3時間41分・84.69g /
       ai_bot_cradle.step: 約2時間50分・50.87g (tree(auto)) / ai_bot_rear_usbc_clamp.step: 約11分（純造形 約4分）・1.16g /
-      ai_bot_hardware.step: 約19分・3.25g（必須5パーツ合計 約17時間14分・360.26g）
+      ai_bot_hardware.step: 約19分・3.25g（必須5パーツ合計 約16時間2分・342.47g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -133,7 +133,7 @@ BASE_H = 58.0                # 下部シャーシ高さ (290層: 基板棚上 35
 TOP_H = 4.4                  # 上部カバー板厚 (22層)
 WALL_T = 2.8                 # 外周壁厚 (7ライン)
 FLOOR_T = 3.0                # 底板厚 (15層)
-WHEEL_WALL_T = 4.0           # ホイールハウス内壁厚 (10ライン: M3ボルト頭 1.4mm 座ぐり込)
+WHEEL_WALL_T = 2.8           # ホイールハウス内壁厚 (7ライン: M3ボルト頭 1.2mm 座ぐり込・タイヤ軸嵌合+1.2mm深化)
 RIM_CHAMFER = 1.2            # Z=0外周の45°面取り（象の足防止＋ラグ引っ掛かり防止）
 
 # PETG 嵌合クリアランス＆蓋リップ
@@ -165,10 +165,10 @@ TT_MOUNT_NUB_Y = -11.0       # ギヤボックス側面の位置決め丸ボス�
 TT_MOUNT_NUB_D = 5.4         # 位置決め丸ボス逃げ穴径
 WHEEL_DIA = 65.0
 WHEEL_W = 25.0
-WHEEL_INNER_X = 61.6         # タイヤ外端 65.6+1.5+25=92.1mm < R=94.0mm でバンパー保護維持しつつ内側に22.9mm空間確保
-WHEEL_OUTER_WALL = WHEEL_INNER_X + WHEEL_WALL_T   # 65.6mm
+WHEEL_INNER_X = 61.6         # タイヤ外端 64.4+1.5+25=90.9mm < R=94.0mm でバンパー保護維持＋内側に22.9mm空間確保
+WHEEL_OUTER_WALL = WHEEL_INNER_X + WHEEL_WALL_T   # 64.4mm
 TT_BOLT_COUNTERBORE_D = 6.6  # M3なべねじ(5.5mm)/DIN912(5.5mm)頭逃げ長穴幅
-TT_BOLT_COUNTERBORE_DEPTH = 1.4  # タイヤ側壁からの座ぐり深さ (残肉厚 2.6mm)
+TT_BOLT_COUNTERBORE_DEPTH = 1.2  # タイヤ側壁からの座ぐり深さ (残肉厚 1.6mm = 4ライン)
 WHEEL_WELL_HALF_Y = 36.5     # ホイールハウスY半長 (開口Y長 73.0mm)
 BULKHEAD_T = 2.8             # ホイールハウス前後泥除け隔壁厚
 
@@ -232,11 +232,11 @@ CLIFF_FRONT_X = CLIFF_FRONT_R * math.cos(math.radians(CLIFF_FRONT_ANG_DEG))   # 
 CLIFF_FRONT_Y = CLIFF_FRONT_R * math.sin(math.radians(CLIFF_FRONT_ANG_DEG))   # +63.891mm
 CLIFF_FRONT_ROT_DEG = CLIFF_FRONT_ANG_DEG - 90.0                              # -37.0° (長辺が外周接線方向)
 CLIFF_TOF_Z = 24.0           # センサー受光面高さ（床まで 24.0 + 16.0 = 40.0mm）
-CLIFF_PCB_X = 25.8           # 左右丸耳込み落とし込みポケット X 幅 (25.0mm + 0.8mm余裕)
-CLIFF_PCB_Y = 12.6           # 基板落とし込みポケット Y 幅 (11.8mm + 0.8mm余裕)
+CLIFF_PCB_X = 26.2           # 左右丸耳込み落とし込みポケット X 幅 (25.0mm + 1.2mm余裕)
+CLIFF_PCB_Y = 14.2           # 基板落とし込みポケット Y 幅 (ロット差12〜13mm短辺＋はんだ膨らみ確実収容)
 CLIFF_APERTURE = 16.6        # 底面 Z=0 光学貫通窓 X幅（中央矩形＋はんだ山を完全開放し 25° FoV 錐体も余裕包含）
-CLIFF_SHELF_X = 16.6         # 左右丸耳受け棚間の X 開口幅（片側 4.6mm ずつ丸耳のみを支持）
-CLIFF_WALL_T = 2.0           # ホルダ外壁厚 (0.4mm × 5ライン; 外寸 29.8×16.6mm)
+CLIFF_SHELF_X = 16.6         # 左右丸耳受け棚間の X 開口幅（片側 4.8mm ずつ丸耳のみを支持）
+CLIFF_WALL_T = 2.0           # ホルダ外壁厚 (0.4mm × 5ライン; 外寸 30.2×18.2mm)
 CLIFF_HOLDER_H = 29.0        # ホルダ総高さ（ポケット深さ 5.0mm、上蓋リップ非干渉）
 
 # 背面電源スイッチ (ミヤマ DS-850K-S-ON-K: 公称パネル穴 13.0×19.2mm + PETG収縮余裕 0.4mm)
@@ -370,8 +370,8 @@ def build_bottom_chassis():
                     extrude(amount=(TT_BOLT_COUNTERBORE_DEPTH + 0.4) / 2.0, both=True, mode=Mode.SUBTRACT)
 
                 # 後部モーター缶の黄色バンド掛けフック＋透明シリコンバンド (実測幅22.1mm → 外側突出約1.7mm) 逃げ凹み
-                # M3固定穴 (Y=-20.6mm) より後ろの Y=-25.5..-40.5mm 区間を内面から深さ2.0mm逃がし、上端は45°テーパーで抜く
-                recess_depth = 2.0
+                # M3固定穴 (Y=-20.6mm) より後ろの Y=-25.5..-40.5mm 区間を内面から深さ1.8mm逃がし、上端は45°テーパーで抜く
+                recess_depth = 1.8
                 x_in_face = sx * (WHEEL_INNER_X - 0.4)
                 x_rec_end = sx * (WHEEL_INNER_X + recess_depth)
                 with BuildSketch(Plane(origin=(0, -33.0, 0), x_dir=(1, 0, 0), z_dir=(0, -1, 0))):
@@ -562,7 +562,8 @@ def build_bottom_chassis():
             by = LID_BOLT_R * math.sin(rad)
             if ang in (90.0, 215.0, 270.0, 325.0):
                 z_top_solid = BASE_H
-                z_wall_start = 36.4  # X_local=91.6 (外筒壁肉内) での開始高さ -> 内壁91.2でZ=36.8、内端78.2でZ=49.8
+                # 90°/270° (前後水平ToFスロット真上) は +4.0mm 上げて Z=40.4mm 開始 (r=90.2 で Z=41.8, r=80.7 インサート下残肉 1.7mm)
+                z_wall_start = 40.4 if ang in (90.0, 270.0) else 36.4
                 # 半径方向 (ang) のローカル座標系でボス円柱＋外壁接続リブを一体構築し、単一の厳密45°平面で下部を切除
                 with BuildPart(mode=Mode.PRIVATE) as local_boss:
                     with Locations((LID_BOLT_R, 0.0, 35.0)):

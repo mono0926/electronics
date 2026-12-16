@@ -61,6 +61,7 @@ from ai_bot_chassis import (
     TT_SHAFT_Z,
     WALL_T,
     WHEEL_DIA,
+    WHEEL_INNER_X,
     WHEEL_OUTER_WALL,
     WHEEL_W,
     WHEEL_WELL_HALF_Y,
@@ -202,7 +203,7 @@ class TestAiBotChassis(unittest.TestCase):
             #   2) 前部内側白い副軸/丸ボス突起 (ノギス実測幅 20.4mm, Y=-18..+4mm)
             #   3) 後部左右フック＋透明シリコンバンド (ノギス実測幅 22.1mm: 両側へ各約1.7mm突出, Y=-60..-26mm)
             #   4) 後部外側赤黒リード線引き出し空間 (外側へ+4.5mm, Y=-56..-40mm) & 前端凸タブ (+2.5mm)
-            w_in = WHEEL_OUTER_WALL - 4.0  # WHEEL_INNER_X = 61.6mm
+            w_in = WHEEL_INNER_X  # 61.6mm
             tt_body = Box(
                 18.8, 70.0, 22.4, align=(Align.CENTER, Align.CENTER, Align.CENTER)
             ).translate((sx * (w_in - 18.8 / 2.0 - 0.1), -23.75, TT_SHAFT_Z))
@@ -257,7 +258,7 @@ class TestAiBotChassis(unittest.TestCase):
                     0.01,
                     f"TT motor M3 pan-head collides with wheel (sx={sx}, sz={sz})",
                 )
-                # M3 なべ小ねじ頭 (Ø5.5mm) が貫通穴へ抜け落ちず座ぐり底面 (残肉厚 2.6mm) で確実に受け止められることを検証
+                # M3 なべ小ねじ頭 (Ø5.5mm) が貫通穴へ抜け落ちず座ぐり底面 (残肉厚 1.6mm) で確実に受け止められることを検証
                 seat_probe = Cylinder(
                     radius=5.5 / 2.0,
                     height=1.0,
@@ -308,8 +309,17 @@ class TestAiBotChassis(unittest.TestCase):
                 0.1,
                 f"Horizontal ToF 5-wire rear exit sy={sy} blocked by M3 boss or pocket wall",
             )
+            # 上蓋 90°/270° ボスが水平 ToF 挿入・取り出し上方空間 (Z=32.6..41.4mm) に干渉しないこと
+            horiz_headroom = Box(
+                25.0, 2.2, 8.8, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            ).translate((0.0, slot_cy, 32.6))
+            self.assertLess(
+                _intersect_vol(bottom, horiz_headroom),
+                0.1,
+                f"Horizontal ToF upper insertion headroom sy={sy} blocked by 90/270deg M3 boss",
+            )
 
-        # 4b. 前後下向き VL53L0X 耳付き実物基板モック (25.0×11.8×1.6mm + 中央下向きはんだ山1.5mm) & 25°光学FoV錐体
+        # 4b. 前後下向き VL53L0X 耳付き実物基板モック (25.0×13.4×1.6mm [大きめ短辺ロット+膨らみ想定] + 中央下向きはんだ山1.5mm) & 25°光学FoV錐体
         #     前方 (0x32) は前右斜め外寄り接線配置、後方 (0x33) は (31.0, -70.5)
         cliff_specs = (
             ("front_0x32", CLIFF_FRONT_X, CLIFF_FRONT_Y, CLIFF_FRONT_ROT_DEG),
@@ -318,10 +328,10 @@ class TestAiBotChassis(unittest.TestCase):
         for label, cx, cy, rot_deg in cliff_specs:
             pose = Pos(cx, cy, 0.0) * Rot(Z=rot_deg)
             cliff_pcb = Box(
-                25.0, 11.8, 1.6, align=(Align.CENTER, Align.CENTER, Align.MIN)
+                25.0, 13.4, 1.6, align=(Align.CENTER, Align.CENTER, Align.MIN)
             ).moved(pose * Pos(0.0, 0.0, CLIFF_TOF_Z + 0.1))
             cliff_solder_peaks = Box(
-                15.0, 11.8, 1.5, align=(Align.CENTER, Align.CENTER, Align.MAX)
+                15.0, 13.4, 1.5, align=(Align.CENTER, Align.CENTER, Align.MAX)
             ).moved(pose * Pos(0.0, 0.0, CLIFF_TOF_Z))
             self.assertLess(
                 _intersect_vol(bottom, cliff_pcb),
