@@ -477,12 +477,12 @@ class TestAiBotChassis(unittest.TestCase):
                 f"Front L-guide retention lip missing on sx={sx}",
             )
         oled_active_probe = Box(
-            147.0 - 7.0, 4.0, 65.0, align=(Align.CENTER, Align.MIN, Align.MIN)
-        ).moved(tilt_12pro * Pos(0.0, y_front_ref + 0.1, 15.0))
+            147.0 - 7.0, 4.0, 64.0, align=(Align.CENTER, Align.MIN, Align.MIN)
+        ).moved(tilt_12pro * Pos(0.0, y_front_ref + 0.1, 6.0))
         self.assertLess(
             _intersect_vol(cradle, oled_active_probe),
             0.1,
-            "Front L-guide lip intrudes into iPhone OLED active display area",
+            "Front L-guide lip or lower tray intrudes into iPhone OLED active display / home bar area",
         )
 
         # 背面3眼+LiDARカメラバンプ (X=+38..+71mm, 8.3mmガラス装着時の背面 -3.6mm からさらに -3.2mm 突出)

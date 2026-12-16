@@ -17,7 +17,8 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
         別体クランプ (ai_bot_rear_usbc_clamp.step) ＋ M3×10mm×2 で延長ケーブルを固定。基板受け棚せり出し量は 2.4mm。
     - iPhone 12 Pro クレードルは実測 (147.0×72.4×8.3mm 保護ガラス貼付) 準拠のドロップイン式（一体上フックを撤去し、
       横幅 148.0mm 維持・厚み内寸 9.4mm・左右エンドストッパー＋前面 L 字ガイド [高さ 26mm: 背面3眼+LiDARバンプ
-      Z>=36.6・L字Lightning Z≈30..45・OLED表示領域を完全回避]・背面ソフト板バネ・下辺マナー/音量ボタン逃げ溝 1.6mm）。
+      Z>=36.6・L字Lightning Z≈30..45・OLED表示領域を完全回避]・中央前面リップ撤去＋下受けトレイ前面低背化 Z=5.8mm
+      [iPhone下端+3.8mm=ベゼル幅相当でOLED/ホームバー非干渉]・背面ソフト板バネ・下辺マナー/音量ボタン逃げ溝 1.6mm）。
       任意で横向き印刷の別体やわらかトップクリップ (ai_bot_cradle_clip.step) を背面 M3 ネジ 1 本で高さ調整後付け可能。
     - 下部シャーシは BASE_H=58mm（基板棚上 35.5mm 確保）・TTモーター実物ノギス計測準拠（前部突起込み 20.4mm /
       後部シリコンバンド＋左右フック込み 22.1mm 逃げ凹み＆45°ティアドロップ穴）・丸耳付き実物 GY-VL53L0XV2
@@ -63,15 +64,15 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
     [Bambu PETG HF / 20% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
     - ai_bot_bottom.step: 印刷時間 約4時間51分（開始準備込 / 純造形 約4時間43分）、フィラメント使用量 209.71g（68.11m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
-    - ai_bot_cradle.step: 印刷時間 約2時間19分（開始準備込 / 純造形 約2時間12分）、フィラメント使用量 53.11g（17.25m / 382層 / ツリーサポート有効）
+    - ai_bot_cradle.step: 印刷時間 約2時間13分（開始準備込 / 純造形 約2時間6分）、フィラメント使用量 46.69g（15.17m / 382層 / ツリーサポート有効・警告ゼロ）
     - ai_bot_rear_usbc_clamp.step: 印刷時間 約11分（開始準備込 / 純造形 約4分）、フィラメント使用量 1.19g（0.39m / 19層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.49g（1.13m / 75層 / サポートなし）
-    - 必須5パーツ合計: 印刷時間 約10時間3分（開始準備込 / 純造形 約9時間27分）、フィラメント使用量 357.78g（116.20m）
+    - 必須5パーツ合計: 印刷時間 約9時間57分（開始準備込 / 純造形 約9時間21分）、フィラメント使用量 351.36g（114.12m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
     - ai_bot_bottom.step: 約9時間1分（純造形 約8時間53分）・202.50g / ai_bot_top.step: 約3時間41分・84.69g /
-      ai_bot_cradle.step: 約2時間50分・50.87g (tree(auto)) / ai_bot_rear_usbc_clamp.step: 約11分（純造形 約4分）・1.16g /
-      ai_bot_hardware.step: 約19分・3.25g（必須5パーツ合計 約16時間2分・342.47g）
+      ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約11分（純造形 約4分）・1.16g /
+      ai_bot_hardware.step: 約19分・3.25g（必須5パーツ合計 約15時間46分・336.14g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -200,7 +201,7 @@ CRADLE_END_WALL_H = 26.0     # エンドストッパー＆前面L字ガイド上
 CRADLE_SIDE_LIP_IN = 2.8     # 左右前面L字ガイドの内側回り込み幅 (iPhone左右ベゼル~3.5mm内、画面表示に非干渉)
 CRADLE_TRAY_W = IPHONE_W + 2.0 * CRADLE_END_WALL_T  # 154.4mm (X=-77.2..+77.2mm, 左右エンド壁一体)
 CRADLE_TRAY_BOTTOM_Z = -1.6  # ボタン逃げ溝下も2.0mm(10層)肉厚を確保
-CRADLE_FRONT_LIP_W = 70.0
+CRADLE_TRAY_TOP_Z = 5.8      # 下受けトレイ前面壁上端Z (iPhone下端 Z=2.0mm から +3.8mm = 下辺ベゼル幅相当でOLED/ホームバー非干渉)
 CRADLE_FRONT_LIP_T = 3.6     # 前面保持リップ・左右L字ガイド前壁厚
 CRADLE_BACK_T = 5.2          # 背面支柱厚
 CRADLE_RAIL_H = 74.0         # 背面支柱高さ (iPhone上端 Z=2.0+72.4=74.4mm 付近まで背面をフル支持)
@@ -839,7 +840,6 @@ def build_iphone_cradle():
     clamp_w = CRADLE_CLAMP_W
     tray_w = CRADLE_TRAY_W
     tray_bottom_z = CRADLE_TRAY_BOTTOM_Z
-    front_lip_w = CRADLE_FRONT_LIP_W
     front_lip_t = CRADLE_FRONT_LIP_T
     back_t = CRADLE_BACK_T
     rail_h = CRADLE_RAIL_H
@@ -919,11 +919,12 @@ def build_iphone_cradle():
                 mode=Mode.SUBTRACT,
             )
 
-        # 4. 下受けトレイ (Z = tray_bottom_z..+9.0, Y = y_back_out .. y_front_out)
-        tray_h = 9.0 - tray_bottom_z
+        # 4. 下受けトレイ (Z = tray_bottom_z..CRADLE_TRAY_TOP_Z=5.8, Y = y_back_out .. y_front_out)
+        #    ※ 中央出っ張り (70mm×Z=14) を撤廃し、下辺ベゼル幅相当 (+3.8mm) のみで前倒れを防止
+        tray_h = CRADLE_TRAY_TOP_Z - tray_bottom_z
         tray_cy = (y_back_out + y_front_out) / 2.0
         tray_depth_y = y_front_out - y_back_out
-        with Locations((0.0, tray_cy, (tray_bottom_z + 9.0) / 2.0)):
+        with Locations((0.0, tray_cy, (tray_bottom_z + CRADLE_TRAY_TOP_Z) / 2.0)):
             Box(tray_w, tray_depth_y, tray_h, align=(Align.CENTER, Align.CENTER, Align.CENTER))
 
         # 5. 左右エンドストッパー壁 ＋ 前面 L 字ガイド爪 (Z = tray_bottom_z .. CRADLE_END_WALL_H=26.0mm)
@@ -958,19 +959,7 @@ def build_iphone_cradle():
                 )
             extrude(amount=lip_total_x / 2.0 + 0.2, both=True, mode=Mode.SUBTRACT)
 
-        # 6. 下部前面保持リップ (中央幅 70mm, Z = tray_bottom_z .. 14.0mm + 上端内側 45° 導入面取り)
-        front_lip_top_z = 14.0
-        with Locations((0.0, (y_front_in + y_front_out) / 2.0, (tray_bottom_z + front_lip_top_z) / 2.0)):
-            Box(front_lip_w, front_lip_t, front_lip_top_z - tray_bottom_z, align=(Align.CENTER, Align.CENTER, Align.CENTER))
-        with BuildSketch(Plane.YZ):
-            Polygon(
-                (y_front_in - 0.2, front_lip_top_z - 1.4),
-                (y_front_in + 1.4, front_lip_top_z + 0.2),
-                (y_front_in - 0.2, front_lip_top_z + 0.2),
-            )
-        extrude(amount=front_lip_w / 2.0 + 0.2, both=True, mode=Mode.SUBTRACT)
-
-        # 7. iPhone ドロップイン溝 (幅 IPHONE_W=148.0, 厚み pt=9.4) と下辺ボタン逃げ溝をくり抜き
+        # 6. iPhone ドロップイン溝 (幅 IPHONE_W=148.0, 厚み pt=9.4) と下辺ボタン逃げ溝をくり抜き
         with Locations((0.0, 0.0, 2.0)):
             Box(IPHONE_W, pt, 30.0, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
         with Locations(((x_min + x_max) / 2.0, 0.0, 2.0 - relief_depth)):
