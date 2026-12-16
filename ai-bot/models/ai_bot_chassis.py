@@ -26,7 +26,7 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
     - 座標系（右手系・組立時基準）:
         +X : ロボット右側（画面側から見て左＝ノッチ側）
         -X : ロボット左側（画面側から見て右＝L字Lightning側）
-        +Y : ロボット前面（画面側 / Front VL53L0X / 前部1mm浮きスキッド）
+        +Y : ロボット前面（画面側 / Front VL53L0X / 前部3mm浮きスキッド）
         -Y : ロボット背面（背面超広角カメラ側 / Rear VL53L0X / タミヤ70144キャスター / 電源SW）
         +Z : 上方向
     - 全4パーツを Bambu Lab P2S（256×256mm ビルドプレート）で単一印刷でき、
@@ -66,13 +66,13 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間13分（開始準備込 / 純造形 約2時間6分）、フィラメント使用量 46.69g（15.17m / 382層 / ツリーサポート有効・警告ゼロ）
     - ai_bot_rear_usbc_clamp.step: 印刷時間 約11分（開始準備込 / 純造形 約4分）、フィラメント使用量 1.19g（0.39m / 19層 / サポートなし・警告ゼロ）
-    - ai_bot_hardware.step: 印刷時間 約21分（開始準備込 / 純造形 約14分）、フィラメント使用量 3.49g（1.13m / 75層 / サポートなし）
-    - 必須5パーツ合計: 印刷時間 約9時間57分（開始準備込 / 純造形 約9時間21分）、フィラメント使用量 351.36g（114.12m）
+    - ai_bot_hardware.step: 印刷時間 約19分（開始準備込 / 純造形 約12分）、フィラメント使用量 3.06g（0.99m / 65層 / サポートなし・警告ゼロ）
+    - 必須5パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間19分）、フィラメント使用量 350.93g（113.98m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
     - ai_bot_bottom.step: 約9時間1分（純造形 約8時間53分）・202.50g / ai_bot_top.step: 約3時間41分・84.69g /
       ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約11分（純造形 約4分）・1.16g /
-      ai_bot_hardware.step: 約19分・3.25g（必須5パーツ合計 約15時間46分・336.14g）
+      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間45分・335.79g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -173,7 +173,7 @@ TT_BOLT_COUNTERBORE_DEPTH = 1.2  # タイヤ側壁からの座ぐり深さ (残�
 WHEEL_WELL_HALF_Y = 36.5     # ホイールハウスY半長 (開口Y長 73.0mm)
 BULKHEAD_T = 2.8             # ホイールハウス前後泥除け隔壁厚
 
-# タミヤ ボールキャスター ITEM 70144 (高さ16mm構成 = H2+H3: 正三角形3穴 ノギス実測 R=9.50mm / PCD 19.0mm / 1辺16.45mm) & 前部スキッド (1mm浮かせ)
+# タミヤ ボールキャスター ITEM 70144 (高さ16mm構成 = H2+H3: 正三角形3穴 ノギス実測 R=9.50mm / PCD 19.0mm / 1辺16.45mm) & 前部スキッド (3mm浮かせ)
 CASTER_H = 16.0
 CASTER_DIA = 26.0
 CASTER_OFFSET_Y = -73.0
@@ -185,7 +185,7 @@ SKID_OFFSET_Y = 74.0
 # 接地計算: タイヤ最下端は Z = -(WHEEL_DIA/2 - TT_SHAFT_Z)
 GROUND_DROP = WHEEL_DIA / 2.0 - TT_SHAFT_Z        # 16.0mm
 CASTER_SPACER_H = max(0.0, GROUND_DROP - CASTER_H)
-SKID_H = max(4.0, GROUND_DROP - 1.0)              # 15.0mm (床から1.0mm浮き)
+SKID_H = max(4.0, GROUND_DROP - 3.0)              # 13.0mm (床から3.0mm浮き: たわみ・公差・段差継ぎ目で引きずらない余裕設計)
 
 # iPhone 12 Pro クレードル寸法 (monoさん実測: 147.0 x 72.4 x 8.3 mm [保護ガラス貼付] / 裸厚 7.4mm)
 # landscapeRight固定: 画面側左=ノッチ/+X、下辺=音量/-Z、上辺=サイド/+Z
@@ -1164,9 +1164,9 @@ def build_rear_usbc_clamp():
 
 
 def build_bottom_hardware():
-    """底面パーツ（前部 1mm 浮かせスキッド＋必要時キャスタースペーサー）を生成する。"""
+    """底面パーツ（前部 3mm 浮かせスキッド＋必要時キャスタースペーサー）を生成する。"""
     dome_r = 4.0
-    body_h = max(1.0, SKID_H - dome_r)  # 11.0mm
+    body_h = max(1.0, SKID_H - dome_r)  # 9.0mm
 
     with BuildPart() as part:
         # フランジ＋スキッド柱
@@ -1176,7 +1176,7 @@ def build_bottom_hardware():
         bottom_edges = part.edges().filter_by(lambda e: abs(e.center().Z) < 0.01)
         chamfer(bottom_edges, length=0.8)
 
-        # 滑らかな丸型カプセル先端 (最頂部 Z = body_h + dome_r = SKID_H = 15.0mm)
+        # 滑らかな丸型カプセル先端 (最頂部 Z = body_h + dome_r = SKID_H = 13.0mm)
         with Locations((0, 0, body_h)):
             Cylinder(
                 radius=dome_r,

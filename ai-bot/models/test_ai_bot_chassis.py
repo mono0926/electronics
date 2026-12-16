@@ -95,7 +95,7 @@ class TestAiBotChassis(unittest.TestCase):
     def test_01_ground_coplanarity_math(self) -> None:
         self.assertAlmostEqual(GROUND_DROP, 16.0, places=5)
         self.assertGreaterEqual(GROUND_DROP, CASTER_H)
-        self.assertAlmostEqual(SKID_H, GROUND_DROP - 1.0, places=5)
+        self.assertAlmostEqual(SKID_H, GROUND_DROP - 3.0, places=5)
 
     def test_02_parts_valid_watertight_and_on_z0(self) -> None:
         for name, part in self.parts.items():
