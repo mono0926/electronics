@@ -13,6 +13,9 @@
 | [`test_ai_bot_chassis.py`](test_ai_bot_chassis.py) | 多様体性・接地幾何・バッテリー3ポート/基板/タイヤ/背面USB-C/iPhone 無干渉・STEP 出力の自動検証テスト |
 | [`ai_bot_accessories.py`](ai_bot_accessories.py) | 運用快適化オプションパーツ（既印刷 v2.5 向け天板 USB-C 充電マウント・任意 M3 手回しつまみ）の設計スクリプト |
 | [`test_ai_bot_accessories.py`](test_ai_bot_accessories.py) | オプションパーツと天板/シャーシ嵌合・底突きゼロの自動検証テスト |
+| [`ai_bot_fit_test.py`](ai_bot_fit_test.py) | **ハメ合い検証用 最小限テストピース 4 種生成スクリプト**：`build_bottom_chassis()` と定数を直接 `import` して実 B-Rep から切り出すため本体との寸法乖離ゼロ |
+| [`test_ai_bot_fit_test.py`](test_ai_bot_fit_test.py) | 4 種のテストピース単一ソリッド・Z=0・本体 B-Rep との差分体積ゼロ (`<0.05mm³`) 自動検証テスト |
+| [`fit_tests/`](fit_tests) | 最小試刷用テストピース 4 種の STEP 出力（ホイール軸・下向き崖 ToF・水平前 ToF＋上ボス・背面 SW＋USB-C クレードル。各 `7.3〜17.3g` / サポート不要） |
 | [`history.md`](history.md) | 設計改訂履歴と改善経緯 |
 | [`ai_bot_bottom.step`](ai_bot_bottom.step) | **下部シャーシ (v3.1 改良版)**：直径 188mm 丸型バンパー・高さ `58.0mm`（基板棚上 `35.5mm` 縦クリアランス確保）・オープントップ型ホイールハウス＆前後泥除け隔壁（**内壁 `2.8mm` 化でタイヤ軸嵌合 `+1.2mm` 深化・`1.2mm` 座ぐり**）・**`Z=0` 完全フラット（サポート不要・Bambu Studio 警告ゼロ）**・**前方 3 ポート完全開放バッテリー保持ポスト (`Anker A1257` USBポート＝前方 `+Y` 向き・`33.5〜35.7mm` 余裕)**・95×72mm 基板 真45°面取り棚 (`2.4mm` せり出し最適化)・**背面パネル内蔵 USB-C 外部充電クレードル (`ang=231.5°` 電源SWすぐ隣・45°ガセット＋縦 M3 インサート×2・蓋開閉時ケーブル非牽引)**・TTモーター実測準拠（前部突起 `20.4mm` / 後部シリコンバンド＆左右フック `22.1mm` 逃げ凹み `1.8mm` / `4.8×3.4mm` M3長穴＆タイヤ側 `1.2mm` 座ぐり）・**丸耳付き実物 `GY-VL53L0XV2` (`25.0×11.8mm`) 対応の水平前後カードスロット＆45°ペンタゴン窓（上蓋 90°/270° ボス `+4.0mm` 退避済）**・**玄関段差防止・下向き `VL53L0X` 耳受けホルダ＆45°覗き窓×2（ポケット `26.2×14.2mm` 拡大済・前 `0x32`: 前右斜め外寄り接線配置 `(+48.1, +63.9)` / 後 `0x33`: `(+31.0, -70.5)`）**・背面SW穴 (`13.4×19.6mm`)・タミヤ70144 高さ16mm (`H2+H3`) 用 正三角形3穴 (`PCD 19.0mm` / 1辺 `16.45mm`)・45°上部ガセット付き M3インサートボス×6 |
 | [`ai_bot_top.step`](ai_bot_top.step) | **上部カバー**：**天面を `Z=0` へ事前反転済み（PEI密着・サポート不要・警告ゼロ）**・45° セルフサポート M3 座ぐり×6・PETG クリアランス (`0.35mm`) 付き干渉逃がし嵌合リップ・クレードル固定穴×4・L字 Lightning 専用長穴・放熱スリット×5 |
@@ -86,6 +89,10 @@ PYTHONPATH=ai-bot/models conda run -n cq-conda-env python -m unittest ai-bot/mod
 | 【任意】[`ai_bot_cradle_clip.step`](ai_bot_cradle_clip.step) | **約 21分** / **2.11 g** (`0.69 m`) | **約 19分** / **2.06 g** | 80 | **なし**（100%充填・警告ゼロ） |
 | 【旧 v2.5 向け】[`ai_bot_usb_charge_mount.step`](ai_bot_usb_charge_mount.step) | **約 30分** / **5.40 g** (`1.75 m`) | **約 30分** / **5.27 g** | 110 | **なし**（100%充填・警告ゼロ） |
 | 【任意】[`ai_bot_lid_thumbscrew_knobs.step`](ai_bot_lid_thumbscrew_knobs.step) | **約 24分** / **4.27 g** (`1.39 m`) | **約 24分** / **4.17 g** | 32 | **なし**（100%充填・警告ゼロ） |
+| 【試刷】[`ai_bot_fit_wheel_mount.step`](fit_tests/ai_bot_fit_wheel_mount.step) | **約 41分** / **8.97 g** (`2.91 m`) | — | 158 | **なし**（警告ゼロ） |
+| 【試刷】[`ai_bot_fit_cliff_tof.step`](fit_tests/ai_bot_fit_cliff_tof.step) | **約 34分** / **7.30 g** (`2.37 m`) | — | 153 | **なし**（警告ゼロ） |
+| 【試刷】[`ai_bot_fit_horiz_tof.step`](fit_tests/ai_bot_fit_horiz_tof.step) | **約 1時間1分** / **9.61 g** (`3.12 m`) | — | 290 | **なし**（警告ゼロ） |
+| 【試刷】[`ai_bot_fit_switch_usbc.step`](fit_tests/ai_bot_fit_switch_usbc.step) | **約 1時間7分** / **17.30 g** (`5.62 m`) | — | 290 | **なし**（警告ゼロ） |
 
 > 💡 **完成時外形寸法**: 直径 `188.0mm` × 全高 **約 `154.8mm`**（タイヤ落差 `16.0` ＋ 下部 `58.0` ＋ 上蓋 `4.4` ＋ クレードル `76.4mm`）。TT モーター固定時は **タイヤ側から `M3×25` なべ小ねじ頭を `1.2mm` 座ぐりへ収め、内側からナット留め** するとタイヤ内面と完全非干渉になります。
 

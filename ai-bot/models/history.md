@@ -7,6 +7,16 @@
 
 ## 履歴
 
+### v3.1.1 (2026-12-16)
+- **本体 B-Rep 直切り出しの最小フィッティングテストパーツ 4 種を追加 (`ai_bot_fit_test.py` / `test_ai_bot_fit_test.py` / `fit_tests/*.step`)**:
+  - 寸法・形状の乖離をゼロにするため、コードのコピペを一切行わず `ai_bot_chassis.py` の `build_bottom_chassis()` と定数を直接 `import` し、実 B-Rep ソリッドからブーリアン交差 (`&`) で最小限の領域を切り出す方式を採用。
+  - 生成ピース 4 種（全パーツ `Z=0` フラット・XY 原点合わせ・サポート不要）：
+    1. `ai_bot_fit_wheel_mount.step`（TTモーター・`1.2mm` 座ぐり・`2.8mm` 内壁＆タイヤ嵌合 / PETG HF 約 41分・`8.97g`・158層）
+    2. `ai_bot_fit_cliff_tof.step`（下向き崖 ToF `26.2×14.2mm` ポケット・丸耳棚・光学窓 / PETG HF 約 34分・`7.30g`・153層）
+    3. `ai_bot_fit_horiz_tof.step`（水平前 ToF スロット＆45°ペンタゴン窓＋90°M3 ボス `+4.0mm` 退避 / PETG HF 約 1時間1分・`9.61g`・290層）
+    4. `ai_bot_fit_switch_usbc.step`（背面電源 SW 穴＋背面 USB-C 充電クレードル嵌合 / PETG HF 約 1時間7分・`17.30g`・290層）
+  - `test_ai_bot_fit_test.py` で単一ソリッド・Z=0 接地・元座標戻し時 `piece - bottom < 0.05mm³`（乖離ゼロ）を検証し、全 13 テスト PASS。Bambu Studio `02.09.02.65` 実スライスでも 4 パーツすべて `warnings=[]` 警告ゼロを確認。
+
 ### v3.1.0 (2026-12-16)
 - **仮組み実機フィードバックに伴う下部シャーシ即時改善 3 点 (`ai_bot_bottom.step`)**:
   1. **タイヤ軸嵌合 `+1.2mm` 深化 (`WHEEL_WALL_T = 4.0mm → 2.8mm`)**: ホイールハウス内壁を 7 ライン厚 (`2.8mm`) へ最適化し、`TT_BOLT_COUNTERBORE_DEPTH = 1.2mm`（残肉 `1.6mm`）・後部シリコンバンド逃げ凹み `1.8mm`（残肉 `1.0mm`）とすることで、なべ頭非干渉を保ったままタイヤをより奥深く確実に差し込めるよう改良（加えて TT モーター軸先端のネジ穴に `M2.5〜M2.6×8mm` タッピングビス＋ワッシャーでの軸止めも併用可）。
