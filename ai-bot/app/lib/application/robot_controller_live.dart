@@ -299,7 +299,9 @@ extension RobotControllerLive on RobotController {
         aiTranscript: '',
       );
 
-      final ok = await _live.connect(
+      // WebSocket ハンドシェイクと VoiceProcessingIO オーディオエンジン初期化を並列実行し、
+      // 会話開始時の立ち上がり待ち時間を短縮する
+      final connectFuture = _live.connect(
         apiKey: _ui.settings.apiKey,
         ephemeralToken: _ui.settings.ephemeralToken,
         modelName: _ui.settings.modelName,
@@ -309,39 +311,44 @@ extension RobotControllerLive on RobotController {
         resumptionHandle: resumptionHandle,
         faceStyle: targetStyle,
       );
+      Object? audioError;
+      final audioFuture = _audio.startCapture().catchError((Object err) {
+        audioError = err;
+        return false;
+      });
+
+      final ok = await connectFuture;
+      final audioOk = await audioFuture;
       if (!_ref.mounted ||
           !ok ||
+          !audioOk ||
+          audioError != null ||
           myEpoch != _liveSessionEpoch ||
           !_wantsLiveSession ||
           !_live.isConnected) {
         await _stopLiveMediaStreams();
         if (_live.isConnected &&
-            (!_wantsLiveSession ||
+            (!ok ||
+                !audioOk ||
+                audioError != null ||
+                !_wantsLiveSession ||
                 !_ref.mounted ||
                 myEpoch != _liveSessionEpoch)) {
           await _live.disconnect();
         }
-        if (!ok) {
+        if (!ok || !audioOk || audioError != null) {
           _wantsLiveSession = false;
+          if (ok && (audioError != null || !audioOk) && _ref.mounted) {
+            _liveConnectionHadError = true;
+            _ui = _ui.copyWith(
+              statusBanner: 'マイク/音声エンジンの初期化に失敗しました（再試行してください）',
+            );
+          }
         }
         return false;
       }
 
       _connectedLivePersona = targetStyle.persona;
-      await _audio.startCapture();
-      if (!_ref.mounted ||
-          myEpoch != _liveSessionEpoch ||
-          !_wantsLiveSession ||
-          !_live.isConnected) {
-        await _stopLiveMediaStreams();
-        if (_live.isConnected &&
-            (!_wantsLiveSession ||
-                !_ref.mounted ||
-                myEpoch != _liveSessionEpoch)) {
-          await _live.disconnect();
-        }
-        return false;
-      }
 
       await _micSub?.cancel();
       _micSub = _audio.micStream.listen((pcmBytes) {

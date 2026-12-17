@@ -424,18 +424,20 @@ class RobotController() extends Notifier<RobotUiState> {
     );
 
     if (!kIsWeb) {
-      final spatialSupported = await _spatial.isSupported();
-      if (!ref.mounted) {
-        return;
-      }
-      state = state.copyWith(
-        spatial: state.spatial.copyWith(isSupported: spatialSupported),
-      );
-      await _startCameraIfPermitted(loadedSettings);
-      if (!ref.mounted) {
-        return;
-      }
-      await _syncWakeWordListening();
+      // 音声ウェイクワード待機は重い DualCam 起動を待たず並列で即立ち上げ、起動直後から音声応答可能にする
+      await Future.wait([
+        _syncWakeWordListening(),
+        () async {
+          final spatialSupported = await _spatial.isSupported();
+          if (!ref.mounted) {
+            return;
+          }
+          state = state.copyWith(
+            spatial: state.spatial.copyWith(isSupported: spatialSupported),
+          );
+          await _startCameraIfPermitted(loadedSettings);
+        }(),
+      ]);
     }
   }
 

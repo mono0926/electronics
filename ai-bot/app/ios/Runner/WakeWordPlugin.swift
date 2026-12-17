@@ -4,7 +4,20 @@ import Speech
 import UIKit
 
 @objc final class WakeWordPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
-  private var eventSink: FlutterEventSink?
+  private let sinkLock = NSLock()
+  private var _eventSink: FlutterEventSink?
+  private var eventSink: FlutterEventSink? {
+    get {
+      sinkLock.lock()
+      defer { sinkLock.unlock() }
+      return _eventSink
+    }
+    set {
+      sinkLock.lock()
+      _eventSink = newValue
+      sinkLock.unlock()
+    }
+  }
   private let queue = DispatchQueue(label: "ai_bot.wake_word")
 
   private var audioEngine: AVAudioEngine?
@@ -15,6 +28,7 @@ import UIKit
   private var restartWorkItem: DispatchWorkItem?
 
   private var isListening = false
+  private var sessionActive = false
   private var listeningEpoch: UInt64 = 0
   private var currentKeywords: [String] = []
   private var currentLocaleId = "ja-JP"
@@ -223,6 +237,7 @@ import UIKit
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
       try session.setActive(true, options: [])
+      sessionActive = true
 
       let request = SFSpeechAudioBufferRecognitionRequest()
       request.requiresOnDeviceRecognition = true
@@ -259,7 +274,9 @@ import UIKit
           if let res {
             let rawText = res.bestTranscription.formattedString
             if let hit = Self.matchKeyword(transcript: rawText, keywords: self.currentKeywords) {
-              self.stopInternal(deactivateSession: true)
+              // 直後に LiveAudioPlugin が AVAudioSession を引き継ぐため、不要な setActive(false) 往復を省く
+              self.stopInternal(deactivateSession: false)
+              self.sessionActive = false
               let payload: [String: String] = [
                 "keyword": hit.keyword,
                 "transcript": rawText,
@@ -342,10 +359,11 @@ import UIKit
     recognitionRequest = nil
 
     if let engine = audioEngine {
-      engine.inputNode.removeTap(onBus: 0)
       if engine.isRunning {
         engine.stop()
       }
+      engine.inputNode.removeTap(onBus: 0)
+      engine.reset()
       audioEngine = nil
     }
   }
@@ -354,7 +372,8 @@ import UIKit
     listeningEpoch &+= 1
     isListening = false
     cancelRecognitionTaskOnly()
-    if deactivateSession {
+    if deactivateSession && sessionActive {
+      sessionActive = false
       try? AVAudioSession.sharedInstance().setActive(
         false,
         options: [.notifyOthersOnDeactivation]

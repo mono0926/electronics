@@ -27,71 +27,73 @@ private final class TapAudioConverter {
   }
 
   func convertToPcm16k(_ buffer: AVAudioPCMBuffer) -> Data? {
-    guard isActive, buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return nil }
+    return autoreleasepool {
+      guard isActive, buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return nil }
 
-    let sourceBuffer: AVAudioPCMBuffer
-    if buffer.format.channelCount > 1,
-      let srcFloat = buffer.floatChannelData?[0]
-    {
-      if monoFormat == nil || monoFormat?.sampleRate != buffer.format.sampleRate {
-        monoFormat = AVAudioFormat(
-          commonFormat: .pcmFormatFloat32,
-          sampleRate: buffer.format.sampleRate,
-          channels: 1,
-          interleaved: false
-        )
-      }
-      if let monoFmt = monoFormat,
-        let monoBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: buffer.frameLength),
-        let dstFloat = monoBuf.floatChannelData?[0]
+      let sourceBuffer: AVAudioPCMBuffer
+      if buffer.format.channelCount > 1,
+        let srcFloat = buffer.floatChannelData?[0]
       {
-        let frames = Int(buffer.frameLength)
-        monoBuf.frameLength = buffer.frameLength
-        if buffer.format.isInterleaved {
-          let stride = Int(buffer.format.channelCount)
-          for i in 0..<frames {
-            dstFloat[i] = srcFloat[i * stride]
-          }
-        } else {
-          memcpy(dstFloat, srcFloat, frames * MemoryLayout<Float>.size)
+        if monoFormat == nil || monoFormat?.sampleRate != buffer.format.sampleRate {
+          monoFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: buffer.format.sampleRate,
+            channels: 1,
+            interleaved: false
+          )
         }
-        sourceBuffer = monoBuf
+        if let monoFmt = monoFormat,
+          let monoBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: buffer.frameLength),
+          let dstFloat = monoBuf.floatChannelData?[0]
+        {
+          let frames = Int(buffer.frameLength)
+          monoBuf.frameLength = buffer.frameLength
+          if buffer.format.isInterleaved {
+            let stride = Int(buffer.format.channelCount)
+            for i in 0..<frames {
+              dstFloat[i] = srcFloat[i * stride]
+            }
+          } else {
+            memcpy(dstFloat, srcFloat, frames * MemoryLayout<Float>.size)
+          }
+          sourceBuffer = monoBuf
+        } else {
+          sourceBuffer = buffer
+        }
       } else {
         sourceBuffer = buffer
       }
-    } else {
-      sourceBuffer = buffer
-    }
 
-    if converter == nil || converterInputFormat != sourceBuffer.format {
-      converter = AVAudioConverter(from: sourceBuffer.format, to: outputFormat)
-      converterInputFormat = sourceBuffer.format
-    }
-    guard let conv = converter else { return nil }
-
-    let ratio = outputFormat.sampleRate / sourceBuffer.format.sampleRate
-    let outFrameCapacity = AVAudioFrameCount(ceil(Double(sourceBuffer.frameLength) * ratio)) + 64
-    guard let outBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outFrameCapacity)
-    else { return nil }
-
-    var inputProvided = false
-    var convError: NSError?
-    conv.convert(to: outBuffer, error: &convError) { _, outStatus in
-      if inputProvided {
-        outStatus.pointee = .noDataNow
-        return nil
+      if converter == nil || converterInputFormat != sourceBuffer.format {
+        converter = AVAudioConverter(from: sourceBuffer.format, to: outputFormat)
+        converterInputFormat = sourceBuffer.format
       }
-      inputProvided = true
-      outStatus.pointee = .haveData
-      return sourceBuffer
+      guard let conv = converter else { return nil }
+
+      let ratio = outputFormat.sampleRate / sourceBuffer.format.sampleRate
+      let outFrameCapacity = AVAudioFrameCount(ceil(Double(sourceBuffer.frameLength) * ratio)) + 64
+      guard let outBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outFrameCapacity)
+      else { return nil }
+
+      var inputProvided = false
+      var convError: NSError?
+      conv.convert(to: outBuffer, error: &convError) { _, outStatus in
+        if inputProvided {
+          outStatus.pointee = .noDataNow
+          return nil
+        }
+        inputProvided = true
+        outStatus.pointee = .haveData
+        return sourceBuffer
+      }
+
+      guard isActive, convError == nil, outBuffer.frameLength > 0,
+        let channelData = outBuffer.int16ChannelData
+      else { return nil }
+
+      let byteCount = Int(outBuffer.frameLength) * MemoryLayout<Int16>.size
+      return Data(bytes: channelData[0], count: byteCount)
     }
-
-    guard isActive, convError == nil, outBuffer.frameLength > 0,
-      let channelData = outBuffer.int16ChannelData
-    else { return nil }
-
-    let byteCount = Int(outBuffer.frameLength) * MemoryLayout<Int16>.size
-    return Data(bytes: channelData[0], count: byteCount)
   }
 }
 
@@ -214,6 +216,10 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private let outputLevelHandler = OutputLevelStreamHandler()
   private var configChangeObserver: NSObjectProtocol?
   private var sessionObservers: [NSObjectProtocol] = []
+  private var restartWorkItem: DispatchWorkItem?
+  private var isConfiguringSession = false
+  private var consecutiveRestartFailures = 0
+  private let maxConsecutiveRestartFailures = 4
 
   private let captureStateLock = NSLock()
   private var _isCapturing = false
@@ -230,7 +236,20 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
-  private var eventSink: FlutterEventSink?
+  private let sinkLock = NSLock()
+  private var _eventSink: FlutterEventSink?
+  private var eventSink: FlutterEventSink? {
+    get {
+      sinkLock.lock()
+      defer { sinkLock.unlock() }
+      return _eventSink
+    }
+    set {
+      sinkLock.lock()
+      _eventSink = newValue
+      sinkLock.unlock()
+    }
+  }
 
   override init() {
     super.init()
@@ -242,21 +261,21 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         queue: nil
       ) { [weak self] note in
         guard let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-          let type = AVAudioSession.InterruptionType(rawValue: typeValue),
-          type == .ended
+          let type = AVAudioSession.InterruptionType(rawValue: typeValue)
         else { return }
         self?.audioQueue.async {
-          guard let self = self, self.isCapturing, self.audioEngine?.isRunning != true else {
-            return
-          }
-          self.teardownEngineLocked()
-          do {
-            try self.ensureEngineStarted()
-          } catch {
-            NSLog(
-              "[LiveAudioPlugin] Failed to restart after interruption: %@",
-              error.localizedDescription
-            )
+          guard let self = self, self.isCapturing else { return }
+          switch type {
+          case .began:
+            self.restartWorkItem?.cancel()
+            self.restartWorkItem = nil
+            self.teardownEngineLocked()
+          case .ended:
+            guard !self.isConfiguringSession else { return }
+            self.consecutiveRestartFailures = 0
+            self.scheduleEngineRestartLocked(delaySec: 0.35, reason: "interruption_ended")
+          @unknown default:
+            break
           }
         }
       }
@@ -266,20 +285,22 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         forName: AVAudioSession.routeChangeNotification,
         object: AVAudioSession.sharedInstance(),
         queue: nil
-      ) { [weak self] _ in
+      ) { [weak self] note in
+        guard let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+          let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
+        else { return }
+        // 自前の setCategory / VoiceProcessing 有効化で発火する .categoryChange / .override 等は無視し、
+        // 無限再構築ストームを防ぐ（物理デバイス着脱・スリープ復帰のみ再起動対象にする）
+        guard reason == .newDeviceAvailable
+          || reason == .oldDeviceUnavailable
+          || reason == .wakeFromSleep
+        else { return }
         self?.audioQueue.async {
-          guard let self = self, self.isCapturing, self.audioEngine?.isRunning != true else {
-            return
-          }
-          self.teardownEngineLocked()
-          do {
-            try self.ensureEngineStarted()
-          } catch {
-            NSLog(
-              "[LiveAudioPlugin] Failed to restart after route change: %@",
-              error.localizedDescription
-            )
-          }
+          guard let self = self,
+            self.isCapturing,
+            !self.isConfiguringSession
+          else { return }
+          self.scheduleEngineRestartLocked(delaySec: 0.30, reason: "route_change(\(reason.rawValue))")
         }
       }
     )
@@ -349,7 +370,38 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
+  private func scheduleEngineRestartLocked(delaySec: Double, reason: String) {
+    restartWorkItem?.cancel()
+    guard isCapturing, !isConfiguringSession else { return }
+    guard consecutiveRestartFailures < maxConsecutiveRestartFailures else {
+      NSLog("[LiveAudioPlugin] Restart limit reached (%@); waiting for explicit startCapture", reason)
+      return
+    }
+    let item = DispatchWorkItem { [weak self] in
+      guard let self = self else { return }
+      self.restartWorkItem = nil
+      guard self.isCapturing, !self.isConfiguringSession else { return }
+      self.teardownEngineLocked()
+      do {
+        try self.ensureEngineStarted()
+        self.consecutiveRestartFailures = 0
+      } catch {
+        self.consecutiveRestartFailures += 1
+        NSLog(
+          "[LiveAudioPlugin] Failed to restart (%@ #%d): %@",
+          reason,
+          self.consecutiveRestartFailures,
+          error.localizedDescription
+        )
+      }
+    }
+    restartWorkItem = item
+    audioQueue.asyncAfter(deadline: .now() + delaySec, execute: item)
+  }
+
   private func teardownEngineLocked() {
+    restartWorkItem?.cancel()
+    restartWorkItem = nil
     if let obs = configChangeObserver {
       NotificationCenter.default.removeObserver(obs)
       configChangeObserver = nil
@@ -358,11 +410,19 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     activeTapConverter = nil
     activeLevelMonitor?.invalidate()
     activeLevelMonitor = nil
-    playerNode?.removeTap(onBus: 0)
-    playerNode?.stop()
+    // 先にエンジンとプレイヤーを完全停止してから removeTap することで、
+    // リアルタイム音声スレッドとの破棄競合（メモリ破壊・NSException）を防止する
     if let engine = audioEngine {
+      playerNode?.stop()
+      if engine.isRunning {
+        engine.stop()
+      }
+      playerNode?.removeTap(onBus: 0)
       engine.inputNode.removeTap(onBus: 0)
-      engine.stop()
+      engine.reset()
+    } else {
+      playerNode?.stop()
+      playerNode?.removeTap(onBus: 0)
     }
     audioEngine = nil
     playerNode = nil
@@ -375,6 +435,8 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       return
     }
     teardownEngineLocked()
+    isConfiguringSession = true
+    defer { isConfiguringSession = false }
 
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(
@@ -459,6 +521,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       playFormat = playbackFmt
       activeTapConverter = tapConverter
       activeLevelMonitor = levelMonitor
+      consecutiveRestartFailures = 0
 
       configChangeObserver = NotificationCenter.default.addObserver(
         forName: .AVAudioEngineConfigurationChange,
@@ -469,31 +532,28 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           guard let self = self,
             let observedEngine = engine,
             self.audioEngine === observedEngine,
-            self.isCapturing
+            self.isCapturing,
+            !self.isConfiguringSession
           else { return }
           if !observedEngine.isRunning {
-            self.teardownEngineLocked()
-            do {
-              try self.ensureEngineStarted()
-            } catch {
-              NSLog(
-                "[LiveAudioPlugin] Failed to restart after config change: %@",
-                error.localizedDescription
-              )
-            }
+            self.scheduleEngineRestartLocked(delaySec: 0.30, reason: "config_change")
           }
         }
       }
     } catch {
       tapConverter.invalidate()
       levelMonitor.invalidate()
+      createdPlayer?.stop()
+      if engine.isRunning {
+        engine.stop()
+      }
       if playerTapInstalled {
         createdPlayer?.removeTap(onBus: 0)
       }
       if tapInstalled {
         engine.inputNode.removeTap(onBus: 0)
       }
-      engine.stop()
+      engine.reset()
       teardownEngineLocked()
       throw error
     }
@@ -554,28 +614,32 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         DispatchQueue.main.async { result(nil) }
         return
       }
-      let sampleCount = data.count / MemoryLayout<Int16>.size
-      guard sampleCount > 0,
-        let pcmBuffer = AVAudioPCMBuffer(
-          pcmFormat: fmt,
-          frameCapacity: AVAudioFrameCount(sampleCount)
-        ),
-        let floatData = pcmBuffer.floatChannelData?[0]
-      else {
-        DispatchQueue.main.async { result(nil) }
-        return
-      }
-      pcmBuffer.frameLength = AVAudioFrameCount(sampleCount)
-      data.withUnsafeBytes { rawPtr in
-        guard let int16Ptr = rawPtr.bindMemory(to: Int16.self).baseAddress else { return }
-        for i in 0..<sampleCount {
-          floatData[i] = Float(int16Ptr[i]) / 32768.0
+      autoreleasepool {
+        let sampleCount = data.count / MemoryLayout<Int16>.size
+        guard sampleCount > 0,
+          let pcmBuffer = AVAudioPCMBuffer(
+            pcmFormat: fmt,
+            frameCapacity: AVAudioFrameCount(sampleCount)
+          ),
+          let floatData = pcmBuffer.floatChannelData?[0]
+        else {
+          return
         }
+        pcmBuffer.frameLength = AVAudioFrameCount(sampleCount)
+        data.withUnsafeBytes { rawPtr in
+          for i in 0..<sampleCount {
+            let sample = rawPtr.loadUnaligned(
+              fromByteOffset: i * MemoryLayout<Int16>.size,
+              as: Int16.self
+            )
+            floatData[i] = Float(sample) / 32768.0
+          }
+        }
+        if !player.isPlaying {
+          player.play()
+        }
+        player.scheduleBuffer(pcmBuffer)
       }
-      if !player.isPlaying {
-        player.play()
-      }
-      player.scheduleBuffer(pcmBuffer)
       DispatchQueue.main.async { result(nil) }
     }
   }
