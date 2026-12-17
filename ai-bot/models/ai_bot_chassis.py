@@ -6,9 +6,11 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
     - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・背面USB-C充電クランプ・底面スキッドの 6 パーツを生成する
       (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_rear_usbc_clamp.step, ai_bot_hardware.step)。
-    - 下部シャーシ (v3.1 改良版):
+    - 下部シャーシ (v3.2 改良版):
+      ・ToF レーザー測距センサー (GY-VL53L0XV2 × 4) 全 4 箇所を実測値 (25.1×12.9mm / 2穴ピッチ 20.0mm / 穴径 Ø3.1mm) 準拠の 2 穴 M3 ネジ止め固定へ刷新 (v3.2.0):
+        - 下向き崖 ToF (0x32 / 0x33): 4 面ポケット壁を廃止し、20.0mm ピッチの垂直スタンドオフ (Ø8.2mm × 2・上端 M3 インサート穴 Ø4.6×5mm＋下部逃し 5mm・中央 Ø13.6mm 光学窓) で上から M3×6〜8mm 留め。短辺引っ掛かりを原理的にゼロ化。
+        - 水平前後 ToF (0x30 / 0x31): カードスロットを廃止し、外壁フラット座面 (|Y|=92.4mm) からの M3×8mm ボルト＋内側フラットボス (|Y|=89.0mm)＋内側 M3 ナットで 2 点固定（12mm 幅 45° ペンタゴン窓）。
       ・タイヤ軸の嵌合深化 (+1.2mm): ホイールハウス内壁厚を 4.0mm → 2.8mm（TTモーター M3 ボルト頭座ぐり 1.2mm・残肉 1.6mm・後部シリコンバンド逃げ凹み 1.8mm）へ最適化し、タイヤをより奥深く確実に差し込める化。
-      ・下向き崖 ToF ポケット短辺拡大: 基板短辺ロット差・はんだ膨らみを吸収するためポケット幅を 25.8×12.6mm → 26.2×14.2mm へ拡大。
       ・水平前後 ToF 上の 90°/270° 上蓋ボス退避: M3 インサートボスの 45° ガセット開始高さを Z=36.4mm → Z=40.4mm へ +4.0mm 引き上げ、既印刷 ai_bot_top.step 互換を保ちつつ挿入・取り出し余裕を拡大。
       ・背面 2 極電源スイッチ (uxcell KCD1-104) 穴の放射方向垂直化＆実測準拠 (v3.1.4): 実測（枠 20.8×14.8×t2.1mm / 本体 18.7×12.6×D14.4mm / 爪 22.0mm@段差+3.6mm）に合わせ、従来の World Y 斜め抜き（17.3°傾き）を廃し円筒法線方向 (SW_ANG_DEG=252.5°) へ 13.0×19.1mm の垂直穴を開口。外周壁厚 2.8mm < 爪位置 3.6mm のため内側ざぐり不要でそのままスナップ固定可能。
       ・(v3.0継承) 前方下向き段差 ToF ホルダ (0x32) を前右斜め外寄り (ang=+53°, r=80mm 接線配置) へ移設し、
@@ -63,17 +65,17 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
     [Bambu PETG HF / 20% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 印刷時間 約4時間51分（開始準備込 / 純造形 約4時間43分）、フィラメント使用量 209.70g（68.11m / 290層 / サポートなし・警告ゼロ）
+    - ai_bot_bottom.step: 印刷時間 約4時間41分（開始準備込 / 純造形 約4時間33分）、フィラメント使用量 200.51g（65.13m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間13分（開始準備込 / 純造形 約2時間6分）、フィラメント使用量 46.69g（15.17m / 382層 / ツリーサポート有効・警告ゼロ）
     - ai_bot_rear_usbc_clamp.step: 印刷時間 約11分（開始準備込 / 純造形 約4分）、フィラメント使用量 1.19g（0.39m / 19層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約19分（開始準備込 / 純造形 約12分）、フィラメント使用量 3.06g（0.99m / 65層 / サポートなし・警告ゼロ）
-    - 必須5パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間19分）、フィラメント使用量 350.92g（113.98m）
+    - 必須5パーツ合計: 印刷時間 約9時間45分（開始準備込 / 純造形 約9時間9分）、フィラメント使用量 341.73g（111.00m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 約9時間1分（純造形 約8時間53分）・202.49g / ai_bot_top.step: 約3時間41分・84.69g /
+    - ai_bot_bottom.step: 約8時間36分（純造形 約8時間29分）・193.48g / ai_bot_top.step: 約3時間41分・84.69g /
       ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約11分（純造形 約4分）・1.16g /
-      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間45分・335.78g）
+      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間20分・326.77g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -213,33 +215,37 @@ CRADLE_SPRING_T = 1.6
 CRADLE_SPRING_PROTRUDE = 2.3 # 背面壁 -pt/2 からの前方せり出し量 (自然有効幅 9.4-2.3=7.1mm < 裸7.4mm)
 CRADLE_BUTTON_RELIEF = (6.0, 50.0, 1.6)  # 下辺マナー/音量ボタン帯 (X≈+9..+48mm) に1.6mm逃げ溝
 
-# 水平 ToF センサー (Amazon購入実物 GY-VL53L0XV2 / CJVL53L0XV2: 左右取付丸耳付き全幅 25.0×縦 11.8mm, 中央部 15.7mm)
-TOF_WIN_W = 14.0
+# ToF レーザー測距センサー共通実測寸法 (DAOKAI GY-VL53L0XV2 × 4: ノギス実測確定値)
+# 全長 25.1mm (中央矩形部 15.9mm) × 短辺 12.9mm / 2穴内縁 16.9mm・外縁 23.1mm -> ピッチ 20.0mm・穴径 Ø3.1mm (M3貫通可)
+TOF_PCB_LEN = 25.1
+TOF_PCB_BODY_LEN = 15.9
+TOF_PCB_W = 12.9
+TOF_HOLE_PITCH = 20.0        # 左右2穴中心間ピッチ (±10.0mm)
+TOF_HOLE_D = 3.1             # 基板実測穴径 (M3ボルト貫通・M3頭掛かり)
+
+# 水平前後 ToF マウント (0x30 Front / 0x31 Rear: 45°ペンタゴン窓 + 外壁M3×8mm貫通ボルト＆内側M3ナット2点留め)
+TOF_WIN_W = 12.0             # 光学窓幅 (25° FoV 錐体 Ø6.6mm に対し約2倍余裕＆M3穴との肉厚 1.9mm 確保)
 TOF_WIN_H = 10.0
 TOF_WIN_Z = 26.0
-HORIZ_TOF_PCB_X = 25.8       # 左右丸耳込み基板落とし込みポケット X 内幅 (25.0mm + 0.8mm余裕)
-HORIZ_TOF_BODY_X = 16.6      # 中央矩形部 (15.7mm + はんだランド幅) の前後逃げ幅
-HORIZ_TOF_PCB_Y = 3.8        # 基板落とし込みポケット Y 内厚 (基板1.6mm＋表はんだ山/裏配線余裕)
-HORIZ_TOF_WALL_T = 2.4       # ポケット側壁・背壁厚 (0.4mm×6ライン)
-HORIZ_TOF_POCKET_H = 12.6    # ポケット高さ (Z=20.0..32.6mm)
+HORIZ_TOF_FACE_Y = 89.0      # 基板前面（受光面）が密着する内側ボス平面 |Y| (外壁座ぐり 92.4mm との挟み厚 3.4mm)
+HORIZ_TOF_SEAT_Y = 92.4      # 外壁側 M3 ボルト頭フラット座面 |Y| (曲面への片当たり防止、残肉 3.4mm + 基板1.6mm + ナット2.4mm = 7.4mm -> M3×8mm最適)
+HORIZ_TOF_BOSS_X_IN = 6.4    # 内側ボス内端 |X| (光学窓 ±6.0mm と非干渉、M3穴内縁 8.3mm に対し 1.9mm 肉厚)
+HORIZ_TOF_BOSS_X_OUT = 14.0  # 内側ボス外端 |X| (M3穴外縁 11.7mm に対し 2.3mm 肉厚)
+HORIZ_TOF_BOSS_H = 11.0      # 内側ボス高さ (Z = 20.5..31.5mm、短辺12.9mmや配線に一切干渉しないオープン構造)
 
-# 玄関段差防止・下向き ToF センサー (GY-VL53L0XV2 × 2: 左右丸耳付き全幅 25.0×縦 11.8mm)
-# ※ 中央 16.6×12.6mm は完全貫通でピン列はんだ山・チップに非接触、左右の丸耳のみを 45° セルフサポート棚で水平支持
-# ※ 前方 (0x32) は前右斜め外寄り接線配置 (ang=+53°, r=80mm) へ移設し、前方バッテリー 3 ポート帯 (|X|<=28mm) を完全開放
+# 玄関段差防止・下向き ToF マウント (0x32 Front-Right / 0x33 Rear-Right: 垂直スタンドオフ×2 + M3ヒートセットインサート2点留め)
+# ※ 4面ポケット壁を完全廃止し、短辺12.9mmの公差・はんだ膨らみ・配線干渉を原理的にゼロ化
+# ※ 前方 (0x32) は前右斜め外寄り接線配置 (ang=+53°, r=80mm) を維持し、前方バッテリー 3 ポート帯 (|X|<=28mm) を完全開放
 CLIFF_TOF_X = 31.0           # 後方 (0x33) X 座標（後部キャスター・TTモーター後端 Y=-59と完全非干渉）
-CLIFF_TOF_Y = 70.5           # 後方 (0x33) |Y| 座標 (Y=-70.5mm: ホルダ内端 Y=-62.2mm)
-CLIFF_FRONT_ANG_DEG = 53.0   # 前方 (0x32) 配置角 (+X軸基準: 接線配置で min_X=+31.3mm、3ポート帯完全開放)
-CLIFF_FRONT_R = 80.0         # 前方 (0x32) 中心半径 (最外角 r=89.5mm < 内壁91.2mm、35°ボスから+8.2mm離隔)
+CLIFF_TOF_Y = 70.5           # 後方 (0x33) |Y| 座標
+CLIFF_FRONT_ANG_DEG = 53.0   # 前方 (0x32) 配置角 (+X軸基準: 接線配置で3ポート帯完全開放)
+CLIFF_FRONT_R = 80.0         # 前方 (0x32) 中心半径 (最外端 r=84.7mm < 内壁91.2mm)
 CLIFF_FRONT_X = CLIFF_FRONT_R * math.cos(math.radians(CLIFF_FRONT_ANG_DEG))   # +48.145mm
 CLIFF_FRONT_Y = CLIFF_FRONT_R * math.sin(math.radians(CLIFF_FRONT_ANG_DEG))   # +63.891mm
 CLIFF_FRONT_ROT_DEG = CLIFF_FRONT_ANG_DEG - 90.0                              # -37.0° (長辺が外周接線方向)
 CLIFF_TOF_Z = 24.0           # センサー受光面高さ（床まで 24.0 + 16.0 = 40.0mm）
-CLIFF_PCB_X = 26.2           # 左右丸耳込み落とし込みポケット X 幅 (25.0mm + 1.2mm余裕)
-CLIFF_PCB_Y = 14.2           # 基板落とし込みポケット Y 幅 (ロット差12〜13mm短辺＋はんだ膨らみ確実収容)
-CLIFF_APERTURE = 16.6        # 底面 Z=0 光学貫通窓 X幅（中央矩形＋はんだ山を完全開放し 25° FoV 錐体も余裕包含）
-CLIFF_SHELF_X = 16.6         # 左右丸耳受け棚間の X 開口幅（片側 4.8mm ずつ丸耳のみを支持）
-CLIFF_WALL_T = 2.0           # ホルダ外壁厚 (0.4mm × 5ライン; 外寸 30.2×18.2mm)
-CLIFF_HOLDER_H = 29.0        # ホルダ総高さ（ポケット深さ 5.0mm、上蓋リップ非干渉）
+CLIFF_POST_R = 4.1           # 垂直スタンドオフ外半径 (Ø8.2mm: Ø4.6mm M3インサート周囲に 1.8mm = 4.5ライン肉厚)
+CLIFF_APERTURE_R = 6.8       # 底面光学窓半径 (Ø13.6mm: 25° FoV 錐体 Ø12.8mm を余裕包含、11.3°テーパーでサポート不要)
 
 # 背面 2 極電源スイッチ (uxcell KCD1-104 ノギス実測: フランジ 20.8×14.8mm/厚2.1mm, 胴体 18.7×12.6×14.4mm, 爪 22.0mm/段差3.6mm)
 # ※ 円筒外壁へ厳密垂直 (SW_ANG_DEG=252.5°) に貫通させ、壁厚 WALL_T=2.8mm が爪 3.6mm のロック域へ確実に収まる設計
@@ -450,47 +456,47 @@ def build_bottom_chassis():
                 with Locations((cx - sx * (shelf_in / 2.0), sy * 49.5, PCB_SHELF_Z)):
                     Box(shelf_in, 3.0, 3.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
-        # 7. 前後 水平 VL53L0X (耳付き実寸 25.0×11.8mm) 45°ペンタゴン窓 & 45°セルフサポートカードスロット
-        pocket_outer_w = HORIZ_TOF_PCB_X + 2.0 * HORIZ_TOF_WALL_T  # 30.6mm
-        pocket_bottom_z = TOF_WIN_Z - 6.0                          # 20.0mm
-        pocket_top_z = pocket_bottom_z + HORIZ_TOF_POCKET_H        # 32.6mm
+        # 7. 前後 水平 VL53L0X (GY-VL53L0XV2: 20.0mmピッチ Ø3.1mm) 45°ペンタゴン窓 & 左右2穴M3ネジ止めボス
+        boss_z_bot = TOF_WIN_Z - HORIZ_TOF_BOSS_H / 2.0            # 20.5mm
+        boss_z_top = TOF_WIN_Z + HORIZ_TOF_BOSS_H / 2.0            # 31.5mm
+        boss_w = HORIZ_TOF_BOSS_X_OUT - HORIZ_TOF_BOSS_X_IN        # 7.6mm
+        boss_cx_abs = (HORIZ_TOF_BOSS_X_IN + HORIZ_TOF_BOSS_X_OUT) / 2.0  # 10.2mm
         wall_inner_r = RADIUS - WALL_T                             # 91.2mm
-        # X=±12.9mm における円筒内壁 Y = sqrt(91.2^2 - 12.9^2) = 90.28mm の内側にフラットスロット前面を配置
-        slot_front_abs_y = 90.2
-        slot_ear_depth_y = 2.4                                     # 丸耳(板厚1.6mm)を保持するカード溝幅
-        slot_back_abs_y = slot_front_abs_y - slot_ear_depth_y      # 87.8mm
-        pocket_inner_abs_y = slot_back_abs_y - HORIZ_TOF_WALL_T    # 85.4mm
         for sy in (1.0, -1.0):
-            # 内壁から 45° テーパーで立ち上がるサポート不要ポケット本体 (先に追加してから窓と溝をくり抜く！)
-            y_wall = sy * (wall_inner_r + 1.0)
-            y_in = sy * pocket_inner_abs_y
-            dy_taper = abs(y_wall - y_in)
+            # 7a. 内側フラットボス × 2 (X = ±10.0mm 付近, 外壁から厳密45°テーパーで立ち上がるサポート不要形状)
+            y_wall = sy * (wall_inner_r + 1.2)
+            y_face = sy * HORIZ_TOF_FACE_Y
+            dy_taper = abs(y_wall - y_face)
             pts = [
-                (y_wall, pocket_bottom_z - 1.6 - dy_taper),
-                (y_in, pocket_bottom_z - 1.6),
-                (y_in, pocket_top_z),
-                (y_wall, pocket_top_z),
+                (y_wall, boss_z_bot - dy_taper),
+                (y_face, boss_z_bot),
+                (y_face, boss_z_top),
+                (y_wall, boss_z_top),
             ]
-            with BuildPart(mode=Mode.PRIVATE) as h_pocket:
-                with BuildSketch(Plane(origin=(0, 0, 0), x_dir=(0, 1, 0), z_dir=(1, 0, 0))):
-                    Polygon(*pts)
-                extrude(amount=pocket_outer_w / 2.0, both=True)
-                Cylinder(
-                    radius=RADIUS - 0.2,
-                    height=BASE_H,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    mode=Mode.INTERSECT,
-                )
-            add(h_pocket.part)
+            for sx in (-1.0, 1.0):
+                with BuildPart(mode=Mode.PRIVATE) as h_boss:
+                    with BuildSketch(
+                        Plane(origin=(sx * boss_cx_abs, 0.0, 0.0), x_dir=(0, 1, 0), z_dir=(1, 0, 0))
+                    ):
+                        Polygon(*pts)
+                    extrude(amount=boss_w / 2.0, both=True)
+                    Cylinder(
+                        radius=RADIUS - 0.2,
+                        height=BASE_H,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        mode=Mode.INTERSECT,
+                    )
+                add(h_boss.part)
 
-            # 外壁側 14mm幅 光学窓くり抜き（上辺を45°切妻屋根ペンタゴンにして円筒曲面の水平ブリッジを完全撤廃）
-            # ※ 右手系: x_dir=(1,0,0), z_dir=(0,-1,0) -> y_dir = z_dir × x_dir = (0,0,+1) = World +Z!
+            # 7b. 外壁側 12mm幅 光学窓くり抜き（上辺45°切妻屋根ペンタゴンで水平ブリッジ完全撤廃）
+            # ※ 右手系: x_dir=(1,0,0), z_dir=(0,-1,0) -> y_dir = z_dir × x_dir = (0,0,+1) = World +Z
             hw = TOF_WIN_W / 2.0
             z_bot = TOF_WIN_Z - TOF_WIN_H / 2.0
             z_eave = TOF_WIN_Z + 3.5
-            z_peak = z_eave + hw  # ΔZ = ΔX = 7.0mm (厳密45.0°, 頂点 Z=36.5mm)
-            with BuildSketch(Plane(origin=(0.0, sy * (RADIUS - WALL_T / 2.0), 0.0),
-                                   x_dir=(1, 0, 0), z_dir=(0, -1, 0))):
+            z_peak = z_eave + hw  # ΔZ = ΔX = 6.0mm (厳密45.0°, 頂点 Z=35.5mm)
+            with BuildSketch(
+                Plane(origin=(0.0, sy * (RADIUS - WALL_T / 2.0), 0.0), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
+            ):
                 Polygon(
                     (-hw, z_bot),
                     (hw, z_bot),
@@ -500,26 +506,33 @@ def build_bottom_chassis():
                 )
             extrude(amount=WALL_T + 10.0, both=True, mode=Mode.SUBTRACT)
 
-            # 左右丸耳込み基板スロット溝 (25.8 × 2.4mm, 外筒内壁 90.28mm を削らないため上抜き不要・段差ゼロ)
-            slot_cy = sy * ((slot_front_abs_y + slot_back_abs_y) / 2.0)
-            with Locations((0.0, slot_cy, pocket_bottom_z)):
-                Box(
-                    HORIZ_TOF_PCB_X,
-                    slot_ear_depth_y,
-                    HORIZ_TOF_POCKET_H + 1.0,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    mode=Mode.SUBTRACT,
-                )
-            # 中央部 (16.6mm幅: 表6ピンはんだ山＋裏5線リボン配線) の前後開放スリット
-            center_clear_cy = sy * ((slot_front_abs_y + pocket_inner_abs_y) / 2.0 - 0.2)
-            with Locations((0.0, center_clear_cy, pocket_bottom_z + 1.4)):
-                Box(
-                    HORIZ_TOF_BODY_X,
-                    (slot_front_abs_y - pocket_inner_abs_y) + 1.2,
-                    HORIZ_TOF_POCKET_H + 1.0,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    mode=Mode.SUBTRACT,
-                )
+            # 7c. 左右 2 穴 M3 通し穴 (45°ティアドロップ Ø3.4mm) ＋ 外壁側 M3 ボルト頭フラット座面 (45°屋根 Ø6.4mm)
+            hole_r = M3_CLEAR_D / 2.0
+            seat_r = (M3_HEAD_D + 0.2) / 2.0  # Ø6.4mm
+            hole_apex = hole_r * math.sqrt(2.0)
+            hole_t = hole_r / math.sqrt(2.0)
+            seat_apex = seat_r * math.sqrt(2.0)
+            seat_t = seat_r / math.sqrt(2.0)
+            for sx in (-1.0, 1.0):
+                hx = sx * (TOF_HOLE_PITCH / 2.0)
+                # M3 通し穴 (ティアドロップ)
+                with BuildSketch(
+                    Plane(origin=(hx, sy * HORIZ_TOF_FACE_Y, TOF_WIN_Z), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
+                ):
+                    Circle(hole_r)
+                    Polygon((-hole_t, hole_t), (hole_t, hole_t), (0.0, hole_apex))
+                extrude(amount=12.0, both=True, mode=Mode.SUBTRACT)
+                # 外壁側フラット座面 (|Y| = HORIZ_TOF_SEAT_Y = 92.4mm より外側を水平カット)
+                with BuildSketch(
+                    Plane(
+                        origin=(hx, sy * HORIZ_TOF_SEAT_Y, TOF_WIN_Z),
+                        x_dir=(1, 0, 0),
+                        z_dir=(0, sy, 0),
+                    )
+                ):
+                    Circle(seat_r)
+                    Polygon((-seat_t, -sy * seat_t), (seat_t, -sy * seat_t), (0.0, -sy * seat_apex))
+                extrude(amount=4.0, mode=Mode.SUBTRACT)
 
         # 8. 背面 2 極電源ロッカースイッチ穴 (uxcell KCD1-104: 13.0×19.1mm・外壁に厳密垂直な放射方向カット)
         #    ローカル +X=半径外向き, +Y=接線幅(SW_CUT_W), +Z=高さ(SW_CUT_H)
@@ -614,55 +627,65 @@ def build_bottom_chassis():
                     mode=Mode.SUBTRACT,
                 )
 
-        # 11. 玄関段差防止・下向き VL53L0X ホルダ (耳付き 25.0×11.8mm 対応・単一XZ断面で段差ゼロの45°セルフサポート)
-        holder_outer_x = CLIFF_PCB_X + 2.0 * CLIFF_WALL_T   # 29.8mm
-        holder_outer_y = CLIFF_PCB_Y + 2.0 * CLIFF_WALL_T   # 16.6mm
-        hx_full = CLIFF_PCB_X / 2.0                         # 12.9mm
-        hx_ap = CLIFF_SHELF_X / 2.0                         # 8.3mm
-        shelf_t = 1.6                                       # 受け棚先端の垂直肉厚 (8層)
-        taper_dz = hx_full - hx_ap                          # 4.6mm (厳密45.0°)
-        z_taper_top = CLIFF_TOF_Z - shelf_t                 # 22.4mm
-        z_taper_bot = z_taper_top - taper_dz                # 17.8mm
-        with BuildPart(mode=Mode.PRIVATE) as cliff_cut_part:
-            with BuildSketch(Plane.XZ):
-                Polygon(
-                    (-hx_full, -0.5),
-                    (hx_full, -0.5),
-                    (hx_full, z_taper_bot),
-                    (hx_ap, z_taper_top),
-                    (hx_ap, CLIFF_TOF_Z),
-                    (hx_full, CLIFF_TOF_Z),
-                    (hx_full, CLIFF_HOLDER_H + 1.0),
-                    (-hx_full, CLIFF_HOLDER_H + 1.0),
-                    (-hx_full, CLIFF_TOF_Z),
-                    (-hx_ap, CLIFF_TOF_Z),
-                    (-hx_ap, z_taper_top),
-                    (-hx_full, z_taper_bot),
-                )
-            extrude(amount=CLIFF_PCB_Y / 2.0, both=True)
-        cliff_cut_solid = cliff_cut_part.part
-
+        # 11. 玄関段差防止・下向き VL53L0X マウント (20.0mmピッチ 垂直スタンドオフ×2 + M3ヒートセットインサート2点留め)
+        #     4面ポケット壁を完全廃止し、短辺12.9mmや配線干渉をゼロ化しつつ中央 Ø13.6mm 光学窓＆11.3°錐体逃げを確保
         cliff_placements = (
             (CLIFF_FRONT_X, CLIFF_FRONT_Y, CLIFF_FRONT_ROT_DEG),
             (CLIFF_TOF_X, -CLIFF_TOF_Y, 0.0),
         )
         for cx, cy, rot_deg in cliff_placements:
-            with BuildPart(mode=Mode.PRIVATE) as c_holder:
-                with Locations(Pos(cx, cy, FLOOR_T) * Rot(Z=rot_deg)):
-                    Box(
-                        holder_outer_x,
-                        holder_outer_y,
-                        CLIFF_HOLDER_H - FLOOR_T,
-                        align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    )
+            pose = Pos(cx, cy, 0.0) * Rot(Z=rot_deg)
+            # 11a. 左右2本の垂直スタンドオフ (X_local = ±10.0mm, Ø8.2mm, Z = FLOOR_T..CLIFF_TOF_Z)
+            with BuildPart(mode=Mode.PRIVATE) as c_posts:
+                for sx in (-1.0, 1.0):
+                    with Locations(pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, FLOOR_T)):
+                        Cylinder(
+                            radius=CLIFF_POST_R,
+                            height=CLIFF_TOF_Z - FLOOR_T,
+                            align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        )
                 Cylinder(
                     radius=RADIUS - 0.2,
                     height=BASE_H,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                     mode=Mode.INTERSECT,
                 )
-            add(c_holder.part)
-            add(cliff_cut_solid.moved(Pos(cx, cy, 0.0) * Rot(Z=rot_deg)), mode=Mode.SUBTRACT)
+            add(c_posts.part)
+
+            # 11b. 中央光学貫通窓 (Ø13.6mm) ＆ 25° FoV 錐体逃げ (11.3°セルフサポート角、インサート部 Z>=14mm は完全非干渉)
+            with Locations(pose * Pos(0.0, 0.0, -0.5)):
+                Cylinder(
+                    radius=CLIFF_APERTURE_R,
+                    height=FLOOR_T + 1.0,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.SUBTRACT,
+                )
+            with Locations(pose * Pos(0.0, 0.0, 0.0)):
+                Cone(
+                    bottom_radius=CLIFF_APERTURE_R,
+                    top_radius=2.0,
+                    height=CLIFF_TOF_Z,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.SUBTRACT,
+                )
+
+            # 11c. 上端 M3 ヒートセットインサート穴 (Ø4.6×5.0mm) ＋ 下部ネジ先端逃げ穴 (Ø3.4×5.0mm: M3×6〜10mm 全対応)
+            for sx in (-1.0, 1.0):
+                px_loc = pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, CLIFF_TOF_Z - M3_INSERT_DEPTH)
+                with Locations(px_loc):
+                    Cylinder(
+                        radius=M3_INSERT_D / 2.0,
+                        height=M3_INSERT_DEPTH + 0.5,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        mode=Mode.SUBTRACT,
+                    )
+                with Locations(pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, CLIFF_TOF_Z - M3_INSERT_DEPTH - 5.0)):
+                    Cylinder(
+                        radius=M3_CLEAR_D / 2.0,
+                        height=5.5,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        mode=Mode.SUBTRACT,
+                    )
 
         # 12. 背面パネル内蔵・外部 USB-C 充電ポートクレードル (ang=235°: 45°セルフサポート＋縦M3インサート×2)
         #     ローカル座標: +X=外向き半径方向, +Y=反時計回り接線方向, +Z=上方向

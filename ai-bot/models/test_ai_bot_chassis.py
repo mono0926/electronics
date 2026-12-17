@@ -33,7 +33,8 @@ from ai_bot_chassis import (
     CRADLE_TRAY_W,
     FLOOR_T,
     GROUND_DROP,
-    HORIZ_TOF_PCB_Y,
+    HORIZ_TOF_FACE_Y,
+    HORIZ_TOF_SEAT_Y,
     IPHONE_H,
     IPHONE_T,
     IPHONE_TILT_DEG,
@@ -54,6 +55,10 @@ from ai_bot_chassis import (
     SW_CUT_H,
     SW_CUT_W,
     SW_OFFSET_X,
+    TOF_HOLE_PITCH,
+    TOF_PCB_LEN,
+    TOF_PCB_W,
+    TOF_WIN_W,
     TOF_WIN_Z,
     TOP_H,
     TT_BOLT_COUNTERBORE_DEPTH,
@@ -283,22 +288,22 @@ class TestAiBotChassis(unittest.TestCase):
             "Internal electronics stack (30.5mm) collides with top cover",
         )
 
-        # 4a. 水平前後 VL53L0X 耳付き実物基板モック (全幅25.0×板厚1.6×縦11.8mm + 外壁光学貫通ビーム + 背面5線ケーブル)
+        # 4a. 水平前後 VL53L0X 実測基板モック (25.1×12.9×1.6mm, 20.0mmピッチ2穴M3ネジ止め + 光学ビーム + 5線配線 + M3貫通ボルト)
         for sy in (1.0, -1.0):
-            slot_cy = sy * 89.0  # カードスロット中心 (87.8..90.2mm)
+            pcb_cy = sy * (HORIZ_TOF_FACE_Y - 1.6 / 2.0 - 0.1)
             horiz_ears_pcb = Box(
-                25.0, 1.6, 11.8, align=(Align.CENTER, Align.CENTER, Align.CENTER)
-            ).translate((0.0, slot_cy, TOF_WIN_Z + 0.3))
+                TOF_PCB_LEN, 1.6, TOF_PCB_W, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((0.0, pcb_cy, TOF_WIN_Z))
             horiz_optical_beam = Box(
-                13.8, 12.0, 7.8, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+                TOF_WIN_W - 0.2, 12.0, 7.8, align=(Align.CENTER, Align.CENTER, Align.CENTER)
             ).translate((0.0, sy * 93.5, TOF_WIN_Z - 0.5))
             horiz_wire_exit = Box(
-                14.0, 6.0, 9.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
-            ).translate((0.0, sy * 85.5, TOF_WIN_Z + 1.0))
+                15.0, 8.0, 11.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+            ).translate((0.0, sy * (HORIZ_TOF_FACE_Y - 6.0), TOF_WIN_Z))
             self.assertLess(
                 _intersect_vol(bottom, horiz_ears_pcb),
                 0.1,
-                f"Horizontal ear-type VL53L0X PCB (25.0x11.8mm) sy={sy} collides with slot",
+                f"Horizontal VL53L0X PCB (25.1x12.9mm) sy={sy} collides with mount",
             )
             self.assertLess(
                 _intersect_vol(bottom, horiz_optical_beam),
@@ -308,19 +313,44 @@ class TestAiBotChassis(unittest.TestCase):
             self.assertLess(
                 _intersect_vol(bottom, horiz_wire_exit),
                 0.1,
-                f"Horizontal ToF 5-wire rear exit sy={sy} blocked by M3 boss or pocket wall",
+                f"Horizontal ToF 5-wire rear exit sy={sy} blocked by M3 boss or mount",
             )
-            # 上蓋 90°/270° ボスが水平 ToF 挿入・取り出し上方空間 (Z=32.6..41.4mm) に干渉しないこと
+            # 左右 2 穴 (X=±10.0mm) を M3 ボルト軸 (Ø3.0mm) が貫通し、外壁座面で頭が支持されることを検証
+            for sx in (-1.0, 1.0):
+                hx = sx * (TOF_HOLE_PITCH / 2.0)
+                m3_shank = Cylinder(
+                    radius=1.5,
+                    height=12.0,
+                    rotation=(90, 0, 0),
+                    align=(Align.CENTER, Align.CENTER, Align.CENTER),
+                ).translate((hx, sy * HORIZ_TOF_FACE_Y, TOF_WIN_Z))
+                self.assertLess(
+                    _intersect_vol(bottom, m3_shank),
+                    0.05,
+                    f"Horizontal ToF M3 bolt hole sy={sy}, sx={sx} is blocked",
+                )
+                seat_probe = Cylinder(
+                    radius=5.5 / 2.0,
+                    height=1.5,
+                    rotation=(90, 0, 0),
+                    align=(Align.CENTER, Align.CENTER, Align.CENTER),
+                ).translate((hx, sy * (HORIZ_TOF_SEAT_Y - 0.8), TOF_WIN_Z))
+                self.assertGreater(
+                    _intersect_vol(bottom, seat_probe),
+                    10.0,
+                    f"Horizontal ToF M3 head bearing seat sy={sy}, sx={sx} insufficient",
+                )
+            # 上蓋 90°/270° ボスが水平 ToF 上方空間 (Z=32.6..41.4mm) に干渉しないこと
             horiz_headroom = Box(
-                25.0, 2.2, 8.8, align=(Align.CENTER, Align.CENTER, Align.MIN)
-            ).translate((0.0, slot_cy, 32.6))
+                TOF_PCB_LEN, 2.2, 8.8, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            ).translate((0.0, pcb_cy, 32.6))
             self.assertLess(
                 _intersect_vol(bottom, horiz_headroom),
                 0.1,
-                f"Horizontal ToF upper insertion headroom sy={sy} blocked by 90/270deg M3 boss",
+                f"Horizontal ToF upper headroom sy={sy} blocked by 90/270deg M3 boss",
             )
 
-        # 4b. 前後下向き VL53L0X 耳付き実物基板モック (25.0×13.4×1.6mm [大きめ短辺ロット+膨らみ想定] + 中央下向きはんだ山1.5mm) & 25°光学FoV錐体
+        # 4b. 前後下向き VL53L0X 実測基板モック (25.1×12.9×1.6mm + 短辺余裕14.0mm + 中央チップ/6ピンはんだ列) & 25°FoV & M3インサート穴
         #     前方 (0x32) は前右斜め外寄り接線配置、後方 (0x33) は (31.0, -70.5)
         cliff_specs = (
             ("front_0x32", CLIFF_FRONT_X, CLIFF_FRONT_Y, CLIFF_FRONT_ROT_DEG),
@@ -329,20 +359,28 @@ class TestAiBotChassis(unittest.TestCase):
         for label, cx, cy, rot_deg in cliff_specs:
             pose = Pos(cx, cy, 0.0) * Rot(Z=rot_deg)
             cliff_pcb = Box(
-                25.0, 13.4, 1.6, align=(Align.CENTER, Align.CENTER, Align.MIN)
+                TOF_PCB_LEN + 0.4, 14.0, 1.6, align=(Align.CENTER, Align.CENTER, Align.MIN)
             ).moved(pose * Pos(0.0, 0.0, CLIFF_TOF_Z + 0.1))
-            cliff_solder_peaks = Box(
-                15.0, 13.4, 1.5, align=(Align.CENTER, Align.CENTER, Align.MAX)
+            cliff_sensor_chip = Box(
+                6.0, 4.0, 1.5, align=(Align.CENTER, Align.CENTER, Align.MAX)
             ).moved(pose * Pos(0.0, 0.0, CLIFF_TOF_Z))
+            cliff_pin_solder = Box(
+                15.5, 3.0, 1.8, align=(Align.CENTER, Align.CENTER, Align.MAX)
+            ).moved(pose * Pos(0.0, 5.0, CLIFF_TOF_Z))
             self.assertLess(
                 _intersect_vol(bottom, cliff_pcb),
                 0.1,
-                f"Cliff ear-type VL53L0X PCB (25.0x11.8mm) {label} collides with holder",
+                f"Cliff VL53L0X PCB (25.5x14.0mm) {label} collides with standoffs",
             )
             self.assertLess(
-                _intersect_vol(bottom, cliff_solder_peaks),
+                _intersect_vol(bottom, cliff_sensor_chip),
                 0.1,
-                f"Cliff VL53L0X underside solder joints {label} collide with ear shelf",
+                f"Cliff VL53L0X optical chip {label} collides with standoffs",
+            )
+            self.assertLess(
+                _intersect_vol(bottom, cliff_pin_solder),
+                0.1,
+                f"Cliff VL53L0X 6-pin solder row {label} collides with standoffs",
             )
             fov_cone = Cone(
                 bottom_radius=6.4,
@@ -355,6 +393,28 @@ class TestAiBotChassis(unittest.TestCase):
                 0.1,
                 f"Cliff ToF 25-deg FoV cone {label} occluded by bottom chassis",
             )
+            # 左右 2 穴 (X_local=±10.0mm) の M3 インサート穴＆ネジ先端逃げ穴が貫通開孔していること
+            for sx in (-1.0, 1.0):
+                insert_probe = Cylinder(
+                    radius=2.2,
+                    height=M3_INSERT_DEPTH - 0.2,
+                    align=(Align.CENTER, Align.CENTER, Align.MAX),
+                ).moved(pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, CLIFF_TOF_Z))
+                self.assertLess(
+                    _intersect_vol(bottom, insert_probe),
+                    0.05,
+                    f"Cliff ToF M3 insert hole {label} sx={sx} is blocked",
+                )
+                bolt_tip_probe = Cylinder(
+                    radius=1.5,
+                    height=9.5,
+                    align=(Align.CENTER, Align.CENTER, Align.MAX),
+                ).moved(pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, CLIFF_TOF_Z))
+                self.assertLess(
+                    _intersect_vol(bottom, bolt_tip_probe),
+                    0.05,
+                    f"Cliff ToF M3 bolt clearance bore {label} sx={sx} is blocked",
+                )
 
         # 4c. 背面パネル内蔵・外部 USB-C 充電ポート (ang=235°) ＋ 上部押さえクランプ ＋ 電源スイッチ非干渉検証
         usbc_rot = Rot(Z=REAR_USBC_ANG_DEG)

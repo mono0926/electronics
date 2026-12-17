@@ -9,14 +9,14 @@ import unittest
 
 from ai_bot_chassis import (
     BASE_H,
-    CLIFF_PCB_X,
-    CLIFF_PCB_Y,
+    CLIFF_APERTURE_R,
+    CLIFF_POST_R,
     CLIFF_TOF_X,
     CLIFF_TOF_Y,
-    CLIFF_WALL_T,
-    HORIZ_TOF_PCB_X,
-    HORIZ_TOF_WALL_T,
+    CLIFF_TOF_Z,
+    HORIZ_TOF_BOSS_X_OUT,
     RADIUS,
+    TOF_HOLE_PITCH,
     WHEEL_INNER_X,
     build_bottom_chassis,
 )
@@ -51,7 +51,7 @@ class TestAiBotFitTest(unittest.TestCase):
                 self.assertTrue(part.is_valid, f"{name} is not valid")
                 solids = part.solids()
                 self.assertEqual(len(solids), 1, f"{name} has {len(solids)} disjoint solids")
-                self.assertGreater(part.volume, 4000.0)
+                self.assertGreater(part.volume, 2000.0)
                 bb = part.bounding_box()
                 self.assertAlmostEqual(bb.min.Z, 0.0, delta=0.05)
                 self.assertAlmostEqual((bb.min.X + bb.max.X) / 2.0, 0.0, delta=0.05)
@@ -63,9 +63,9 @@ class TestAiBotFitTest(unittest.TestCase):
         import math
         from build123d import Align, Box, BuildPart, BuildSketch, Plane, Polygon, extrude
 
-        ox = CLIFF_PCB_X + 2.0 * CLIFF_WALL_T + 2.0
-        oy = CLIFF_PCB_Y + 2.0 * CLIFF_WALL_T + 2.0
-        hw = HORIZ_TOF_PCB_X + 2.0 * HORIZ_TOF_WALL_T + 3.0
+        ox = TOF_HOLE_PITCH + 2.0 * CLIFF_POST_R + 2.0
+        oy = 2.0 * CLIFF_APERTURE_R + 2.4
+        hw = 2.0 * HORIZ_TOF_BOSS_X_OUT + 4.0
 
         with BuildPart() as sec:
             a0, a1 = math.radians(219.5), math.radians(258.5)
@@ -83,7 +83,7 @@ class TestAiBotFitTest(unittest.TestCase):
             "wheel_mount": Box(28.0, 60.0, 32.0, align=(Align.MIN, Align.CENTER, Align.MIN)).translate(
                 (WHEEL_INNER_X - 23.0, -14.0, -0.5)
             ),
-            "cliff_tof": Box(ox, oy, 31.0, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate(
+            "cliff_tof": Box(ox, oy, CLIFF_TOF_Z + 1.0, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate(
                 (CLIFF_TOF_X, -CLIFF_TOF_Y, -0.5)
             ),
             "horiz_tof": Box(hw, 20.0, BASE_H + 1.0, align=(Align.CENTER, Align.MIN, Align.MIN)).translate(

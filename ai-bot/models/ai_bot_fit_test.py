@@ -8,8 +8,8 @@ AI Bot — ハメ合い検証用 最小限フィッティングテストパー�
     - 以下の 4 種の最小限テストピース（すべてサポート不要・Z=0 フラット・XY 原点中心化済）を
       `fit_tests/` ディレクトリへ STEP 出力する:
         1. `ai_bot_fit_wheel_mount.step` : TTモーター・M3座ぐり(1.2mm)・内壁(2.8mm)・タイヤ嵌合確認用
-        2. `ai_bot_fit_cliff_tof.step`    : 下向き崖 ToF (26.2×14.2mm ポケット・丸耳棚・光学窓) 確認用
-        3. `ai_bot_fit_horiz_tof.step`    : 水平前 ToF スロット＆45°ペンタゴン窓＋90°M3ボス(+4.0mm退避) 確認用
+        2. `ai_bot_fit_cliff_tof.step`    : 下向き崖 ToF (20.0mmピッチ垂直スタンドオフ×2・M3インサート穴・Ø13.6mm光学窓) 確認用
+        3. `ai_bot_fit_horiz_tof.step`    : 水平前 ToF (20.0mmピッチ2穴M3ネジ止めボス・45°ペンタゴン窓＋90°M3ボス) 確認用
         4. `ai_bot_fit_switch_usbc.step`  : 背面電源SW穴＋背面USB-C充電クレードル嵌合＆隣接クリアランス確認用
     - すべて Bambu Lab P2S（0.4mm ノズル / 0.20mm Standard / Arachne / 4ウォール）での出力を前提とする。
 
@@ -26,8 +26,8 @@ AI Bot — ハメ合い検証用 最小限フィッティングテストパー�
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mm / 0.20mm Standard / Arachne / 4ウォール / サポートなし）:
     [Bambu PETG HF / 20% Gyroid]
     - ai_bot_fit_wheel_mount.step : 印刷時間 約41分（開始準備込 / 純造形 約34分）、フィラメント使用量 8.97g（2.91m / 158層 / 警告ゼロ）
-    - ai_bot_fit_cliff_tof.step   : 印刷時間 約34分（開始準備込 / 純造形 約27分）、フィラメント使用量 7.30g（2.37m / 153層 / 警告ゼロ）
-    - ai_bot_fit_horiz_tof.step   : 印刷時間 約1時間1分（開始準備込 / 純造形 約54分）、フィラメント使用量 9.61g（3.12m / 290層 / 警告ゼロ）
+    - ai_bot_fit_cliff_tof.step   : 印刷時間 約30分（開始準備込 / 純造形 約22分）、フィラメント使用量 3.09g（1.00m / 120層 / 警告ゼロ）
+    - ai_bot_fit_horiz_tof.step   : 印刷時間 約59分（開始準備込 / 純造形 約52分）、フィラメント使用量 8.14g（2.64m / 290層 / 警告ゼロ）
     - ai_bot_fit_switch_usbc.step : 印刷時間 約1時間7分（開始準備込 / 純造形 約1時間0分）、フィラメント使用量 17.29g（5.62m / 290層 / 警告ゼロ）
 
 履歴とプロンプト経緯:
@@ -53,14 +53,14 @@ from build123d import (
 
 from ai_bot_chassis import (
     BASE_H,
-    CLIFF_PCB_X,
-    CLIFF_PCB_Y,
+    CLIFF_APERTURE_R,
+    CLIFF_POST_R,
     CLIFF_TOF_X,
     CLIFF_TOF_Y,
-    CLIFF_WALL_T,
-    HORIZ_TOF_PCB_X,
-    HORIZ_TOF_WALL_T,
+    CLIFF_TOF_Z,
+    HORIZ_TOF_BOSS_X_OUT,
     RADIUS,
+    TOF_HOLE_PITCH,
     WHEEL_INNER_X,
     build_bottom_chassis,
 )
@@ -100,20 +100,20 @@ def build_fit_wheel_mount(bottom=None):
 
 
 def build_fit_cliff_tof(bottom=None):
-    """下向き崖 ToF ホルダ（26.2×14.2mm ポケット・丸耳棚・光学窓）検証用ピース。"""
+    """下向き崖 ToF マウント（20.0mmピッチ垂直スタンドオフ×2＋M3インサート穴・Ø13.6mm光学窓）検証用ピース。"""
     src = bottom if bottom is not None else build_bottom_chassis()
-    ox = CLIFF_PCB_X + 2.0 * CLIFF_WALL_T + 2.0
-    oy = CLIFF_PCB_Y + 2.0 * CLIFF_WALL_T + 2.0
-    crop = Box(ox, oy, 31.0, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate(
+    ox = TOF_HOLE_PITCH + 2.0 * CLIFF_POST_R + 2.0  # 30.2mm (外周壁 r=91.2mm 非接触)
+    oy = 2.0 * CLIFF_APERTURE_R + 2.4               # 16.0mm (底板リング 1.2mm で2本スタンドオフを連結)
+    crop = Box(ox, oy, CLIFF_TOF_Z + 1.0, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate(
         (CLIFF_TOF_X, -CLIFF_TOF_Y, -0.5)
     )
     return _crop_and_center(src, crop)
 
 
 def build_fit_horiz_tof(bottom=None):
-    """水平前 ToF スロット＆45°ペンタゴン窓＋90°上蓋 M3 ボス（+4.0mm 退避）検証用ピース。"""
+    """水平前 ToF 2穴M3ネジ止めボス＆45°ペンタゴン窓＋90°上蓋 M3 ボス（+4.0mm 退避）検証用ピース。"""
     src = bottom if bottom is not None else build_bottom_chassis()
-    hw = HORIZ_TOF_PCB_X + 2.0 * HORIZ_TOF_WALL_T + 3.0
+    hw = 2.0 * HORIZ_TOF_BOSS_X_OUT + 4.0  # 32.0mm
     crop = Box(hw, 20.0, BASE_H + 1.0, align=(Align.CENTER, Align.MIN, Align.MIN)).translate(
         (0.0, 76.0, -0.5)
     )
