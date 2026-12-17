@@ -6,6 +6,23 @@ final class CoreHapticsPlugin: NSObject, FlutterPlugin {
   private let hapticQueue = DispatchQueue(label: "ai_bot.haptics.queue")
   private var engine: CHHapticEngine?
   private var activePlayer: CHHapticPatternPlayer?
+  private var foregroundObserver: NSObjectProtocol?
+
+  override init() {
+    super.init()
+    foregroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.willEnterForegroundNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      self?.hapticQueue.async {
+        guard let self = self else { return }
+        self.activePlayer = nil
+        self.engine?.stop(completionHandler: nil)
+        self.engine = nil
+      }
+    }
+  }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = CoreHapticsPlugin()
@@ -17,6 +34,9 @@ final class CoreHapticsPlugin: NSObject, FlutterPlugin {
   }
 
   deinit {
+    if let obs = foregroundObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
     engine?.stop(completionHandler: nil)
   }
 
@@ -42,12 +62,22 @@ final class CoreHapticsPlugin: NSObject, FlutterPlugin {
 
   private func ensureEngineLocked() -> CHHapticEngine? {
     if let existing = engine {
-      try? existing.start()
-      return existing
+      do {
+        try existing.start()
+        return existing
+      } catch {
+        activePlayer = nil
+        existing.stop(completionHandler: nil)
+        engine = nil
+      }
     }
     guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
       return nil
     }
+    return createAndStartEngineLocked()
+  }
+
+  private func createAndStartEngineLocked() -> CHHapticEngine? {
     do {
       let newEngine = try CHHapticEngine()
       newEngine.playsHapticsOnly = true
@@ -62,7 +92,11 @@ final class CoreHapticsPlugin: NSObject, FlutterPlugin {
         self?.hapticQueue.async {
           guard let self = self else { return }
           self.activePlayer = nil
-          try? self.engine?.start()
+          do {
+            try self.engine?.start()
+          } catch {
+            self.engine = nil
+          }
         }
       }
       try newEngine.start()

@@ -322,6 +322,21 @@ class _VisionMonitorScreenState() extends ConsumerState<VisionMonitorScreen> {
     );
   }
 
+  Widget _buildPaneContainer({
+    required Widget child,
+    EdgeInsetsGeometry? padding,
+    Clip clipBehavior = Clip.none,
+  }) => Container(
+    padding: padding,
+    clipBehavior: clipBehavior,
+    decoration: BoxDecoration(
+      color: const Color(0xFF151B28),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: Colors.white24),
+    ),
+    child: child,
+  );
+
   Widget _buildCameraPane() {
     return Consumer(
       builder: (context, ref, _) {
@@ -343,12 +358,7 @@ class _VisionMonitorScreenState() extends ConsumerState<VisionMonitorScreen> {
             : 4.0 / 3.0;
         final effectiveAspect = _cameraAspectRatio ?? fallbackAspect;
 
-        return Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF151B28),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white24),
-          ),
+        return _buildPaneContainer(
           clipBehavior: Clip.antiAlias,
           child: Stack(
             fit: StackFit.expand,
@@ -463,13 +473,8 @@ class _VisionMonitorScreenState() extends ConsumerState<VisionMonitorScreen> {
         final pose = spatial.pose;
         final yawDeg = (pose.rearYawRad * 180.0 / math.pi).round();
 
-        return Container(
+        return _buildPaneContainer(
           padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF151B28),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white24),
-          ),
           child: Column(
             children: [
               Row(
@@ -557,13 +562,8 @@ class _VisionMonitorScreenState() extends ConsumerState<VisionMonitorScreen> {
     return Consumer(
       builder: (context, ref, _) {
         final face = ref.watch(robotControllerProvider.select((ui) => ui.face));
-        return Container(
+        return _buildPaneContainer(
           padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF151B28),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white24),
-          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

@@ -146,10 +146,11 @@ extension RobotControllerMotion on RobotController {
   }
 
   Future<void> _performHappyDance(int epoch) async {
+    final profile = _ui.settings.faceStyle.profile;
     unawaited(_haptics.play(PetHapticPattern.dance));
     _ui = _ui.copyWith(
       mood: RobotMood.happy,
-      statusBanner: 'わーい！うれしいダンス中 🐶✨',
+      statusBanner: 'わーい！うれしいダンス中 ${profile.avatarEmoji}✨',
     );
     const steps = <(int, int, int)>[
       (50, -50, 220),

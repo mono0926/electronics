@@ -23,15 +23,8 @@ class const WaypointDriveResult({
 
 /// A* 経路計画と 6-DoF 姿勢ベースの P 制御経由点追従ロジック。
 class const PathPlanner._() {
-  static double normalizeAngleRad(double rad) {
-    var a = rad % (2 * math.pi);
-    if (a > math.pi) {
-      a -= 2 * math.pi;
-    } else if (a <= -math.pi) {
-      a += 2 * math.pi;
-    }
-    return a;
-  }
+  static double normalizeAngleRad(double rad) =>
+      OccupancyGrid.normalizeAngleRad(rad);
 
   /// ARKit XZ 平面上のベクトル `(dx, dz)` に対応する方位角 rad (-Z=0, +X=+pi/2) を返す。
   static double headingRadForDelta(double dx, double dz) => math.atan2(dx, -dz);

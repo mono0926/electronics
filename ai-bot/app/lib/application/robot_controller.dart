@@ -154,6 +154,7 @@ class RobotController() extends Notifier<RobotUiState> {
   Timer? _petResetTimer;
   Timer? _petLiveIdleTimer;
   Timer? _liveIdleTimer;
+  Timer? _turnCompleteGraceTimer;
   Timer? _smileResetTimer;
   Timer? _idleTimer;
   DateTime _lastActivityAt = DateTime.now();
@@ -169,6 +170,8 @@ class RobotController() extends Notifier<RobotUiState> {
   bool _isStartingLive = false;
   bool _isReconnectingLive = false;
   bool _wantsLiveSession = false;
+  bool _autoResumedThisSession = false;
+  bool _pendingTurnComplete = false;
   bool _liveConnectionHadError = false;
   bool _bleBannerIsError = false;
   bool _petTriggeredLive = false;
@@ -227,26 +230,39 @@ class RobotController() extends Notifier<RobotUiState> {
     return !diff.isNegative && diff <= _telemetryFreshMaxAge;
   }
 
-  bool get _frontSensorHealthy {
+  bool _isDirectionSensorHealthy({required bool isRear}) {
     if (state.telemetry.isCliffBlocked || state.telemetry.isEstopActive) {
       return false;
     }
     if (state.settings.demoMode) {
       return true;
     }
-    final tofHealthy = _isTelemetryFresh && state.telemetry.isFrontTofAvailable;
-    return tofHealthy || state.face.hasFrontTrueDepth;
+    final tofAvailable = isRear
+        ? state.telemetry.isRearTofAvailable
+        : state.telemetry.isFrontTofAvailable;
+    final depthAvailable = isRear
+        ? state.face.hasRearLidarDepth
+        : state.face.hasFrontTrueDepth;
+    return (_isTelemetryFresh && tofAvailable) || depthAvailable;
   }
 
-  bool get _rearSensorHealthy {
-    if (state.telemetry.isCliffBlocked || state.telemetry.isEstopActive) {
-      return false;
+  bool get _frontSensorHealthy => _isDirectionSensorHealthy(isRear: false);
+
+  bool get _rearSensorHealthy => _isDirectionSensorHealthy(isRear: true);
+
+  void _clearFollowState({bool clearModeToIdle = false}) {
+    if (state.followMode == FollowMode.off &&
+        !state.isSearchingTarget &&
+        !clearModeToIdle) {
+      return;
     }
-    if (state.settings.demoMode) {
-      return true;
-    }
-    final tofHealthy = _isTelemetryFresh && state.telemetry.isRearTofAvailable;
-    return tofHealthy || state.face.hasRearLidarDepth;
+    state = state.copyWith(
+      followMode: FollowMode.off,
+      isSearchingTarget: false,
+      mode: clearModeToIdle
+          ? (state.liveConnected ? RobotMode.liveAi : RobotMode.idle)
+          : null,
+    );
   }
 
   int get _effectiveFrontDistanceMm {
@@ -338,6 +354,13 @@ class RobotController() extends Notifier<RobotUiState> {
     _spatialSub = _spatial.spatialStream.listen(_onSpatialUpdated);
     _outputLevelSub = _audio.outputLevelStream.listen((rawLevel) {
       final level = rawLevel.clamp(0.0, 1.0);
+      if (level > 0.01) {
+        _turnCompleteGraceTimer?.cancel();
+        _turnCompleteGraceTimer = null;
+      } else if (_pendingTurnComplete &&
+          (state.speechLevel > 0.01 || _turnCompleteGraceTimer == null)) {
+        _scheduleTurnCompleteRelease(const Duration(milliseconds: 250));
+      }
       if (level == 0.0 && state.speechLevel == 0.0) {
         return;
       }
@@ -350,12 +373,26 @@ class RobotController() extends Notifier<RobotUiState> {
         return;
       }
       if (!connected) {
+        if (_wantsLiveSession &&
+            !_autoResumedThisSession &&
+            (_live.latestResumptionHandle?.isNotEmpty ?? false) &&
+            state.thermalLevel != DeviceThermalLevel.critical) {
+          _autoResumedThisSession = true;
+          _pendingResumptionHandle = _live.latestResumptionHandle;
+          _connectedLivePersona = null;
+          _clearPendingTurnComplete();
+          state = state.copyWith(liveConnected: false, speechLevel: 0);
+          unawaited(_stopLiveMediaStreams());
+          unawaited(_attemptUnexpectedDropResume());
+          return;
+        }
         _connectedLivePersona = null;
         _wantsLiveSession = false;
         _petTriggeredLive = false;
         _petLiveIdleTimer?.cancel();
         _petLiveIdleTimer = null;
         _cancelLiveIdleTimer();
+        _clearPendingTurnComplete();
       } else {
         _connectedLivePersona ??= state.settings.faceStyle.persona;
       }
@@ -435,6 +472,7 @@ class RobotController() extends Notifier<RobotUiState> {
     );
 
     if (!kIsWeb) {
+      _startIdleTimer();
       // 音声ウェイクワード待機は重い DualCam 起動を待たず並列で即立ち上げ、起動直後から音声応答可能にする
       await Future.wait([
         _syncWakeWordListening(),
@@ -450,6 +488,30 @@ class RobotController() extends Notifier<RobotUiState> {
         }(),
       ]);
     }
+  }
+
+  void _startIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!ref.mounted ||
+          state.liveConnected ||
+          state.followMode != FollowMode.off ||
+          state.spatial.isActive ||
+          _isDrainingQueue) {
+        return;
+      }
+      if (state.mood == RobotMood.sleepy && !kIsWeb) {
+        unawaited(_haptics.play(PetHapticPattern.heartbeat));
+        return;
+      }
+      if (DateTime.now().difference(_lastActivityAt) >= _idleSleepTimeout &&
+          state.mood != RobotMood.sleepy) {
+        state = state.copyWith(
+          mood: RobotMood.sleepy,
+          statusBanner: 'すやすやおひるね中…（なでなでして起こしてね）',
+        );
+      }
+    });
   }
 
   Future<void> _startCameraIfPermitted(RobotSettings settings) async {
@@ -475,27 +537,6 @@ class RobotController() extends Notifier<RobotUiState> {
           lidarActive: started.lidarActive,
         ),
       );
-      _idleTimer?.cancel();
-      _idleTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-        if (!ref.mounted ||
-            state.liveConnected ||
-            state.followMode != FollowMode.off ||
-            state.spatial.isActive ||
-            _isDrainingQueue) {
-          return;
-        }
-        if (state.mood == RobotMood.sleepy && !kIsWeb) {
-          unawaited(_haptics.play(PetHapticPattern.heartbeat));
-          return;
-        }
-        if (DateTime.now().difference(_lastActivityAt) >= _idleSleepTimeout &&
-            state.mood != RobotMood.sleepy) {
-          state = state.copyWith(
-            mood: RobotMood.sleepy,
-            statusBanner: 'すやすやおひるね中…（なでなでして起こしてね）',
-          );
-        }
-      });
     } on Object catch (_) {
       // 実機外では無視
     }
@@ -654,12 +695,7 @@ class RobotController() extends Notifier<RobotUiState> {
   Future<void> manualDrive(int leftPct, int rightPct) async {
     _cancelQueuedActions();
     _cancelSpatialNavigation();
-    if (state.followMode != FollowMode.off || state.isSearchingTarget) {
-      state = state.copyWith(
-        followMode: FollowMode.off,
-        isSearchingTarget: false,
-      );
-    }
+    _clearFollowState();
     await sendMotor(leftPct, rightPct);
   }
 
@@ -701,7 +737,7 @@ class RobotController() extends Notifier<RobotUiState> {
       statusBanner: switch (nextMode) {
         FollowMode.off =>
           state.liveConnected
-              ? 'Gemini Live 会話中（音声＋映像ストリーミング）'
+              ? _connectedBanner(state.settings)
               : _defaultBanner(state.settings),
         FollowMode.face =>
           state.liveConnected
@@ -801,13 +837,7 @@ class RobotController() extends Notifier<RobotUiState> {
   void _haltActiveMotion() {
     _cancelQueuedActions();
     _cancelSpatialNavigation();
-    if (state.followMode != FollowMode.off || state.isSearchingTarget) {
-      state = state.copyWith(
-        followMode: FollowMode.off,
-        isSearchingTarget: false,
-        mode: state.liveConnected ? RobotMode.liveAi : RobotMode.idle,
-      );
-    }
+    _clearFollowState(clearModeToIdle: true);
     unawaited(_ble.sendMotor(leftPct: 0, rightPct: 0));
   }
 
@@ -836,6 +866,7 @@ class RobotController() extends Notifier<RobotUiState> {
     _petResetTimer?.cancel();
     _petLiveIdleTimer?.cancel();
     _cancelLiveIdleTimer();
+    _turnCompleteGraceTimer?.cancel();
     _smileResetTimer?.cancel();
     _idleTimer?.cancel();
     unawaited(_bleStatusSub?.cancel());

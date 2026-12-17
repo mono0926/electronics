@@ -55,9 +55,14 @@ class const IllustratedFaceView({
 class _IllustratedFaceViewState()
     extends State<IllustratedFaceView>
     with SingleTickerProviderStateMixin {
+  final _rng = math.Random();
   late final AnimationController _animController;
   IllustratedCharacterAssets? _precachedAssets;
   double _lastAnimValue = 0;
+  double _elapsedSec = 0;
+  double _nextSaccadeSec = 2.2;
+  double _saccadeX = 0;
+  double _saccadeY = 0;
   double _smoothGazeX = 0;
   double _smoothGazeY = 0;
 
@@ -79,12 +84,29 @@ class _IllustratedFaceViewState()
     final current = _animController.value;
     final deltaVal = current >= _lastAnimValue
         ? current - _lastAnimValue
-        : (1.0 - _lastAnimValue) + current;
+        : (1 - _lastAnimValue) + current;
     _lastAnimValue = current;
-    final dt = (deltaVal * 10.8).clamp(0.0, 0.05);
-    final alpha = 1.0 - math.exp(-dt * 10.0);
-    final targetX = widget.gazeOffset.dx.clamp(-1.0, 1.0);
-    final targetY = widget.gazeOffset.dy.clamp(-1.0, 1.0);
+    final dt = (deltaVal * 10.8).clamp(0, 0.05);
+    _elapsedSec += dt;
+
+    if (widget.gazeOffset.distance <= 0.01 &&
+        widget.mood != RobotMood.sleepy &&
+        _elapsedSec >= _nextSaccadeSec) {
+      _nextSaccadeSec = _elapsedSec + 2 + _rng.nextDouble() * 1.8;
+      _saccadeX = (_rng.nextDouble() * 2 - 1) * 0.14;
+      _saccadeY = (_rng.nextDouble() * 2 - 1) * 0.08;
+    }
+
+    final (targetX, targetY) = switch (widget) {
+      _ when widget.gazeOffset.distance > 0.01 => (
+        widget.gazeOffset.dx.clamp(-1.0, 1.0),
+        widget.gazeOffset.dy.clamp(-1.0, 1.0),
+      ),
+      _ when widget.mood == RobotMood.sleepy => (0.0, 0.18),
+      _ => (_saccadeX, _saccadeY),
+    };
+
+    final alpha = 1 - math.exp(-dt * 10);
     _smoothGazeX += (targetX - _smoothGazeX) * alpha;
     _smoothGazeY += (targetY - _smoothGazeY) * alpha;
   }
@@ -172,26 +194,37 @@ class _IllustratedFaceViewState()
             final phase = t * 2 * math.pi;
             final elapsedSec = t * 10.8;
 
-            final breathWave = math.sin(phase * 2.0);
-            final breathY = breathWave * 4.0;
-            final squashX = 1.0 + breathWave * 0.006;
-            final squashY = 1.0 - breathWave * 0.008;
-            final oledDriftX = math.sin(phase) * 3.0;
-            final oledDriftY = math.cos(phase) * 2.0;
-            final gazeDx = _smoothGazeX * 14.0;
-            final gazeDy = _smoothGazeY * 9.0;
+            final breathWave = math.sin(phase * 2);
+            final moodBounceY = switch (widget.mood) {
+              RobotMood.happy => -math.sin(phase * 4).abs() * 4,
+              RobotMood.listening => 2,
+              _ => 0,
+            };
+            final breathY = breathWave * 4 + moodBounceY;
+            final squashX = 1 + breathWave * 0.006;
+            final squashY = 1 - breathWave * 0.008;
+            final oledDriftX = math.sin(phase) * 3;
+            final oledDriftY = math.cos(phase) * 2;
+            final gazeDx = _smoothGazeX * 14;
+            final gazeDy = _smoothGazeY * 9;
 
             final speakOpacity = _computeSpeakOpacity(phase);
             final blinkOpacity = _computeBlinkOpacity(elapsedSec);
             final sleepyOpacity = widget.mood == RobotMood.sleepy ? 1.0 : 0.0;
 
+            final moodScale = switch (widget.mood) {
+              RobotMood.surprised => 1.12,
+              RobotMood.listening => 1.1,
+              _ => 1.08 + speakOpacity * 0.012,
+            };
             final petScale = widget.isBeingPetted
-                ? 1.09 + 0.015 * math.sin(phase * 8.0)
-                : 1.08 + speakOpacity * 0.012;
+                ? 1.09 + 0.015 * math.sin(phase * 8)
+                : moodScale;
             final tiltAngle = switch (widget.mood) {
               RobotMood.curious => 0.055 + math.sin(phase * 1.5) * 0.015,
+              RobotMood.listening => -0.025 + math.sin(phase) * 0.01,
               RobotMood.sleepy => -0.04 + math.sin(phase) * 0.015,
-              _ => widget.isBeingPetted ? math.sin(phase * 6.0) * 0.03 : 0.0,
+              _ => widget.isBeingPetted ? math.sin(phase * 6) * 0.03 : 0.0,
             };
             final perspective = Matrix4.identity()
               ..setEntry(3, 2, 0.0011)

@@ -63,11 +63,13 @@ class _DogFacePainter({
     final gy = (gazeY.clamp(0.0, 1.0) - 0.5) * 2.0;
     final headBob =
         math.sin(phase) * (isHappy ? minDim * 0.022 : minDim * 0.010);
-    final headTilt = switch (mood) {
-      RobotMood.curious => 0.09 + math.sin(phase * 1.4) * 0.02,
-      RobotMood.sleepy => -0.04 + math.sin(phase) * 0.015,
-      _ => isBeingPetted ? math.sin(phase * 5.0) * 0.04 : gx * 0.035,
-    };
+    final headTilt = computeKawaiiHeadTilt(
+      mood: mood,
+      isBeingPetted: isBeingPetted,
+      phase: phase,
+      gx: gx,
+      petFreq: 5,
+    );
 
     final unit = math.min(size.width * 0.56, size.height * 0.88);
     final headCenter = Offset(
@@ -351,36 +353,26 @@ class _DogFacePainter({
   ) {
     final eyeR = unit * 0.078;
     if (isHappy && blinkOpen > 0.4) {
-      final path = Path()
-        ..moveTo(x - eyeR, y + eyeR * 0.16)
-        ..quadraticBezierTo(x, y - eyeR * 0.85, x + eyeR, y + eyeR * 0.16);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = const Color(0xFF4E2A0E)
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = unit * 0.022,
+      drawKawaiiHappyEyeArch(
+        canvas,
+        center: Offset(x, y),
+        halfWidth: eyeR,
+        rise: eyeR * 0.85,
+        dipY: eyeR * 0.16,
+        color: const Color(0xFF4E2A0E),
+        strokeWidth: unit * 0.022,
       );
       return;
     }
 
     if (blinkOpen < 0.25) {
-      final path = Path()
-        ..moveTo(x - eyeR, y)
-        ..quadraticBezierTo(
-          x,
-          y + (isSleepy ? eyeR * 0.35 : eyeR * 0.12),
-          x + eyeR,
-          y,
-        );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = const Color(0xFF4E2A0E)
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = unit * 0.020,
+      drawKawaiiClosedEyeLid(
+        canvas,
+        center: Offset(x, y),
+        halfWidth: eyeR,
+        dip: isSleepy ? eyeR * 0.35 : eyeR * 0.12,
+        color: const Color(0xFF4E2A0E),
+        strokeWidth: unit * 0.020,
       );
       return;
     }

@@ -61,11 +61,15 @@ class _KawaiiCatFacePainter({
     final bobSpeed = isHappy ? 3.0 : (isSleepy ? 0.6 : 1.0);
     final bobAmp = isHappy ? minDim * 0.022 : minDim * 0.011;
     final headBob = math.sin(phase * bobSpeed) * bobAmp;
-    final wiggleRad = isBeingPetted
-        ? math.sin(phase * 5.0) * 0.045
-        : (mood == RobotMood.curious
-              ? 0.09 + math.sin(phase * 1.4) * 0.02
-              : (isHappy ? math.sin(phase * 3.0) * 0.022 : gx * 0.035));
+    final wiggleRad = computeKawaiiHeadTilt(
+      mood: mood,
+      isBeingPetted: isBeingPetted,
+      phase: phase,
+      gx: gx,
+      petFreq: 5,
+      petAmp: 0.045,
+      happyAmp: 0.022,
+    );
 
     final headRadius = minDim * 0.36;
     final headCenter = Offset(
@@ -300,45 +304,28 @@ class _KawaiiCatFacePainter({
     required double phase,
   }) {
     if (isHappy && blinkOpen > 0.4) {
-      final archPaint = Paint()
-        ..color = const Color(0xFF543348)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(4, r * 0.24)
-        ..strokeCap = StrokeCap.round;
-      final archPath = Path()
-        ..moveTo(center.dx - r * 0.78, center.dy + r * 0.16)
-        ..quadraticBezierTo(
-          center.dx,
-          center.dy - r * 0.72,
-          center.dx + r * 0.78,
-          center.dy + r * 0.16,
-        );
-      canvas
-        ..drawPath(archPath, archPaint)
-        ..drawLine(
-          Offset(center.dx + r * 0.74, center.dy + r * 0.04),
-          Offset(center.dx + r * 0.98, center.dy - r * 0.18),
-          archPaint..strokeWidth = math.max(2.5, r * 0.14),
-        );
+      drawKawaiiHappyEyeArch(
+        canvas,
+        center: center,
+        halfWidth: r * 0.78,
+        rise: r * 0.72,
+        dipY: r * 0.16,
+        color: const Color(0xFF543348),
+        strokeWidth: math.max(4, r * 0.24),
+        wingLashStrokeWidth: math.max(2.5, r * 0.14),
+      );
       return;
     }
 
     if (blinkOpen < 0.25) {
-      final sleepPaint = Paint()
-        ..color = const Color(0xFF5D3A50)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(3.5, r * 0.20)
-        ..strokeCap = StrokeCap.round;
-      final sweep = isSleepy ? r * 0.28 : r * 0.12;
-      final path = Path()
-        ..moveTo(center.dx - r * 0.74, center.dy)
-        ..quadraticBezierTo(
-          center.dx,
-          center.dy + sweep,
-          center.dx + r * 0.74,
-          center.dy,
-        );
-      canvas.drawPath(path, sleepPaint);
+      drawKawaiiClosedEyeLid(
+        canvas,
+        center: center,
+        halfWidth: r * 0.74,
+        dip: isSleepy ? r * 0.28 : r * 0.12,
+        color: const Color(0xFF5D3A50),
+        strokeWidth: math.max(3.5, r * 0.20),
+      );
       return;
     }
 

@@ -135,14 +135,26 @@ class BleRobotService({
     return verify.isNotEmpty && verify.first == BleProtocol.authResultOk;
   }
 
+  Future<void> _cancelScanSub() async {
+    final sub = _scanSub;
+    _scanSub = null;
+    await sub?.cancel();
+  }
+
+  void _failScanIfActive(int epoch, Object error) {
+    if (!_disposed && !_demoMode && epoch == _scanEpoch) {
+      _emitError('BLE スキャン失敗（Bluetooth・権限を確認）: $error');
+      _updateStatus(BleConnectionStatus.disconnected);
+    }
+  }
+
   void setDemoMode(bool enabled) {
     _demoMode = enabled;
     if (enabled) {
       final wasScanning = _status == BleConnectionStatus.scanning;
       _scanEpoch++;
       _abortActiveWaits();
-      unawaited(_scanSub?.cancel());
-      _scanSub = null;
+      unawaited(_cancelScanSub());
       if (wasScanning) {
         unawaited(_safeStopScan());
       }
@@ -207,15 +219,11 @@ class BleRobotService({
       supported =
           await (isSupportedCheck?.call() ?? FlutterBluePlus.isSupported);
     } on Object catch (e) {
-      if (!_disposed && !_demoMode && epoch == _scanEpoch) {
-        _emitError('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
-        _updateStatus(BleConnectionStatus.disconnected);
-      }
+      _failScanIfActive(epoch, e);
       return;
     }
     if (_disposed || _demoMode || epoch != _scanEpoch) {
-      await _scanSub?.cancel();
-      _scanSub = null;
+      await _cancelScanSub();
       return;
     }
     if (!supported) {
@@ -237,8 +245,7 @@ class BleRobotService({
         ) ??
         BluetoothAdapterState.unknown;
     if (_disposed || _demoMode || epoch != _scanEpoch) {
-      await _scanSub?.cancel();
-      _scanSub = null;
+      await _cancelScanSub();
       return;
     }
     if (adapterState != BluetoothAdapterState.on) {
@@ -292,14 +299,11 @@ class BleRobotService({
         }
       },
       onError: (Object e, StackTrace _) {
-        final sub = _scanSub;
-        _scanSub = null;
-        unawaited(sub?.cancel());
+        unawaited(_cancelScanSub());
         if (!_disposed && !_demoMode && epoch == _scanEpoch) {
           _scanEpoch++;
           _abortActiveWaits();
-          _emitError('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
-          _updateStatus(BleConnectionStatus.disconnected);
+          _failScanIfActive(epoch + 1, e);
         }
       },
       cancelOnError: true,
@@ -319,18 +323,13 @@ class BleRobotService({
         );
       }
     } on Object catch (e) {
-      await _scanSub?.cancel();
-      _scanSub = null;
-      if (!_disposed && !_demoMode && epoch == _scanEpoch) {
-        _emitError('BLE スキャン失敗（Bluetooth・権限を確認）: $e');
-        _updateStatus(BleConnectionStatus.disconnected);
-      }
+      await _cancelScanSub();
+      _failScanIfActive(epoch, e);
       return;
     }
 
     if (_disposed || _demoMode || epoch != _scanEpoch) {
-      await _scanSub?.cancel();
-      _scanSub = null;
+      await _cancelScanSub();
       return;
     }
 
@@ -343,11 +342,9 @@ class BleRobotService({
       epoch: epoch,
     );
 
-    await _scanSub?.cancel();
-    _scanSub = null;
+    await _cancelScanSub();
     if (_disposed || _demoMode || epoch != _scanEpoch) {
-      await _scanSub?.cancel();
-      _scanSub = null;
+      await _cancelScanSub();
       return;
     }
     if (_status == BleConnectionStatus.scanning) {

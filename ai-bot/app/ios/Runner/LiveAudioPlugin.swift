@@ -208,6 +208,7 @@ private final class OutputLevelStreamHandler: NSObject, FlutterStreamHandler {
 
 final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private let audioQueue = DispatchQueue(label: "ai_bot.audio.engine")
+  private let audioQueueKey = DispatchSpecificKey<UInt8>()
   private var audioEngine: AVAudioEngine?
   private var playerNode: AVAudioPlayerNode?
   private var playFormat: AVAudioFormat?
@@ -220,6 +221,9 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var isConfiguringSession = false
   private var consecutiveRestartFailures = 0
   private let maxConsecutiveRestartFailures = 4
+  private var pendingScheduledBuffers = 0
+  private let maxPendingScheduledBuffers = 120
+  private var playbackScheduleEpoch: UInt64 = 0
 
   private let captureStateLock = NSLock()
   private var _isCapturing = false
@@ -236,23 +240,11 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
-  private let sinkLock = NSLock()
-  private var _eventSink: FlutterEventSink?
-  private var eventSink: FlutterEventSink? {
-    get {
-      sinkLock.lock()
-      defer { sinkLock.unlock() }
-      return _eventSink
-    }
-    set {
-      sinkLock.lock()
-      _eventSink = newValue
-      sinkLock.unlock()
-    }
-  }
+  private let eventSink = LockedEventSink()
 
   override init() {
     super.init()
+    audioQueue.setSpecific(key: audioQueueKey, value: 1)
     let nc = NotificationCenter.default
     sessionObservers.append(
       nc.addObserver(
@@ -304,6 +296,22 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         }
       }
     )
+    sessionObservers.append(
+      nc.addObserver(
+        forName: AVAudioSession.mediaServicesWereResetNotification,
+        object: AVAudioSession.sharedInstance(),
+        queue: nil
+      ) { [weak self] _ in
+        self?.audioQueue.async {
+          guard let self = self else { return }
+          self.teardownEngineLocked()
+          if self.isCapturing {
+            self.consecutiveRestartFailures = 0
+            self.scheduleEngineRestartLocked(delaySec: 0.30, reason: "media_services_reset")
+          }
+        }
+      }
+    )
   }
 
   deinit {
@@ -316,6 +324,14 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       nc.removeObserver(obs)
     }
     sessionObservers.removeAll()
+    if DispatchQueue.getSpecific(key: audioQueueKey) != nil {
+      teardownEngineLocked()
+    } else {
+      audioQueue.sync {
+        teardownEngineLocked()
+      }
+    }
+    _ = AudioSessionCoordinator.shared.release(.liveAudio)
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -342,12 +358,12 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
     -> FlutterError?
   {
-    eventSink = events
+    eventSink.set(events)
     return nil
   }
 
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink = nil
+    eventSink.clear()
     return nil
   }
 
@@ -402,6 +418,8 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private func teardownEngineLocked() {
     restartWorkItem?.cancel()
     restartWorkItem = nil
+    playbackScheduleEpoch &+= 1
+    pendingScheduledBuffers = 0
     if let obs = configChangeObserver {
       NotificationCenter.default.removeObserver(obs)
       configChangeObserver = nil
@@ -412,17 +430,20 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     activeLevelMonitor = nil
     // 先にエンジンとプレイヤーを完全停止してから removeTap することで、
     // リアルタイム音声スレッドとの破棄競合（メモリ破壊・NSException）を防止する
-    if let engine = audioEngine {
-      playerNode?.stop()
-      if engine.isRunning {
-        engine.stop()
+    try? ObjCGuard.run("teardownEngine") { [weak self] in
+      guard let self = self else { return }
+      if let engine = self.audioEngine {
+        self.playerNode?.stop()
+        if engine.isRunning {
+          engine.stop()
+        }
+        self.playerNode?.removeTap(onBus: 0)
+        engine.inputNode.removeTap(onBus: 0)
+        engine.reset()
+      } else {
+        self.playerNode?.stop()
+        self.playerNode?.removeTap(onBus: 0)
       }
-      playerNode?.removeTap(onBus: 0)
-      engine.inputNode.removeTap(onBus: 0)
-      engine.reset()
-    } else {
-      playerNode?.stop()
-      playerNode?.removeTap(onBus: 0)
     }
     audioEngine = nil
     playerNode = nil
@@ -438,6 +459,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     isConfiguringSession = true
     defer { isConfiguringSession = false }
 
+    AudioSessionCoordinator.shared.forceAcquireLiveAudio()
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(
       .playAndRecord,
@@ -476,12 +498,15 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         interleaved: false
       )!
 
-      engine.attach(player)
-      engine.connect(player, to: engine.mainMixerNode, format: playbackFmt)
-      _ = engine.outputNode
+      var hwFormat: AVAudioFormat!
+      try ObjCGuard.run("setupAudioGraph") {
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: playbackFmt)
+        _ = engine.outputNode
+        hwFormat = inputNode.outputFormat(forBus: 0)
+      }
 
-      let hwFormat = inputNode.outputFormat(forBus: 0)
-      guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 else {
+      guard let validHwFormat = hwFormat, validHwFormat.sampleRate > 0 && validHwFormat.channelCount > 0 else {
         throw NSError(
           domain: "LiveAudioPlugin",
           code: -1,
@@ -492,29 +517,35 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         )
       }
 
-      inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) {
-        [weak self, tapConverter] buffer, _ in
-        guard let self = self, self.isCapturing,
-          let pcmData = tapConverter.convertToPcm16k(buffer)
-        else { return }
-        DispatchQueue.main.async { [weak self] in
-          self?.eventSink?(FlutterStandardTypedData(bytes: pcmData))
+      try ObjCGuard.run("installInputTap") { [weak self, tapConverter] in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) {
+          buffer, _ in
+          guard let self = self, self.isCapturing,
+            let pcmData = tapConverter.convertToPcm16k(buffer)
+          else { return }
+          self.eventSink.sendOnMain(FlutterStandardTypedData(bytes: pcmData))
         }
       }
       tapInstalled = true
 
-      player.installTap(onBus: 0, bufferSize: 1024, format: nil) {
-        [weak self, levelMonitor] buffer, _ in
-        guard let self = self,
-          let (level, epoch) = levelMonitor.computeLevelIfDue(buffer)
-        else { return }
-        self.outputLevelHandler.send(level, epoch: epoch)
+      try ObjCGuard.run("installPlayerTap") { [weak self, levelMonitor] in
+        player.installTap(onBus: 0, bufferSize: 1024, format: nil) {
+          buffer, _ in
+          guard let self = self,
+            let (level, epoch) = levelMonitor.computeLevelIfDue(buffer)
+          else { return }
+          self.outputLevelHandler.send(level, epoch: epoch)
+        }
       }
       playerTapInstalled = true
 
-      engine.prepare()
+      try ObjCGuard.run("prepareAudioEngine") {
+        engine.prepare()
+      }
       try engine.start()
-      player.play()
+      try ObjCGuard.run("startPlayerNode") {
+        player.play()
+      }
 
       audioEngine = engine
       playerNode = player
@@ -543,17 +574,19 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     } catch {
       tapConverter.invalidate()
       levelMonitor.invalidate()
-      createdPlayer?.stop()
-      if engine.isRunning {
-        engine.stop()
+      try? ObjCGuard.run("rollbackAudioGraph") {
+        createdPlayer?.stop()
+        if engine.isRunning {
+          engine.stop()
+        }
+        if playerTapInstalled {
+          createdPlayer?.removeTap(onBus: 0)
+        }
+        if tapInstalled {
+          engine.inputNode.removeTap(onBus: 0)
+        }
+        engine.reset()
       }
-      if playerTapInstalled {
-        createdPlayer?.removeTap(onBus: 0)
-      }
-      if tapInstalled {
-        engine.inputNode.removeTap(onBus: 0)
-      }
-      engine.reset()
       teardownEngineLocked()
       throw error
     }
@@ -567,7 +600,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         self.isCapturing = true
         DispatchQueue.main.async { result(true) }
       } catch {
-        if !self.isCapturing {
+        if !self.isCapturing, AudioSessionCoordinator.shared.release(.liveAudio) {
           try? AVAudioSession.sharedInstance().setActive(
             false,
             options: .notifyOthersOnDeactivation
@@ -591,17 +624,22 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       guard let self = self else { return }
       self.isCapturing = false
       self.teardownEngineLocked()
-      try? AVAudioSession.sharedInstance().setActive(
-        false,
-        options: .notifyOthersOnDeactivation
-      )
+      if AudioSessionCoordinator.shared.release(.liveAudio) {
+        try? AVAudioSession.sharedInstance().setActive(
+          false,
+          options: .notifyOthersOnDeactivation
+        )
+      }
       DispatchQueue.main.async { result(nil) }
     }
   }
 
   private func playPcm24k(data: Data, result: @escaping FlutterResult) {
     audioQueue.async { [weak self] in
-      guard let self = self else { return }
+      guard let self = self, self.isCapturing else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
       do {
         try self.ensureEngineStarted()
       } catch {
@@ -635,10 +673,32 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             floatData[i] = Float(sample) / 32768.0
           }
         }
-        if !player.isPlaying {
-          player.play()
+        if self.pendingScheduledBuffers >= self.maxPendingScheduledBuffers {
+          try? ObjCGuard.run("overflowClearPlayback") {
+            player.stop()
+          }
+          self.playbackScheduleEpoch &+= 1
+          self.pendingScheduledBuffers = 0
         }
-        player.scheduleBuffer(pcmBuffer)
+        let expectedEpoch = self.playbackScheduleEpoch
+        self.pendingScheduledBuffers += 1
+        do {
+          try ObjCGuard.run("schedulePcmBuffer") {
+            if !player.isPlaying {
+              player.play()
+            }
+            player.scheduleBuffer(pcmBuffer) { [weak self] in
+              self?.audioQueue.async {
+                guard let self = self, self.playbackScheduleEpoch == expectedEpoch else { return }
+                self.pendingScheduledBuffers = max(0, self.pendingScheduledBuffers - 1)
+              }
+            }
+          }
+        } catch {
+          if self.playbackScheduleEpoch == expectedEpoch {
+            self.pendingScheduledBuffers = max(0, self.pendingScheduledBuffers - 1)
+          }
+        }
       }
       DispatchQueue.main.async { result(nil) }
     }
@@ -650,11 +710,17 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         DispatchQueue.main.async { result(nil) }
         return
       }
-      player.stop()
+      self.playbackScheduleEpoch &+= 1
+      self.pendingScheduledBuffers = 0
+      try? ObjCGuard.run("clearPlayback") {
+        player.stop()
+      }
       let nextEpoch = self.outputLevelHandler.advanceEpochAndReset()
       self.activeLevelMonitor?.reset(epoch: nextEpoch)
       if engine.isRunning {
-        player.play()
+        try? ObjCGuard.run("resumePlayerAfterClear") {
+          player.play()
+        }
       }
       DispatchQueue.main.async { result(nil) }
     }

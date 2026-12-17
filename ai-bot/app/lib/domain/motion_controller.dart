@@ -35,6 +35,19 @@ class const MotionController._() {
     return sensorHealthy == true && distanceMm == 0xFFFF;
   }
 
+  static MotorCommand _mixDifferential({
+    required double forward,
+    required double turn,
+    required int maxSpeedPct,
+  }) {
+    final rawLeft = (forward + turn) * maxSpeedPct;
+    final rawRight = (forward - turn) * maxSpeedPct;
+    return MotorCommand(
+      rawLeft.round().clamp(-maxSpeedPct, maxSpeedPct),
+      rawRight.round().clamp(-maxSpeedPct, maxSpeedPct),
+    );
+  }
+
   /// 前面カメラの顔バウンディングボックスから左右モーター指令を計算する。
   static MotorCommand computeFollowFace(
     FaceDetectionResult face, {
@@ -71,11 +84,10 @@ class const MotionController._() {
       }
     }
 
-    final rawLeft = (forward + turn) * maxSpeedPct;
-    final rawRight = (forward - turn) * maxSpeedPct;
-    return MotorCommand(
-      rawLeft.round().clamp(-maxSpeedPct, maxSpeedPct),
-      rawRight.round().clamp(-maxSpeedPct, maxSpeedPct),
+    return _mixDifferential(
+      forward: forward,
+      turn: turn,
+      maxSpeedPct: maxSpeedPct,
     );
   }
 
@@ -141,11 +153,10 @@ class const MotionController._() {
       forward = 0.78;
     }
 
-    final rawLeft = (forward + turn) * maxSpeedPct;
-    final rawRight = (forward - turn) * maxSpeedPct;
-    return MotorCommand(
-      rawLeft.round().clamp(-maxSpeedPct, maxSpeedPct),
-      rawRight.round().clamp(-maxSpeedPct, maxSpeedPct),
+    return _mixDifferential(
+      forward: forward,
+      turn: turn,
+      maxSpeedPct: maxSpeedPct,
     );
   }
 

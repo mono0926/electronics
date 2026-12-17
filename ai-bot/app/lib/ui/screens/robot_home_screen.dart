@@ -46,8 +46,12 @@ class _RobotHomeScreenState() extends State<RobotHomeScreen> {
           if (_showOverlay)
             const Positioned(
               left: 16,
+              right: 16,
               bottom: 66,
-              child: _ControlDrawer(),
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: _ControlDrawer(),
+              ),
             ),
         ],
       ),
@@ -437,7 +441,7 @@ class const _BottomTranscriptLayer({required final bool showOverlay})
 
     return Positioned(
       left: 16,
-      right: 140,
+      right: 224,
       bottom: 14,
       child: SafeArea(
         top: false,
@@ -627,9 +631,11 @@ class const _ControlDrawer() extends ConsumerWidget {
         color: Colors.black.withValues(alpha: 0.72),
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           // 手動十字キー
           Column(
             mainAxisSize: MainAxisSize.min,
@@ -763,6 +769,7 @@ class const _ControlDrawer() extends ConsumerWidget {
             ],
           ),
         ],
+        ),
       ),
     );
   }

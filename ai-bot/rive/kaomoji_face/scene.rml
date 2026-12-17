@@ -22,8 +22,8 @@
                 <Node x="0" y="0" name="BreathRig" id="0:110">
 
                     <!-- ========== 最前面: なでなでハート＆7感情ホログラフィックグリフ ========== -->
-                    <Node x="0" y="-128" opacity="0" name="PetHearts" id="0:18">
-                        <Shape x="-172" y="20" rotation="-0.18" name="HeartL">
+                    <Node x="0" y="-152" opacity="0" name="PetHearts" id="0:18">
+                        <Shape x="-184" y="8" rotation="-0.18" name="HeartL">
                             <PointsPath isClosed="true" name="P">
                                 <CubicDetachedVertex x="0" y="18" inRotation="-1.15" inDistance="10" outRotation="-1.99" outDistance="10"/>
                                 <CubicDetachedVertex x="-18" y="-4" inRotation="1.5708" inDistance="10" outRotation="-1.5708" outDistance="10"/>
@@ -32,7 +32,7 @@
                             </PointsPath>
                             <Fill name="F"><SolidColor colorValue="FFFF6BA8" name="C"/></Fill>
                         </Shape>
-                        <Shape x="174" y="10" rotation="0.22" name="HeartR">
+                        <Shape x="186" y="4" rotation="0.22" name="HeartR">
                             <PointsPath isClosed="true" name="P">
                                 <CubicDetachedVertex x="0" y="15" inRotation="-1.15" inDistance="9" outRotation="-1.99" outDistance="9"/>
                                 <CubicDetachedVertex x="-15" y="-3" inRotation="1.5708" inDistance="9" outRotation="-1.5708" outDistance="9"/>
@@ -41,7 +41,7 @@
                             </PointsPath>
                             <Fill name="F"><SolidColor colorValue="FFFF9EC7" name="C"/></Fill>
                         </Shape>
-                        <Shape x="20" y="-22" rotation="0.1" name="HeartC">
+                        <Shape x="18" y="-28" rotation="0.1" name="HeartC">
                             <PointsPath isClosed="true" name="P">
                                 <CubicDetachedVertex x="0" y="13" inRotation="-1.15" inDistance="8" outRotation="-1.99" outDistance="8"/>
                                 <CubicDetachedVertex x="-13" y="-3" inRotation="1.5708" inDistance="7" outRotation="-1.5708" outDistance="7"/>
@@ -225,25 +225,35 @@
                                 <Stroke thickness="8" cap="round" join="round" name="Crisp"><SolidColor colorValue="FFDDE8FF" name="C"/></Stroke>
                             </Shape>
 
-                            <!-- 閉じ笑顔口 (`‿`) -->
-                            <Shape x="0" y="34" name="MouthClosed" id="0:23">
-                                <PointsPath isClosed="false" name="P">
-                                    <CubicDetachedVertex x="-38" y="-8" inRotation="3.14159" inDistance="0" outRotation="0.82" outDistance="18"/>
-                                    <CubicDetachedVertex x="0" y="18" inRotation="3.14159" inDistance="14" outRotation="0" outDistance="14"/>
-                                    <CubicDetachedVertex x="38" y="-8" inRotation="2.32" inDistance="18" outRotation="0" outDistance="0"/>
-                                </PointsPath>
-                                <Stroke thickness="16" cap="round" join="round" name="Glow"><SolidColor colorValue="77FFE0B2" name="C"/><Feather strength="9" name="F"/></Stroke>
-                                <Stroke thickness="10" cap="round" join="round" name="Crisp"><SolidColor colorValue="FFFFF8E8" name="C"/></Stroke>
+                            <!-- 驚きネオン口 (`o` / `д`、MoodSurprised のみ表示) -->
+                            <Shape x="0" y="38" opacity="0" name="SurprisedMouthO" id="0:126">
+                                <Ellipse width="32" height="38" originX="0.5" originY="0.5" name="P"/>
+                                <Fill name="Inside"><SolidColor colorValue="5598F6FF" name="C"/></Fill>
+                                <Stroke thickness="14" name="Glow"><SolidColor colorValue="8898F6FF" name="C"/><Feather strength="8" name="F"/></Stroke>
+                                <Stroke thickness="8.5" name="Crisp"><SolidColor colorValue="FFFFF8E8" name="C"/></Stroke>
                             </Shape>
 
-                            <!-- 発話リップシンク開口 + 音連動サイドバー -->
-                            <Node x="0" y="40" scaleX="0.45" scaleY="0.12" opacity="0" name="MouthOpen" id="0:24">
-                                <Shape name="MouthCavity">
-                                    <Ellipse width="66" height="52" originX="0.5" originY="0.5" name="P"/>
-                                    <Fill name="Inside"><SolidColor colorValue="FFFF6E9C" name="C"/></Fill>
-                                    <Stroke thickness="14" name="Glow"><SolidColor colorValue="77FFE0B2" name="C"/><Feather strength="8" name="F"/></Stroke>
-                                    <Stroke thickness="9" name="Crisp"><SolidColor colorValue="FFFFF8E8" name="C"/></Stroke>
+                            <Node name="NormalMouthGroup" id="0:125">
+                                <!-- 閉じ笑顔口 (`‿`) -->
+                                <Shape x="0" y="34" name="MouthClosed" id="0:23">
+                                    <PointsPath isClosed="false" name="P">
+                                        <CubicDetachedVertex x="-38" y="-8" inRotation="3.14159" inDistance="0" outRotation="0.82" outDistance="18"/>
+                                        <CubicDetachedVertex x="0" y="18" inRotation="3.14159" inDistance="14" outRotation="0" outDistance="14"/>
+                                        <CubicDetachedVertex x="38" y="-8" inRotation="2.32" inDistance="18" outRotation="0" outDistance="0"/>
+                                    </PointsPath>
+                                    <Stroke thickness="16" cap="round" join="round" name="Glow"><SolidColor colorValue="77FFE0B2" name="C"/><Feather strength="9" name="F"/></Stroke>
+                                    <Stroke thickness="10" cap="round" join="round" name="Crisp"><SolidColor colorValue="FFFFF8E8" name="C"/></Stroke>
                                 </Shape>
+
+                                <!-- 発話リップシンク開口 + 音連動サイドバー -->
+                                <Node x="0" y="40" scaleX="0.45" scaleY="0.12" opacity="0" name="MouthOpen" id="0:24">
+                                    <Shape name="MouthCavity">
+                                        <Ellipse width="66" height="52" originX="0.5" originY="0.5" name="P"/>
+                                        <Fill name="Inside"><SolidColor colorValue="FFFF6E9C" name="C"/></Fill>
+                                        <Stroke thickness="14" name="Glow"><SolidColor colorValue="77FFE0B2" name="C"/><Feather strength="8" name="F"/></Stroke>
+                                        <Stroke thickness="9" name="Crisp"><SolidColor colorValue="FFFFF8E8" name="C"/></Stroke>
+                                    </Shape>
+                                </Node>
                             </Node>
 
                             <!-- チーク（ピクセル斜線 // + ネオンチーク発光） -->
@@ -273,25 +283,33 @@
 
                         <!-- 2) 中景: 丸括弧輪郭 `(   )` + 音声反応ミニイコライザ (`BracketsGaze`) -->
                         <Node x="0" y="0" name="BracketsGaze" id="0:114">
-                            <!-- 声量連動ミニバー L/R -->
-                            <Node x="-208" y="4" opacity="0" scaleY="0.2" name="EqGroupL" id="0:130">
+                            <!-- 声量連動 3本ネオンイコライザ L/R -->
+                            <Node x="-198" y="4" opacity="0" scaleY="0.2" name="EqGroupL" id="0:130">
                                 <Shape x="0" y="0" name="EqBarL1">
-                                    <Rectangle cornerRadiusTL="4" width="7" height="42" originX="0.5" originY="0.5" name="P"/>
-                                    <Fill name="F"><SolidColor colorValue="BBFFE0B2" name="C"/></Fill>
+                                    <Rectangle cornerRadiusTL="4" width="7" height="46" originX="0.5" originY="0.5" name="P"/>
+                                    <Fill name="F"><SolidColor colorValue="EEFFE0B2" name="C"/></Fill>
                                 </Shape>
-                                <Shape x="-16" y="0" name="EqBarL2">
-                                    <Rectangle cornerRadiusTL="4" width="7" height="26" originX="0.5" originY="0.5" name="P"/>
-                                    <Fill name="F"><SolidColor colorValue="88FFE0B2" name="C"/></Fill>
+                                <Shape x="-14" y="0" name="EqBarL2">
+                                    <Rectangle cornerRadiusTL="4" width="7" height="32" originX="0.5" originY="0.5" name="P"/>
+                                    <Fill name="F"><SolidColor colorValue="CC8CF8FF" name="C"/></Fill>
+                                </Shape>
+                                <Shape x="-28" y="0" name="EqBarL3">
+                                    <Rectangle cornerRadiusTL="4" width="7" height="18" originX="0.5" originY="0.5" name="P"/>
+                                    <Fill name="F"><SolidColor colorValue="AAFFB4D6" name="C"/></Fill>
                                 </Shape>
                             </Node>
-                            <Node x="208" y="4" opacity="0" scaleY="0.2" name="EqGroupR" id="0:131">
+                            <Node x="198" y="4" opacity="0" scaleY="0.2" name="EqGroupR" id="0:131">
                                 <Shape x="0" y="0" name="EqBarR1">
-                                    <Rectangle cornerRadiusTL="4" width="7" height="42" originX="0.5" originY="0.5" name="P"/>
-                                    <Fill name="F"><SolidColor colorValue="BBFFE0B2" name="C"/></Fill>
+                                    <Rectangle cornerRadiusTL="4" width="7" height="46" originX="0.5" originY="0.5" name="P"/>
+                                    <Fill name="F"><SolidColor colorValue="EEFFE0B2" name="C"/></Fill>
                                 </Shape>
-                                <Shape x="16" y="0" name="EqBarR2">
-                                    <Rectangle cornerRadiusTL="4" width="7" height="26" originX="0.5" originY="0.5" name="P"/>
-                                    <Fill name="F"><SolidColor colorValue="88FFE0B2" name="C"/></Fill>
+                                <Shape x="14" y="0" name="EqBarR2">
+                                    <Rectangle cornerRadiusTL="4" width="7" height="32" originX="0.5" originY="0.5" name="P"/>
+                                    <Fill name="F"><SolidColor colorValue="CC8CF8FF" name="C"/></Fill>
+                                </Shape>
+                                <Shape x="28" y="0" name="EqBarR3">
+                                    <Rectangle cornerRadiusTL="4" width="7" height="18" originX="0.5" originY="0.5" name="P"/>
+                                    <Fill name="F"><SolidColor colorValue="AAFFB4D6" name="C"/></Fill>
                                 </Shape>
                             </Node>
 
@@ -555,6 +573,8 @@
             <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:125"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:126"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:14"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
@@ -580,6 +600,8 @@
             <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:125"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:126"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:14"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
@@ -602,22 +624,24 @@
         </LinearAnimation>
 
         <LinearAnimation loopValue="loop" duration="120" name="MoodCurious" id="0:64">
-            <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="0.06" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="0.095" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1.15" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:125"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:126"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:14"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:15"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:16"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:17"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:21"><KeyedProperty propertyKey="14"><KeyFrameDouble value="-90" frame="0"/></KeyedProperty><KeyedProperty propertyKey="15"><KeyFrameDouble value="-0.25" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:22"><KeyedProperty propertyKey="14"><KeyFrameDouble value="-72" frame="0"/></KeyedProperty><KeyedProperty propertyKey="15"><KeyFrameDouble value="0.6" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:21"><KeyedProperty propertyKey="14"><KeyFrameDouble value="-94" frame="0"/></KeyedProperty><KeyedProperty propertyKey="15"><KeyFrameDouble value="-0.15" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:22"><KeyedProperty propertyKey="14"><KeyFrameDouble value="-66" frame="0"/></KeyedProperty><KeyedProperty propertyKey="15"><KeyFrameDouble value="0.65" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:25"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0.85" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:26"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0.85" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:150"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:151"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:152"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0.32" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:152"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0.42" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:153"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:120">
                 <KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty>
@@ -638,6 +662,8 @@
             <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="-0.03" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:125"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:126"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:14"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
@@ -680,6 +706,8 @@
             <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1.04" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1.04" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:125"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:126"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:14"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
@@ -710,10 +738,12 @@
 
         <LinearAnimation duration="10" name="MoodSurprised" id="0:65">
             <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1.32" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1.32" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1.28" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1.28" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:125"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:126"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0.55" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0.55" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:14"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:15"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:16"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
@@ -737,6 +767,8 @@
             <KeyedObject objectId="0:111"><KeyedProperty propertyKey="15"><KeyFrameDouble value="-0.025" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:12"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:13"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:125"><KeyedProperty propertyKey="18"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:126"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:140"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:141"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
             <KeyedObject objectId="0:14"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty></KeyedObject>
@@ -794,7 +826,7 @@
         <!-- ========== なでなで反応 ========== -->
         <LinearAnimation duration="10" name="PetIdle" id="0:69">
             <KeyedObject objectId="0:10"><KeyedProperty propertyKey="15"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="16"><KeyFrameDouble value="1" frame="0"/></KeyedProperty><KeyedProperty propertyKey="17"><KeyFrameDouble value="1" frame="0"/></KeyedProperty></KeyedObject>
-            <KeyedObject objectId="0:18"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="14"><KeyFrameDouble value="-128" frame="0"/></KeyedProperty></KeyedObject>
+            <KeyedObject objectId="0:18"><KeyedProperty propertyKey="18"><KeyFrameDouble value="0" frame="0"/></KeyedProperty><KeyedProperty propertyKey="14"><KeyFrameDouble value="-152" frame="0"/></KeyedProperty></KeyedObject>
         </LinearAnimation>
         <LinearAnimation loopValue="loop" duration="72" name="PetActive" id="0:70">
             <KeyedObject objectId="0:10">
@@ -822,9 +854,9 @@
                     <KeyFrameDouble value="0.88" frame="72" interpolationType="hold"/>
                 </KeyedProperty>
                 <KeyedProperty propertyKey="14">
-                    <KeyFrameDouble value="-128" frame="0" interpolationType="cubic"><CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/></KeyFrameDouble>
-                    <KeyFrameDouble value="-142" frame="36" interpolationType="cubic"><CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/></KeyFrameDouble>
-                    <KeyFrameDouble value="-128" frame="72" interpolationType="hold"/>
+                    <KeyFrameDouble value="-152" frame="0" interpolationType="cubic"><CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/></KeyFrameDouble>
+                    <KeyFrameDouble value="-166" frame="36" interpolationType="cubic"><CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1"/></KeyFrameDouble>
+                    <KeyFrameDouble value="-152" frame="72" interpolationType="hold"/>
                 </KeyedProperty>
             </KeyedObject>
         </LinearAnimation>

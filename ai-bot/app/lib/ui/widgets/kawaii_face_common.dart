@@ -217,6 +217,87 @@ void drawKawaiiForegroundBokeh(
   }
 }
 
+double computeKawaiiHeadTilt({
+  required RobotMood mood,
+  required bool isBeingPetted,
+  required double phase,
+  required double gx,
+  double curiousBase = 0.09,
+  double petFreq = 4.5,
+  double petAmp = 0.04,
+  double happyAmp = 0,
+}) {
+  if (isBeingPetted) {
+    return math.sin(phase * petFreq) * petAmp;
+  }
+  return switch (mood) {
+    RobotMood.curious => curiousBase + math.sin(phase * 1.5) * 0.02,
+    RobotMood.sleepy => -0.04 + math.sin(phase) * 0.015,
+    RobotMood.happy =>
+      happyAmp > 0 ? math.sin(phase * 3) * happyAmp : gx * 0.035,
+    _ => gx * 0.035,
+  };
+}
+
+void drawKawaiiHappyEyeArch(
+  Canvas canvas, {
+  required Offset center,
+  required double halfWidth,
+  required double rise,
+  required double dipY,
+  required Color color,
+  required double strokeWidth,
+  double? wingLashStrokeWidth,
+}) {
+  final archPaint = Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeWidth
+    ..strokeCap = StrokeCap.round;
+  final archPath = Path()
+    ..moveTo(center.dx - halfWidth, center.dy + dipY)
+    ..quadraticBezierTo(
+      center.dx,
+      center.dy - rise,
+      center.dx + halfWidth,
+      center.dy + dipY,
+    );
+  canvas.drawPath(archPath, archPaint);
+  if (wingLashStrokeWidth != null) {
+    canvas.drawLine(
+      Offset(center.dx + halfWidth * 0.95, center.dy + dipY * 0.25),
+      Offset(center.dx + halfWidth * 1.26, center.dy - rise * 0.25),
+      archPaint..strokeWidth = wingLashStrokeWidth,
+    );
+  }
+}
+
+void drawKawaiiClosedEyeLid(
+  Canvas canvas, {
+  required Offset center,
+  required double halfWidth,
+  required double dip,
+  required Color color,
+  required double strokeWidth,
+}) {
+  final lidPath = Path()
+    ..moveTo(center.dx - halfWidth, center.dy)
+    ..quadraticBezierTo(
+      center.dx,
+      center.dy + dip,
+      center.dx + halfWidth,
+      center.dy,
+    );
+  canvas.drawPath(
+    lidPath,
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round,
+  );
+}
+
 void drawKawaiiMoodEffects(
   Canvas canvas, {
   required Size size,
@@ -359,7 +440,8 @@ void _drawSurprisedMark(
   Offset headCenter,
   double headRadius,
 ) {
-  final bounce = 1.0 + 0.08 * math.sin(t * 4 * math.pi);
+  final bounce = 1 + 0.08 * math.sin(t * 4 * math.pi);
+  final anchor = headCenter + Offset(headRadius * 0.82, -headRadius * 0.92);
   TextPainter(
       text: TextSpan(
         text: '!',
@@ -372,10 +454,13 @@ void _drawSurprisedMark(
       textDirection: TextDirection.ltr,
     )
     ..layout()
-    ..paint(
-      canvas,
-      headCenter + Offset(headRadius * 0.82, -headRadius * 0.92),
-    );
+    ..paint(canvas, anchor);
+  drawKawaiiStar(
+    canvas,
+    center: anchor + Offset(headRadius * 0.24, headRadius * 0.08),
+    radius: headRadius * (0.09 + 0.03 * bounce),
+    color: const Color(0xFFFFD86B),
+  );
 }
 
 void _drawAmbientTwinkle(
@@ -390,6 +475,12 @@ void _drawAmbientTwinkle(
     center: headCenter + Offset(-headRadius * 1.02, -headRadius * 0.62),
     radius: headRadius * 0.11 * (0.85 + 0.2 * pulse),
     color: const Color(0xFFFFE08A).withValues(alpha: pulse),
+  );
+  drawKawaiiStar(
+    canvas,
+    center: headCenter + Offset(headRadius * 1.05, -headRadius * 0.48),
+    radius: headRadius * 0.08 * (1.05 - 0.15 * pulse),
+    color: const Color(0xFFFFC4E0).withValues(alpha: pulse * 0.8),
   );
 }
 

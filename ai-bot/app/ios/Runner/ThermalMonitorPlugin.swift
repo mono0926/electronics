@@ -2,7 +2,7 @@ import Flutter
 import Foundation
 
 final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
-  private var eventSink: FlutterEventSink?
+  private let eventSink = LockedEventSink()
   private var thermalObserver: NSObjectProtocol?
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -40,13 +40,13 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
     -> FlutterError?
   {
-    eventSink = events
+    eventSink.set(events)
     emitCurrentState()
     return nil
   }
 
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink = nil
+    eventSink.clear()
     return nil
   }
 
@@ -60,7 +60,7 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
   }
 
   private func emitCurrentState() {
-    eventSink?(Self.stateString(for: ProcessInfo.processInfo.thermalState))
+    eventSink.sendOnMain(Self.stateString(for: ProcessInfo.processInfo.thermalState))
   }
 
   private static func stateString(for state: ProcessInfo.ThermalState) -> String {

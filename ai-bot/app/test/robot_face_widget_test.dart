@@ -11,6 +11,8 @@ import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/main.dart';
+import 'package:ai_bot_app/ui/screens/robot_home_screen.dart';
+import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
 import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
@@ -674,6 +676,130 @@ void main() {
         container.read(robotControllerProvider).followMode,
         FollowMode.off,
       );
+    },
+  );
+
+  testWidgets(
+    'SettingsScreen toggles secret visibility, confirms memory wipe, and '
+    'resets motor trim',
+    (tester) async {
+      final memRepo = MemoryRepository(InMemoryKeyValueStore());
+      await memRepo.save(
+        BotMemorySnapshot(
+          facts: [
+            MemoryFact(
+              id: 'm1',
+              category: 'pet',
+              content: 'ねこが好き',
+              createdAt: DateTime(2026),
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [memoryRepositoryProvider.overrideWithValue(memRepo)],
+          child: const MaterialApp(home: SettingsScreen()),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SettingsScreen)),
+      );
+      final cur = container.read(robotControllerProvider).settings;
+      await container
+          .read(robotControllerProvider.notifier)
+          .updateSettings(cur.copyWith(leftTrim: 0.85, rightTrim: 0.90));
+      await tester.pump();
+
+      final resetFinder = find.byKey(const Key('reset_motor_trim_btn'));
+      await tester.scrollUntilVisible(
+        resetFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(resetFinder);
+      await tester.pump();
+      final updated = container.read(robotControllerProvider).settings;
+      expect(updated.leftTrim, 1);
+      expect(updated.rightTrim, 1);
+
+      final keyFinder = find.byKey(const Key('gemini_api_key_field'));
+      await tester.scrollUntilVisible(
+        keyFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pump();
+      expect(tester.widget<TextField>(keyFinder).obscureText, isTrue);
+
+      await tester.tap(find.byIcon(Icons.visibility).first);
+      await tester.pump();
+      expect(tester.widget<TextField>(keyFinder).obscureText, isFalse);
+
+      final clearFinder = find.byKey(const Key('clear_all_memories_btn'));
+      await tester.scrollUntilVisible(
+        clearFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(clearFinder);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('消去する'));
+      await tester.pumpAndSettle();
+      expect((await memRepo.load()).facts, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'RobotHomeScreen handles compact landscape without overflow errors',
+    (tester) async {
+      tester.view.physicalSize = const Size(667, 375);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(const ProviderScope(child: AiBotApp()));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final ctrlBtn = find.byTooltip('操作パネル表示');
+      expect(ctrlBtn, findsOneWidget);
+      await tester.tap(ctrlBtn);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(RobotHomeScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'RiveFaceView uses fallback cleanly in tests and renders no errors',
+    (tester) async {
+      var fallbackBuilt = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RiveFaceView(
+              assetPath: 'assets/rive/cat_face.riv',
+              mood: RobotMood.sleepy,
+              gazeOffset: Offset.zero,
+              speechLevel: 0.9,
+              isBeingPetted: false,
+              fallbackBuilder: (_) {
+                fallbackBuilt = true;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(fallbackBuilt, isTrue);
+      expect(tester.takeException(), isNull);
     },
   );
 }

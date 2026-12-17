@@ -269,7 +269,9 @@ extension RobotControllerLive on RobotController {
       return false;
     }
     _wantsLiveSession = true;
+    _autoResumedThisSession = false;
     _liveConnectionHadError = false;
+    _clearPendingTurnComplete();
     final ok = await _startLiveSessionOnce(resumptionHandle: resumptionHandle);
     if (!ok) {
       if (!_isReconnectingLive && _ref.mounted) {
@@ -432,10 +434,12 @@ extension RobotControllerLive on RobotController {
   Future<void> stopLiveSession() async {
     _liveSessionEpoch++;
     _wantsLiveSession = false;
+    _autoResumedThisSession = false;
     _petTriggeredLive = false;
     _petLiveIdleTimer?.cancel();
     _petLiveIdleTimer = null;
     _cancelLiveIdleTimer();
+    _clearPendingTurnComplete();
     _liveConnectionHadError = false;
     _connectedLivePersona = null;
     _pendingResumptionHandle = null;
@@ -449,16 +453,42 @@ extension RobotControllerLive on RobotController {
     unawaited(_syncWakeWordListening());
   }
 
+  void _clearPendingTurnComplete() {
+    _pendingTurnComplete = false;
+    _turnCompleteGraceTimer?.cancel();
+    _turnCompleteGraceTimer = null;
+  }
+
+  void _scheduleTurnCompleteRelease(Duration delay) {
+    _turnCompleteGraceTimer?.cancel();
+    _turnCompleteGraceTimer = Timer(delay, () {
+      _turnCompleteGraceTimer = null;
+      if (!_ref.mounted || !_pendingTurnComplete) {
+        return;
+      }
+      _pendingTurnComplete = false;
+      if (_ui.liveConnected && _ui.mood == RobotMood.speaking) {
+        _ui = _ui.copyWith(mood: RobotMood.listening);
+      }
+    });
+  }
+
   void _onLiveEvent(GeminiLiveServerEvent event) {
     if (event.interrupted) {
+      _clearPendingTurnComplete();
       unawaited(_audio.clearPlayback());
       unawaited(_flushPendingTranscripts());
       _ui = _ui.copyWith(mood: RobotMood.listening, speechLevel: 0);
     }
 
-    for (final chunk in event.audioChunks) {
-      _ui = _ui.copyWith(mood: RobotMood.speaking);
-      unawaited(_audio.playPcm24k(chunk));
+    if (event.audioChunks.isNotEmpty) {
+      _clearPendingTurnComplete();
+      if (_ui.mood != RobotMood.speaking) {
+        _ui = _ui.copyWith(mood: RobotMood.speaking);
+      }
+      for (final chunk in event.audioChunks) {
+        unawaited(_audio.playPcm24k(chunk));
+      }
     }
 
     var hasConversationActivity =
@@ -490,7 +520,13 @@ extension RobotControllerLive on RobotController {
 
     if (event.turnComplete && !event.interrupted) {
       unawaited(_flushPendingTranscripts());
-      _ui = _ui.copyWith(mood: RobotMood.listening);
+      if (_ui.speechLevel > 0.01) {
+        _pendingTurnComplete = true;
+        _scheduleTurnCompleteRelease(const Duration(seconds: 3));
+      } else {
+        _clearPendingTurnComplete();
+        _ui = _ui.copyWith(mood: RobotMood.listening);
+      }
     }
 
     if (event.goAwayTimeLeft != null && !_isReconnectingLive) {
@@ -543,6 +579,17 @@ extension RobotControllerLive on RobotController {
       return;
     }
     _pendingResumptionHandle = _live.latestResumptionHandle;
+    await _ensureDesiredLivePersona(hasPendingResumption: true);
+  }
+
+  Future<void> _attemptUnexpectedDropResume() async {
+    if (!_ref.mounted ||
+        !_wantsLiveSession ||
+        _isStartingLive ||
+        _isReconnectingLive ||
+        _live.isConnected) {
+      return;
+    }
     await _ensureDesiredLivePersona(hasPendingResumption: true);
   }
 
@@ -863,9 +910,12 @@ extension RobotControllerLive on RobotController {
 
   Future<void> _resetLiveDisconnectedState() async {
     _wantsLiveSession = false;
+    _autoResumedThisSession = false;
     _petTriggeredLive = false;
     _petLiveIdleTimer?.cancel();
     _petLiveIdleTimer = null;
+    _cancelLiveIdleTimer();
+    _clearPendingTurnComplete();
     _connectedLivePersona = null;
     await _stopLiveMediaStreams();
     if (_live.isConnected) {

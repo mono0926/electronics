@@ -225,7 +225,7 @@ class OccupancyGrid({
           continue;
         }
         final targetYaw = math.atan2(dx, -dz);
-        final diff = _normalizeAngle(targetYaw - pose.rearYawRad);
+        final diff = normalizeAngleRad(targetYaw - pose.rearYawRad);
         final bearingDeg = diff * 180.0 / math.pi;
         if (bearingDeg.abs() > 35.0) {
           continue;
@@ -295,7 +295,7 @@ class OccupancyGrid({
     return true;
   }
 
-  static double _normalizeAngle(double rad) {
+  static double normalizeAngleRad(double rad) {
     var a = rad % (2 * math.pi);
     if (a > math.pi) {
       a -= 2 * math.pi;

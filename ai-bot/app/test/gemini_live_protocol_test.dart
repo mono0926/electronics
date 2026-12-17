@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
+import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 void main() {
   group('GeminiLiveProtocol', () {
@@ -208,4 +211,113 @@ void main() {
       expect(parsed.goAwayTimeLeft, '30s');
     });
   });
+
+  group('GeminiLiveService', () {
+    test('safely ignores sends when disconnected without throwing', () {
+      final svc = GeminiLiveService();
+      addTearDown(svc.dispose);
+
+      expect(() {
+        svc
+          ..sendText('hello')
+          ..sendAudioPcm16k(Uint8List.fromList([1, 2, 3, 4]))
+          ..sendVideoFrameJpeg(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]))
+          ..sendToolResponse(
+            id: 'id1',
+            name: 'stop_robot',
+            result: {'stopped': true},
+          );
+      }, returnsNormally);
+    });
+
+    test('reports unexpected non-1000 close code and reason', () async {
+      final fakeSink = _FakeWebSocketSink();
+      final incoming = StreamController<dynamic>.broadcast();
+      final fakeChannel = _FakeWebSocketChannel(
+        stream: incoming.stream,
+        sink: fakeSink,
+      );
+      final svc = GeminiLiveService(channelFactory: (_) => fakeChannel);
+      final errors = <String>[];
+      final errSub = svc.errorStream.listen(errors.add);
+      addTearDown(() async {
+        await errSub.cancel();
+        await incoming.close();
+        await fakeSink.close();
+        await svc.dispose();
+      });
+
+      final connectFuture = svc.connect(apiKey: 'test-key');
+      await Future<void>.delayed(Duration.zero);
+      incoming.add(jsonEncode({'setupComplete': <String, dynamic>{}}));
+      expect(await connectFuture, isTrue);
+
+      fakeChannel
+        ..closeCode = 1008
+        ..closeReason = 'policy error';
+      await incoming.close();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(svc.isConnected, isFalse);
+      expect(
+        errors.any(
+          (e) => e.contains('code=1008') && e.contains('policy error'),
+        ),
+        isTrue,
+      );
+    });
+  });
+}
+
+class _FakeWebSocketSink() implements WebSocketSink {
+  final List<dynamic> added = <dynamic>[];
+  final Completer<void> _done = Completer<void>();
+
+  @override
+  void add(dynamic data) => added.add(data);
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) {}
+
+  @override
+  Future<void> addStream(Stream<dynamic> stream) => stream.drain<void>();
+
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {
+    if (!_done.isCompleted) {
+      _done.complete();
+    }
+  }
+
+  @override
+  Future<void> get done => _done.future;
+}
+
+class _FakeWebSocketChannel({
+  required Stream<dynamic> stream,
+  required WebSocketSink sink,
+}) implements WebSocketChannel {
+  final Stream<dynamic> _stream = stream;
+  final WebSocketSink _sink = sink;
+
+  @override
+  Stream<dynamic> get stream => _stream;
+
+  @override
+  WebSocketSink get sink => _sink;
+
+  @override
+  int? closeCode;
+
+  @override
+  String? closeReason;
+
+  @override
+  Future<void> get ready => Future<void>.value();
+
+  @override
+  String? get protocol => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

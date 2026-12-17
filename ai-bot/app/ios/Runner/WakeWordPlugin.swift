@@ -4,21 +4,9 @@ import Speech
 import UIKit
 
 @objc final class WakeWordPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
-  private let sinkLock = NSLock()
-  private var _eventSink: FlutterEventSink?
-  private var eventSink: FlutterEventSink? {
-    get {
-      sinkLock.lock()
-      defer { sinkLock.unlock() }
-      return _eventSink
-    }
-    set {
-      sinkLock.lock()
-      _eventSink = newValue
-      sinkLock.unlock()
-    }
-  }
+  private let eventSink = LockedEventSink()
   private let queue = DispatchQueue(label: "ai_bot.wake_word")
+  private let queueKey = DispatchSpecificKey<UInt8>()
 
   private var audioEngine: AVAudioEngine?
   private var speechRecognizer: SFSpeechRecognizer?
@@ -40,6 +28,7 @@ import UIKit
 
   override init() {
     super.init()
+    queue.setSpecific(key: queueKey, value: 1)
     let nc = NotificationCenter.default
     observers.append(
       nc.addObserver(
@@ -48,6 +37,32 @@ import UIKit
         queue: nil
       ) { [weak self] note in
         self?.handleAudioInterruption(note)
+      }
+    )
+    observers.append(
+      nc.addObserver(
+        forName: AVAudioSession.routeChangeNotification,
+        object: AVAudioSession.sharedInstance(),
+        queue: nil
+      ) { [weak self] note in
+        self?.handleRouteChange(note)
+      }
+    )
+    observers.append(
+      nc.addObserver(
+        forName: AVAudioSession.mediaServicesWereResetNotification,
+        object: AVAudioSession.sharedInstance(),
+        queue: nil
+      ) { [weak self] _ in
+        self?.queue.async { [weak self] in
+          guard let self else { return }
+          self.cancelRecognitionTaskOnly()
+          guard self.isListening, AudioSessionCoordinator.shared.currentOwner != .liveAudio else {
+            return
+          }
+          self.consecutiveRestartFailures = 0
+          self.scheduleRestart(epoch: self.listeningEpoch, delaySec: 0.35)
+        }
       }
     )
     observers.append(
@@ -81,8 +96,12 @@ import UIKit
     for obs in observers {
       nc.removeObserver(obs)
     }
-    queue.sync {
+    if DispatchQueue.getSpecific(key: queueKey) != nil {
       stopInternal(deactivateSession: false)
+    } else {
+      queue.sync {
+        stopInternal(deactivateSession: false)
+      }
     }
   }
 
@@ -96,6 +115,7 @@ import UIKit
       case .began:
         self.cancelRecognitionTaskOnly()
       case .ended:
+        guard AudioSessionCoordinator.shared.currentOwner != .liveAudio else { return }
         self.consecutiveRestartFailures = 0
         self.scheduleRestart(epoch: self.listeningEpoch, delaySec: 0.4)
       @unknown default:
@@ -104,9 +124,30 @@ import UIKit
     }
   }
 
+  private func handleRouteChange(_ note: Notification) {
+    guard let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
+    else { return }
+    guard reason == .newDeviceAvailable
+      || reason == .oldDeviceUnavailable
+      || reason == .wakeFromSleep
+    else { return }
+    queue.async { [weak self] in
+      guard let self,
+        self.isListening,
+        AudioSessionCoordinator.shared.currentOwner != .liveAudio
+      else { return }
+      self.consecutiveRestartFailures = 0
+      self.scheduleRestart(epoch: self.listeningEpoch, delaySec: 0.35)
+    }
+  }
+
   private func handleDidBecomeActive() {
     queue.async { [weak self] in
-      guard let self, self.isListening else { return }
+      guard let self,
+        self.isListening,
+        AudioSessionCoordinator.shared.currentOwner != .liveAudio
+      else { return }
       if self.audioEngine?.isRunning != true {
         self.consecutiveRestartFailures = 0
         self.scheduleRestart(epoch: self.listeningEpoch, delaySec: 0.3)
@@ -119,20 +160,18 @@ import UIKit
       "type": "stopped",
       "reason": reason,
     ]
-    DispatchQueue.main.async { [weak self] in
-      self?.eventSink?(payload)
-    }
+    eventSink.sendOnMain(payload)
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
     -> FlutterError?
   {
-    eventSink = events
+    eventSink.set(events)
     return nil
   }
 
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink = nil
+    eventSink.clear()
     return nil
   }
 
@@ -234,10 +273,15 @@ import UIKit
   private func startInternal(keywords: [String], localeId: String) -> Bool {
     stopInternal(deactivateSession: false)
 
+    guard AudioSessionCoordinator.shared.acquire(.wakeWord) else {
+      return false
+    }
+
     guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)),
       recognizer.isAvailable,
       recognizer.supportsOnDeviceRecognition
     else {
+      _ = AudioSessionCoordinator.shared.release(.wakeWord)
       return false
     }
 
@@ -255,7 +299,11 @@ import UIKit
   }
 
   private func beginRecognitionSession() -> Bool {
-    guard isListening, let recognizer = speechRecognizer, recognizer.isAvailable else {
+    guard isListening,
+      let recognizer = speechRecognizer,
+      recognizer.isAvailable,
+      AudioSessionCoordinator.shared.acquire(.wakeWord)
+    else {
       return false
     }
 
@@ -278,19 +326,26 @@ import UIKit
       }
 
       let engine = AVAudioEngine()
+      var recordingFormat: AVAudioFormat!
       let inputNode = engine.inputNode
-      let recordingFormat = inputNode.outputFormat(forBus: 0)
-      guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
+      try ObjCGuard.run("wakeWordInputFormat") {
+        recordingFormat = inputNode.outputFormat(forBus: 0)
+      }
+      guard let validFormat = recordingFormat, validFormat.sampleRate > 0, validFormat.channelCount > 0 else {
         return false
       }
 
-      inputNode.removeTap(onBus: 0)
-      inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) {
-        [weak request] buffer, _ in
-        request?.append(buffer)
+      try ObjCGuard.run("wakeWordInstallTap") { [weak request] in
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: validFormat) {
+          buffer, _ in
+          request?.append(buffer)
+        }
       }
 
-      engine.prepare()
+      try ObjCGuard.run("wakeWordPrepare") {
+        engine.prepare()
+      }
       try engine.start()
 
       audioEngine = engine
@@ -312,9 +367,7 @@ import UIKit
                 "transcript": rawText,
                 "trailingText": hit.trailingText,
               ]
-              DispatchQueue.main.async {
-                self.eventSink?(payload)
-              }
+              self.eventSink.sendOnMain(payload)
               return
             }
 
@@ -340,7 +393,10 @@ import UIKit
   }
 
   private func attemptRecoveryOrStop(epoch: UInt64, reason: String) {
-    guard epoch == listeningEpoch, isListening else { return }
+    guard epoch == listeningEpoch,
+      isListening,
+      AudioSessionCoordinator.shared.currentOwner != .liveAudio
+    else { return }
     if beginRecognitionSession() {
       return
     }
@@ -389,11 +445,13 @@ import UIKit
     recognitionRequest = nil
 
     if let engine = audioEngine {
-      if engine.isRunning {
-        engine.stop()
+      try? ObjCGuard.run("wakeWordStopEngine") {
+        if engine.isRunning {
+          engine.stop()
+        }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.reset()
       }
-      engine.inputNode.removeTap(onBus: 0)
-      engine.reset()
       audioEngine = nil
     }
   }
@@ -402,7 +460,8 @@ import UIKit
     listeningEpoch &+= 1
     isListening = false
     cancelRecognitionTaskOnly()
-    if deactivateSession && sessionActive {
+    let released = AudioSessionCoordinator.shared.release(.wakeWord)
+    if deactivateSession && sessionActive && released {
       sessionActive = false
       try? AVAudioSession.sharedInstance().setActive(
         false,

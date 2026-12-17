@@ -1116,6 +1116,107 @@ void main() {
         await fakeLive.dispose();
       },
     );
+
+    test(
+      'uses character dance emoji, defers turnComplete while speaking, and '
+      'survives camera failure',
+      () async {
+        final binding = TestWidgetsFlutterBinding.ensureInitialized();
+        const permCh = MethodChannel(
+          'flutter.baseflow.com/permissions/methods',
+        );
+        const sensorsCh = MethodChannel(
+          'dev.fluttercommunity.plus/sensors/method',
+        );
+        binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(permCh, (c) async {
+            if (c.method == 'checkPermissionStatus') {
+              return 1;
+            }
+            if (c.method == 'requestPermissions' && c.arguments is List) {
+              return <int, int>{
+                for (final id in c.arguments as List<dynamic>) (id as int): 1,
+              };
+            }
+            return null;
+          })
+          ..setMockMethodCallHandler(sensorsCh, (_) async => null);
+        addTearDown(() {
+          binding.defaultBinaryMessenger
+            ..setMockMethodCallHandler(permCh, null)
+            ..setMockMethodCallHandler(sensorsCh, null);
+        });
+
+        final fakeHaptics = _FakeHapticsService();
+        final fakeThermal = _FakeThermalMonitorService();
+        final fakeCam = _ThrowingDualCameraService();
+        final fakeSpatial = _FakeArkitSpatialService();
+        final fakeAudio = _FakeLiveAudioService();
+        final fakeLive = _FakeGeminiLiveService();
+        final memRepo = MemoryRepository(InMemoryKeyValueStore());
+
+        final container = ProviderContainer(
+          overrides: [
+            hapticsServiceProvider.overrideWithValue(fakeHaptics),
+            thermalMonitorServiceProvider.overrideWithValue(fakeThermal),
+            dualCameraServiceProvider.overrideWithValue(fakeCam),
+            arkitSpatialServiceProvider.overrideWithValue(fakeSpatial),
+            liveAudioServiceProvider.overrideWithValue(fakeAudio),
+            geminiLiveServiceProvider.overrideWithValue(fakeLive),
+            memoryRepositoryProvider.overrideWithValue(memRepo),
+          ],
+        );
+        addTearDown(() async {
+          await fakeThermal.dispose();
+          await fakeCam.dispose();
+          await fakeSpatial.dispose();
+          await fakeAudio.dispose();
+          await fakeLive.dispose();
+          container.dispose();
+        });
+
+        container.read(robotControllerProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final ctrl = container.read(robotControllerProvider.notifier);
+
+        final dogSettings = container
+            .read(robotControllerProvider)
+            .settings
+            .copyWith(faceStyle: FaceStyle.dogRive, apiKey: 'test-key');
+        await ctrl.updateSettings(dogSettings);
+        final danceFuture = ctrl.doHappyDance();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          container.read(robotControllerProvider).statusBanner,
+          contains('🐶'),
+        );
+        await danceFuture;
+
+        expect(await ctrl.startLiveSession(), isTrue);
+        fakeAudio.emitLevel(0.45);
+        fakeLive.emitEvent(
+          GeminiLiveServerEvent(
+            audioChunks: [
+              Uint8List.fromList([1, 2, 3, 4]),
+            ],
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        fakeLive.emitEvent(const GeminiLiveServerEvent(turnComplete: true));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          container.read(robotControllerProvider).mood,
+          RobotMood.speaking,
+        );
+
+        fakeAudio.emitLevel(0);
+        await Future<void>.delayed(const Duration(milliseconds: 320));
+        expect(
+          container.read(robotControllerProvider).mood,
+          RobotMood.listening,
+        );
+      },
+    );
   });
 }
 
@@ -1291,6 +1392,16 @@ class _FakeDualCameraService() extends DualCameraService {
   Future<void> dispose() => _visionCtrl.close();
 }
 
+class _ThrowingDualCameraService() extends _FakeDualCameraService {
+  @override
+  Future<({bool dualActive, String activeCamera, bool lidarActive})> start({
+    required bool dualCamera,
+    String preferredCamera = 'front',
+  }) => Future.error(
+    PlatformException(code: 'NO_CAM', message: 'camera denied'),
+  );
+}
+
 class _FakeArkitSpatialService({final bool supported = false})
     extends ArkitSpatialService {
   final _ctrl = StreamController<ArkitSpatialUpdate>.broadcast();
@@ -1328,6 +1439,8 @@ class _FakeArkitSpatialService({final bool supported = false})
 
 class _FakeLiveAudioService() extends LiveAudioService {
   final _levelCtrl = StreamController<double>.broadcast();
+
+  void emitLevel(double level) => _levelCtrl.add(level);
 
   @override
   Stream<double> get outputLevelStream => _levelCtrl.stream;

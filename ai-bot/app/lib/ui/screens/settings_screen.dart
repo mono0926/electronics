@@ -17,6 +17,9 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
   late TextEditingController _tokenCtrl;
   late TextEditingController _modelCtrl;
   late TextEditingController _blePinCtrl;
+  bool _showApiKey = false;
+  bool _showToken = false;
+  bool _showBlePin = false;
 
   @override
   void initState() {
@@ -57,6 +60,54 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
       );
     }
   }
+
+  Future<void> _confirmClearMemories(RobotController ctrl) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('すべての記憶を消去しますか？'),
+        content: const Text(
+          'AI Bot が覚えているエピソードや好みが端末から完全に削除され、元に戻せません。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('消去する'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await ctrl.clearAllMemories();
+    }
+  }
+
+  Widget _buildSecretField({
+    required Key fieldKey,
+    required TextEditingController controller,
+    required String labelText,
+    required bool visible,
+    required VoidCallback onToggleVisibility,
+    String? helperText,
+  }) => TextField(
+    key: fieldKey,
+    controller: controller,
+    obscureText: !visible,
+    decoration: InputDecoration(
+      labelText: labelText,
+      helperText: helperText,
+      border: const OutlineInputBorder(),
+      suffixIcon: IconButton(
+        tooltip: visible ? '隠す' : '表示する',
+        icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
+        onPressed: onToggleVisibility,
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -127,7 +178,10 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                       children: [
                         for (final style in FaceStyle.values)
                           ChoiceChip(
-                            label: Text(style.displayLabel),
+                            label: Text(
+                              '${style.profile.avatarEmoji} '
+                              '${style.displayLabel}',
+                            ),
                             selected: s.faceStyle == style,
                             onSelected: (_) {
                               if (s.faceStyle != style) {
@@ -166,8 +220,27 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 ctrl.updateSettings(s.copyWith(maxSpeedPercent: v.round())),
               ),
             ),
-            Text(
-              '左モータートリム: ${s.leftTrim.toStringAsFixed(2)}  /  右モータートリム: ${s.rightTrim.toStringAsFixed(2)}',
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    '左モータートリム: ${s.leftTrim.toStringAsFixed(2)}  /  '
+                    '右モータートリム: ${s.rightTrim.toStringAsFixed(2)}',
+                  ),
+                ),
+                TextButton(
+                  key: const Key('reset_motor_trim_btn'),
+                  onPressed: (s.leftTrim == 1.0 && s.rightTrim == 1.0)
+                      ? null
+                      : () => unawaited(
+                          ctrl.updateSettings(
+                            s.copyWith(leftTrim: 1, rightTrim: 1),
+                          ),
+                        ),
+                  child: const Text('1.00 リセット'),
+                ),
+              ],
             ),
             Row(
               children: [
@@ -176,6 +249,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                     min: 0.70,
                     divisions: 30,
                     value: s.leftTrim,
+                    label: s.leftTrim.toStringAsFixed(2),
                     onChanged: (v) =>
                         unawaited(ctrl.updateSettings(s.copyWith(leftTrim: v))),
                   ),
@@ -185,6 +259,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                     min: 0.70,
                     divisions: 30,
                     value: s.rightTrim,
+                    label: s.rightTrim.toStringAsFixed(2),
                     onChanged: (v) => unawaited(
                       ctrl.updateSettings(s.copyWith(rightTrim: v)),
                     ),
@@ -198,22 +273,22 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            TextField(
+            _buildSecretField(
+              fieldKey: const Key('gemini_api_key_field'),
               controller: _apiKeyCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Gemini API Key（端末の SecureStorage に暗号化保存）',
-                border: OutlineInputBorder(),
-              ),
+              labelText: 'Gemini API Key（端末の SecureStorage に暗号化保存）',
+              visible: _showApiKey,
+              onToggleVisibility: () =>
+                  setState(() => _showApiKey = !_showApiKey),
             ),
             const SizedBox(height: 8),
-            TextField(
+            _buildSecretField(
+              fieldKey: const Key('gemini_token_field'),
               controller: _tokenCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Ephemeral Token（任意・設定時は優先使用）',
-                border: OutlineInputBorder(),
-              ),
+              labelText: 'Ephemeral Token（任意・設定時は優先使用）',
+              visible: _showToken,
+              onToggleVisibility: () =>
+                  setState(() => _showToken = !_showToken),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -246,7 +321,8 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 ),
                 if (memories.isNotEmpty)
                   TextButton.icon(
-                    onPressed: () => unawaited(ctrl.clearAllMemories()),
+                    key: const Key('clear_all_memories_btn'),
+                    onPressed: () => unawaited(_confirmClearMemories(ctrl)),
                     icon: const Icon(Icons.delete_sweep),
                     label: const Text('すべて消去'),
                   ),
@@ -316,14 +392,14 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
               ],
             ),
             const SizedBox(height: 8),
-            TextField(
+            _buildSecretField(
+              fieldKey: const Key('ble_pin_field'),
               controller: _blePinCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'BLE 認証 PIN（4〜16文字・初期値 202612）',
-                helperText: 'ESP32 シリアルの p<PIN> で変更した値と一致させて保存してください',
-                border: OutlineInputBorder(),
-              ),
+              labelText: 'BLE 認証 PIN（4〜16文字・初期値 202612）',
+              helperText: 'ESP32 シリアルの p<PIN> で変更した値と一致させて保存してください',
+              visible: _showBlePin,
+              onToggleVisibility: () =>
+                  setState(() => _showBlePin = !_showBlePin),
             ),
             StreamBuilder<List<DiscoveredBotDevice>>(
               stream: ble.devicesStream,

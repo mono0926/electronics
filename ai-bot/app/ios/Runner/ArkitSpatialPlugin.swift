@@ -6,6 +6,8 @@ import simd
 
 final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, ARSessionDelegate {
   private let spatialQueue = DispatchQueue(label: "ai_bot.spatial.worker")
+  private let encodeQueue = DispatchQueue(label: "ai_bot.spatial.encode", qos: .userInitiated)
+  private let spatialQueueKey = DispatchSpecificKey<UInt8>()
   private let stateLock = NSLock()
   private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -48,6 +50,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   override init() {
     self.grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
     super.init()
+    spatialQueue.setSpecific(key: spatialQueueKey, value: 1)
     let nc = NotificationCenter.default
     lifecycleObservers.append(
       nc.addObserver(
@@ -64,6 +67,19 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     let nc = NotificationCenter.default
     for obs in lifecycleObservers {
       nc.removeObserver(obs)
+    }
+    lifecycleObservers.removeAll()
+    let cleanup = { [weak self] in
+      guard let self = self else { return }
+      self.isRunningSession = false
+      self.session?.delegate = nil
+      self.session?.pause()
+      self.session = nil
+    }
+    if DispatchQueue.getSpecific(key: spatialQueueKey) != nil {
+      cleanup()
+    } else {
+      spatialQueue.sync { cleanup() }
     }
   }
 
@@ -348,22 +364,14 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       trackingStr = "limited"
     }
 
-    var payload: [String: Any] = [
-      "x": Double(camX),
-      "y": Double(camY),
-      "z": Double(camZ),
-      "frontYawRad": frontYawRad,
-      "rearYawRad": rearYawRad,
-      "floorY": Double(estimatedFloorY),
-      "trackingState": trackingStr,
-      "lidarMeshActive": lidarMeshActive,
-      "meshAnchorCount": meshAnchorIds.count,
-      "gridWidth": gridWidth,
-      "gridHeight": gridHeight,
-      "cellSizeM": Double(cellSizeM),
-      "originX": Double(originX),
-      "originZ": Double(originZ),
-    ]
+    var payload = buildSpatialPayload(
+      x: Double(camX),
+      y: Double(camY),
+      z: Double(camZ),
+      frontYawRad: frontYawRad,
+      rearYawRad: rearYawRad,
+      trackingState: trackingStr
+    )
 
     if gridDirty && (now - lastGridEmitTime >= gridMinIntervalSec) {
       lastGridEmitTime = now
@@ -410,16 +418,22 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     }
   }
 
-  func session(_ session: ARSession, didFailWithError error: Error) {
-    guard isRunningSession else { return }
-    let payload: [String: Any] = [
-      "x": 0.0,
-      "y": Double(lastCamY),
-      "z": 0.0,
-      "frontYawRad": 0.0,
-      "rearYawRad": Double.pi,
+  private func buildSpatialPayload(
+    x: Double,
+    y: Double,
+    z: Double,
+    frontYawRad: Double,
+    rearYawRad: Double,
+    trackingState: String
+  ) -> [String: Any] {
+    [
+      "x": x,
+      "y": y,
+      "z": z,
+      "frontYawRad": frontYawRad,
+      "rearYawRad": rearYawRad,
       "floorY": Double(estimatedFloorY),
-      "trackingState": "notAvailable",
+      "trackingState": trackingState,
       "lidarMeshActive": lidarMeshActive,
       "meshAnchorCount": meshAnchorIds.count,
       "gridWidth": gridWidth,
@@ -428,6 +442,18 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       "originX": Double(originX),
       "originZ": Double(originZ),
     ]
+  }
+
+  func session(_ session: ARSession, didFailWithError error: Error) {
+    guard isRunningSession else { return }
+    let payload = buildSpatialPayload(
+      x: 0.0,
+      y: Double(lastCamY),
+      z: 0.0,
+      frontYawRad: 0.0,
+      rearYawRad: Double.pi,
+      trackingState: "notAvailable"
+    )
     emitPayload(payload, epoch: currentEpoch())
   }
 
@@ -579,74 +605,77 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     }
 
     let vpMatrix = pMat * vMat
-    spatialQueue.async {
-      let renderer = UIGraphicsImageRenderer(size: viewport)
-      let annotated = renderer.image { ctx in
-        UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: viewport))
-        let cgCtx = ctx.cgContext
+    // ARSessionDelegate の spatialQueue を止めないよう専用 encodeQueue + 1x レンダラーで生成
+    encodeQueue.async {
+      autoreleasepool {
+        let renderer = PixelImageRenderer.makeRenderer(size: viewport)
+        let annotated = renderer.image { ctx in
+          UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: viewport))
+          let cgCtx = ctx.cgContext
 
-        // モードバッジ
-        let label: NSString = lidarOn ? " ARKit LiDAR SLAM " : " ARKit SLAM "
-        let badgeAttrs: [NSAttributedString.Key: Any] = [
-          .font: UIFont.boldSystemFont(ofSize: 13),
-          .foregroundColor: UIColor.white,
-          .backgroundColor: UIColor.systemIndigo.withAlphaComponent(0.8),
-        ]
-        label.draw(at: CGPoint(x: 10, y: 10), withAttributes: badgeAttrs)
+          // モードバッジ
+          let label: NSString = lidarOn ? " ARKit LiDAR SLAM " : " ARKit SLAM "
+          let badgeAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 13),
+            .foregroundColor: UIColor.white,
+            .backgroundColor: UIColor.systemIndigo.withAlphaComponent(0.8),
+          ]
+          label.draw(at: CGPoint(x: 10, y: 10), withAttributes: badgeAttrs)
 
-        let numAttrs: [NSAttributedString.Key: Any] = [
-          .font: UIFont.boldSystemFont(ofSize: 15),
-          .foregroundColor: UIColor.white,
-        ]
+          let numAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 15),
+            .foregroundColor: UIColor.white,
+          ]
 
-        for wp in waypoints {
-          guard let idNum = wp["id"] as? Int,
-            let wx = (wp["x"] as? NSNumber)?.floatValue,
-            let wz = (wp["z"] as? NSNumber)?.floatValue
-          else { continue }
+          for wp in waypoints {
+            guard let idNum = wp["id"] as? Int,
+              let wx = (wp["x"] as? NSNumber)?.floatValue,
+              let wz = (wp["z"] as? NSNumber)?.floatValue
+            else { continue }
 
-          let worldPos = SIMD4<Float>(wx, floorY + 0.02, wz, 1.0)
-          let viewPos = vMat * worldPos
-          // ARKit カメラ前方は z < 0
-          guard viewPos.z < -0.15 else { continue }
+            let worldPos = SIMD4<Float>(wx, floorY + 0.02, wz, 1.0)
+            let viewPos = vMat * worldPos
+            // ARKit カメラ前方は z < 0
+            guard viewPos.z < -0.15 else { continue }
 
-          let clip = vpMatrix * worldPos
-          guard abs(clip.w) > 0.0001 else { continue }
-          let ndcX = clip.x / clip.w
-          let ndcY = clip.y / clip.w
-          guard ndcX >= -0.92, ndcX <= 0.92, ndcY >= -0.92, ndcY <= 0.92 else { continue }
+            let clip = vpMatrix * worldPos
+            guard abs(clip.w) > 0.0001 else { continue }
+            let ndcX = clip.x / clip.w
+            let ndcY = clip.y / clip.w
+            guard ndcX >= -0.92, ndcX <= 0.92, ndcY >= -0.92, ndcY <= 0.92 else { continue }
 
-          let px = CGFloat(ndcX * 0.5 + 0.5) * viewport.width
-          let py = CGFloat(0.5 - ndcY * 0.5) * viewport.height
-          let radius: CGFloat = 15
-          let circleRect = CGRect(
-            x: px - radius,
-            y: py - radius,
-            width: radius * 2,
-            height: radius * 2
-          )
+            let px = CGFloat(ndcX * 0.5 + 0.5) * viewport.width
+            let py = CGFloat(0.5 - ndcY * 0.5) * viewport.height
+            let radius: CGFloat = 15
+            let circleRect = CGRect(
+              x: px - radius,
+              y: py - radius,
+              width: radius * 2,
+              height: radius * 2
+            )
 
-          cgCtx.setFillColor(UIColor.systemTeal.withAlphaComponent(0.88).cgColor)
-          cgCtx.fillEllipse(in: circleRect)
-          cgCtx.setStrokeColor(UIColor.white.cgColor)
-          cgCtx.setLineWidth(2.2)
-          cgCtx.strokeEllipse(in: circleRect)
+            cgCtx.setFillColor(UIColor.systemTeal.withAlphaComponent(0.88).cgColor)
+            cgCtx.fillEllipse(in: circleRect)
+            cgCtx.setStrokeColor(UIColor.white.cgColor)
+            cgCtx.setLineWidth(2.2)
+            cgCtx.strokeEllipse(in: circleRect)
 
-          let text = "\(idNum)" as NSString
-          let textSize = text.size(withAttributes: numAttrs)
-          text.draw(
-            at: CGPoint(x: px - textSize.width / 2, y: py - textSize.height / 2),
-            withAttributes: numAttrs
-          )
+            let text = "\(idNum)" as NSString
+            let textSize = text.size(withAttributes: numAttrs)
+            text.draw(
+              at: CGPoint(x: px - textSize.width / 2, y: py - textSize.height / 2),
+              withAttributes: numAttrs
+            )
+          }
         }
-      }
 
-      let data = annotated.jpegData(compressionQuality: CGFloat(quality))
-      DispatchQueue.main.async {
-        if let jpeg = data {
-          result(FlutterStandardTypedData(bytes: jpeg))
-        } else {
-          result(nil)
+        let data = annotated.jpegData(compressionQuality: CGFloat(quality))
+        DispatchQueue.main.async {
+          if let jpeg = data {
+            result(FlutterStandardTypedData(bytes: jpeg))
+          } else {
+            result(nil)
+          }
         }
       }
     }

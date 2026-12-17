@@ -47,6 +47,7 @@ class _RiveFaceViewState()
   double _smoothGazeX = 0;
   double _smoothGazeY = 0;
   double _smoothMouthOpen = 0;
+  final ValueNotifier<Offset> _oledShift = ValueNotifier(Offset.zero);
 
   @override
   void initState() {
@@ -163,9 +164,24 @@ class _RiveFaceViewState()
     if (widget.gazeOffset.distance <= 0.01 &&
         widget.mood != RobotMood.sleepy &&
         _elapsedSec >= _nextSaccadeSec) {
-      _nextSaccadeSec = _elapsedSec + 2.2 + _rng.nextDouble() * 1.8;
-      _saccadeX = (_rng.nextDouble() * 2 - 1) * 0.14;
-      _saccadeY = (_rng.nextDouble() * 2 - 1) * 0.08;
+      final (minInterval, maxJitter, ampX, ampY) = switch (widget.mood) {
+        RobotMood.curious || RobotMood.happy => (1.5, 1.4, 0.18, 0.10),
+        RobotMood.listening => (2.8, 1.8, 0.09, 0.05),
+        RobotMood.surprised => (1.2, 1, 0.07, 0.04),
+        _ => (2.2, 1.8, 0.14, 0.08),
+      };
+      _nextSaccadeSec =
+          _elapsedSec + minInterval + _rng.nextDouble() * maxJitter;
+      _saccadeX = (_rng.nextDouble() * 2 - 1) * ampX;
+      _saccadeY = (_rng.nextDouble() * 2 - 1) * ampY;
+    }
+
+    final nextShift = Offset(
+      math.sin(_elapsedSec * 0.25) * 2,
+      math.cos(_elapsedSec * 0.19) * 2,
+    );
+    if ((nextShift - _oledShift.value).distanceSquared > 0.04) {
+      _oledShift.value = nextShift;
     }
 
     final targetGaze = _computeTargetGaze();
@@ -195,8 +211,11 @@ class _RiveFaceViewState()
   }
 
   double _computeTargetMouthOpen() {
+    if (widget.mood == RobotMood.sleepy) {
+      return 0;
+    }
     if (widget.speechLevel > 0.01) {
-      return widget.speechLevel.clamp(0.0, 1.0) * 100.0;
+      return widget.speechLevel.clamp(0, 1) * 100;
     }
     if (widget.mood == RobotMood.speaking) {
       final syllable =
@@ -252,6 +271,7 @@ class _RiveFaceViewState()
   void dispose() {
     _loadGeneration++;
     _ticker.dispose();
+    _oledShift.dispose();
     _disposeRiveResources();
     super.dispose();
   }
@@ -262,9 +282,18 @@ class _RiveFaceViewState()
     if (_loadFailed || controller == null) {
       return widget.fallbackBuilder(context);
     }
-    return rive.RiveWidget(
-      controller: controller,
-      fit: rive.Fit.cover,
+    return ClipRect(
+      child: Transform.scale(
+        scale: 1.015,
+        child: ValueListenableBuilder<Offset>(
+          valueListenable: _oledShift,
+          builder: (context, shift, child) =>
+              Transform.translate(offset: shift, child: child),
+          child: RepaintBoundary(
+            child: rive.RiveWidget(controller: controller, fit: rive.Fit.cover),
+          ),
+        ),
+      ),
     );
   }
 }

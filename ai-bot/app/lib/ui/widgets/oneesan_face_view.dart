@@ -64,11 +64,13 @@ class _OneesanFacePainter({
     final gy = (gazeY.clamp(0.0, 1.0) - 0.5) * 2.0;
 
     final bob = math.sin(phase * (isHappy ? 2.5 : 1.0)) * minDim * 0.012;
-    final tilt = switch (mood) {
-      RobotMood.curious => 0.08 + math.sin(phase * 1.5) * 0.02,
-      RobotMood.sleepy => -0.04 + math.sin(phase) * 0.015,
-      _ => isBeingPetted ? math.sin(phase * 4.5) * 0.04 : gx * 0.035,
-    };
+    final tilt = computeKawaiiHeadTilt(
+      mood: mood,
+      isBeingPetted: isBeingPetted,
+      phase: phase,
+      gx: gx,
+      curiousBase: 0.08,
+    );
 
     final headRadius = minDim * 0.34;
     final headCenter = Offset(
@@ -325,41 +327,26 @@ class _OneesanFacePainter({
     );
 
     if (isHappy && blinkOpen > 0.4) {
-      final arch = Path()
-        ..moveTo(center.dx - r * 0.78, center.dy + r * 0.18)
-        ..quadraticBezierTo(
-          center.dx,
-          center.dy - r * 0.70,
-          center.dx + r * 0.78,
-          center.dy + r * 0.18,
-        );
-      canvas.drawPath(
-        arch,
-        Paint()
-          ..color = const Color(0xFF4D2418)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(3.5, r * 0.22)
-          ..strokeCap = StrokeCap.round,
+      drawKawaiiHappyEyeArch(
+        canvas,
+        center: center,
+        halfWidth: r * 0.78,
+        rise: r * 0.70,
+        dipY: r * 0.18,
+        color: const Color(0xFF4D2418),
+        strokeWidth: math.max(3.5, r * 0.22),
       );
       return;
     }
 
     if (blinkOpen < 0.25) {
-      final sleep = Path()
-        ..moveTo(center.dx - r * 0.74, center.dy)
-        ..quadraticBezierTo(
-          center.dx,
-          center.dy + (isSleepy ? r * 0.28 : r * 0.12),
-          center.dx + r * 0.74,
-          center.dy,
-        );
-      canvas.drawPath(
-        sleep,
-        Paint()
-          ..color = const Color(0xFF5C2F20)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(3, r * 0.19)
-          ..strokeCap = StrokeCap.round,
+      drawKawaiiClosedEyeLid(
+        canvas,
+        center: center,
+        halfWidth: r * 0.74,
+        dip: isSleepy ? r * 0.28 : r * 0.12,
+        color: const Color(0xFF5C2F20),
+        strokeWidth: math.max(3, r * 0.19),
       );
       return;
     }

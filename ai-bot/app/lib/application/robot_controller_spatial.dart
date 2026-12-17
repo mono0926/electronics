@@ -62,6 +62,13 @@ extension RobotControllerSpatial on RobotController {
     });
   }
 
+  bool _canRestartDualCamera({required bool allowCameraRestart}) =>
+      allowCameraRestart &&
+      _cameraStartedOnce &&
+      !kIsWeb &&
+      !_ui.spatial.isActive &&
+      _ui.settings.dualCameraEnabled;
+
   Future<void> _applyThermalChange(
     DeviceThermalLevel level, {
     required int myEpoch,
@@ -117,11 +124,7 @@ extension RobotControllerSpatial on RobotController {
       final charProfile = _ui.settings.faceStyle.profile;
       if (!wasForcedSingle &&
           !restartedCameraBySpatialStop &&
-          allowCameraRestart &&
-          _cameraStartedOnce &&
-          !kIsWeb &&
-          !_ui.spatial.isActive &&
-          _ui.settings.dualCameraEnabled) {
+          _canRestartDualCamera(allowCameraRestart: allowCameraRestart)) {
         await _startCameraIfPermitted(_ui.settings);
         if (!_ref.mounted || myEpoch != _thermalEpoch) {
           return;
@@ -146,11 +149,7 @@ extension RobotControllerSpatial on RobotController {
       _thermalCriticalCueSent = false;
       if (_thermalForcedSingleCam) {
         _thermalForcedSingleCam = false;
-        if (allowCameraRestart &&
-            _cameraStartedOnce &&
-            !kIsWeb &&
-            !_ui.spatial.isActive &&
-            _ui.settings.dualCameraEnabled) {
+        if (_canRestartDualCamera(allowCameraRestart: allowCameraRestart)) {
           await _startCameraIfPermitted(_ui.settings);
           if (!_ref.mounted || myEpoch != _thermalEpoch) {
             return;
