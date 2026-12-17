@@ -441,7 +441,7 @@ class _FakeGeminiLiveService(final List<String> timeline)
   Future<bool> connect({
     String apiKey = '',
     String ephemeralToken = '',
-    String modelName = 'gemini-3.8-live',
+    String modelName = 'gemini-4-live',
     String? memoryPromptBlock,
     String? resumptionHandle,
     FaceStyle faceStyle = FaceStyle.catRive,
@@ -500,7 +500,7 @@ class _FakeWakeWordService(final List<String> timeline)
   }
 
   @override
-  Future<void> stopListening() async {
+  Future<void> stopListening({bool deactivateSession = true}) async {
     timeline.add('stopWake');
     _listening = false;
   }

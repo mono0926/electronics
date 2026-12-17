@@ -172,6 +172,9 @@ class RobotController() extends Notifier<RobotUiState> {
   bool _liveConnectionHadError = false;
   bool _bleBannerIsError = false;
   bool _petTriggeredLive = false;
+  bool _settingsLoaded = false;
+  String? _pendingPetLiveCueAfterInit;
+  bool _isStartingWakeWord = false;
   bool _thermalForcedSingleCam = false;
   bool _thermalCriticalCueSent = false;
   int _thermalEpoch = 0;
@@ -271,16 +274,24 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> _initialize() async {
-    final loadedSettings = await _settingsRepo.load();
-    final loadedMemory = await _memoryRepo.load();
+    final (loadedSettings, loadedMemory) = await (
+      _settingsRepo.load(),
+      _memoryRepo.load(),
+    ).wait;
     if (!ref.mounted) {
       return;
     }
+    _settingsLoaded = true;
     _memorySnapshot = loadedMemory;
     state = state.copyWith(
       settings: loadedSettings,
       memories: loadedMemory.facts,
     );
+    final pendingPetCue = _pendingPetLiveCueAfterInit;
+    _pendingPetLiveCueAfterInit = null;
+    if (pendingPetCue != null && loadedSettings.hasGeminiCredentials) {
+      unawaited(_startPetTriggeredLiveSession(pendingPetCue));
+    }
     _ble
       ..setAuthPin(loadedSettings.blePin)
       ..setDemoMode(loadedSettings.demoMode);

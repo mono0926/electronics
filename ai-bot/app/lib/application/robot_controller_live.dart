@@ -59,6 +59,12 @@ extension RobotControllerLive on RobotController {
       return;
     }
 
+    if (!_settingsLoaded) {
+      // 起動直後の Keychain 設定読込完了前になでなでされた場合、完了後に即 Live を起動する
+      _pendingPetLiveCueAfterInit = profile.petLiveCue;
+      return;
+    }
+
     if (_ui.settings.hasGeminiCredentials &&
         !_isStartingLive &&
         !_isReconnectingLive &&
@@ -126,18 +132,19 @@ extension RobotControllerLive on RobotController {
     _armPetLiveIdleTimer();
   }
 
-  Future<void> _stopWakeWordListening() async {
+  Future<void> _stopWakeWordListening({bool deactivateSession = true}) async {
     _wakeWordEpoch++;
     final wasActive =
         _ui.wakeWordListening ||
         _activeWakePersona != null ||
-        _wakeWord.isListening;
+        _wakeWord.isListening ||
+        _isStartingWakeWord;
     _activeWakePersona = null;
     if (_ui.wakeWordListening) {
       _ui = _ui.copyWith(wakeWordListening: false);
     }
     if (wasActive) {
-      await _wakeWord.stopListening();
+      await _wakeWord.stopListening(deactivateSession: deactivateSession);
     }
   }
 
@@ -156,7 +163,13 @@ extension RobotControllerLive on RobotController {
         !_live.isConnected &&
         _ui.thermalLevel != DeviceThermalLevel.critical;
     if (!shouldListen) {
-      await _stopWakeWordListening();
+      final liveTakingOver =
+          _ui.liveConnected ||
+          _isStartingLive ||
+          _isReconnectingLive ||
+          _wantsLiveSession ||
+          _live.isConnected;
+      await _stopWakeWordListening(deactivateSession: !liveTakingOver);
       return;
     }
 
@@ -168,12 +181,24 @@ extension RobotControllerLive on RobotController {
     }
 
     final epoch = ++_wakeWordEpoch;
-    final started = await _wakeWord.startListening(
-      keywords: _ui.settings.faceStyle.profile.wakeWords,
-    );
+    _isStartingWakeWord = true;
+    final bool started;
+    try {
+      started = await _wakeWord.startListening(
+        keywords: _ui.settings.faceStyle.profile.wakeWords,
+      );
+    } finally {
+      _isStartingWakeWord = false;
+    }
     if (!_ref.mounted || epoch != _wakeWordEpoch) {
       if (started) {
-        await _wakeWord.stopListening();
+        final liveTakingOver =
+            _ui.liveConnected ||
+            _isStartingLive ||
+            _isReconnectingLive ||
+            _wantsLiveSession ||
+            _live.isConnected;
+        await _wakeWord.stopListening(deactivateSession: !liveTakingOver);
       }
       return;
     }
@@ -203,7 +228,7 @@ extension RobotControllerLive on RobotController {
     _lastWakeTriggerAt = now;
 
     final profile = _ui.settings.faceStyle.profile;
-    await _stopWakeWordListening();
+    await _stopWakeWordListening(deactivateSession: false);
     if (!_ref.mounted) {
       return;
     }
@@ -275,7 +300,7 @@ extension RobotControllerLive on RobotController {
     final myEpoch = ++_liveSessionEpoch;
     _isStartingLive = true;
     try {
-      await _stopWakeWordListening();
+      await _stopWakeWordListening(deactivateSession: false);
       if (!_ref.mounted || myEpoch != _liveSessionEpoch || !_wantsLiveSession) {
         return false;
       }

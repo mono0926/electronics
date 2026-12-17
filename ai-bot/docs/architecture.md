@@ -16,7 +16,7 @@
 │    ├─ 前面 12MP カメラ ──▶ Apple Vision (顔追従) + 前方映像          │
 │    └─ 背面 12MP 超広角 ──▶ 後方・広域映像 (合成 [FRONT | REAR] 送信)│
 │  [CoreMotion ジャイロ] ──▶ 正確な 90° / 180° 旋回 P 制御             │
-│  [AVAudioEngine (.voiceChat)] ──▶ Gemini Live API (gemini-3.8-live)  │
+│  [AVAudioEngine (.voiceChat)] ──▶ Gemini Live API (gemini-4-live)    │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 │
              BLE (WriteWithoutResponse 20Hz / Notify 10Hz)
@@ -125,7 +125,7 @@
      - `DualCameraVisionPlugin.swift` により、`[FRONT | REAR]` の横並び合成 JPEG（または前面のみ / 背面超広角のみ）を 1fps で Gemini Live API へ送信しつつ、同時に前面フレームで Apple Vision 顔・全身検出を実行可能。
      - 長時間連続稼働で発熱が気になる場合は、アプリ設定から「省電力シングル切替モード」に切り替え可能。
    - **モデル・セッション管理・長期記憶**:
-     - 現行世代の **`gemini-3.8-live`**（WebSocket `BidiGenerateContent`）を採用。思考制御付きモデルを使う場合でも `thinkingConfig.thinkingLevel` のみを使用し、レガシーモデル（`gemini-2.0-*` / `gemini-2.5-*`）や `thinkingBudget`、非推奨パラメータは使用しない。
+     - 現行世代の **`gemini-4-live`**（WebSocket `BidiGenerateContent`・高速デフォルトモードで `gemini-3.8-live` 比 3 倍超の初回音声高速化、`speechConfig.languageCode = "ja-JP"` ＆ `input/outputAudioTranscription.languageCodes = ["ja-JP"]` 日本語固定）を採用。思考制御付きモードを使う場合でも `thinkingConfig.thinkingLevel` のみを使用し、レガシーモデル（`gemini-2.0-*` / `gemini-2.5-*` / `gemini-3.8-live`）や `thinkingBudget`、非推奨パラメータは使用しない。
      - `contextWindowCompression`（スライディングウィンドウ圧縮）および `sessionResumption`（`GoAway` 受信時のシームレス再接続）に対応。
      - 会話中の重要な好み・家族情報・直近会話のあらすじを端末内の `FlutterSecureStorage`（iOS Keychain）へ暗号化永続化し、次回セッションの `systemInstruction` 末尾へ自動注入します。
      - 非同期ツール実行（`behavior: "NON_BLOCKING"`）と割り込み信号（`interrupted: true` 時の再生キュー即クリア）に対応し、セキュアなトークン運用（API Key 直指定または Ephemeral Token `BidiGenerateContentConstrained`）の両方をサポートする。

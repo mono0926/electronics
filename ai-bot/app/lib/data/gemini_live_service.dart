@@ -32,7 +32,7 @@ class GeminiLiveService() {
   Future<bool> connect({
     String apiKey = '',
     String ephemeralToken = '',
-    String modelName = 'gemini-3.8-live',
+    String modelName = GeminiLiveProtocol.defaultModelName,
     String? memoryPromptBlock,
     String? resumptionHandle,
     FaceStyle faceStyle = FaceStyle.catRive,
@@ -92,7 +92,17 @@ class GeminiLiveService() {
         },
         onDone: () {
           if (!setupCompleter.isCompleted) {
-            _errorController.add('setupComplete 受信前に Live API 接続が終了しました');
+            final code = channel.closeCode;
+            final reason = channel.closeReason?.trim() ?? '';
+            final detail = [
+              if (code != null) 'code=$code',
+              if (reason.isNotEmpty) reason,
+            ].join(' ');
+            _errorController.add(
+              detail.isEmpty
+                  ? 'setupComplete 受信前に Live API 接続が終了しました'
+                  : 'setupComplete 受信前に Live API 接続が終了しました ($detail)',
+            );
             setupCompleter.complete(false);
           }
           unawaited(disconnect());

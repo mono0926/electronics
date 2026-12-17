@@ -30,6 +30,8 @@ import UIKit
   private var isListening = false
   private var sessionActive = false
   private var listeningEpoch: UInt64 = 0
+  private let generationLock = NSLock()
+  private var startGeneration: UInt64 = 0
   private var currentKeywords: [String] = []
   private var currentLocaleId = "ja-JP"
   private var consecutiveRestartFailures = 0
@@ -134,6 +136,19 @@ import UIKit
     return nil
   }
 
+  private func bumpStartGeneration() -> UInt64 {
+    generationLock.lock()
+    defer { generationLock.unlock() }
+    startGeneration &+= 1
+    return startGeneration
+  }
+
+  private func currentStartGeneration() -> UInt64 {
+    generationLock.lock()
+    defer { generationLock.unlock() }
+    return startGeneration
+  }
+
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "isSupported":
@@ -153,11 +168,21 @@ import UIKit
         return
       }
 
-      requestPermissionsAndStart(keywords: keywords, localeId: resolvedLocale, result: result)
+      let gen = bumpStartGeneration()
+      requestPermissionsAndStart(
+        keywords: keywords,
+        localeId: resolvedLocale,
+        generation: gen,
+        result: result
+      )
 
     case "stopListening":
+      // 権限確認・起動途中の startListening を即座に無効化し、遅れて AVAudioSession を上書きするのを防ぐ
+      _ = bumpStartGeneration()
+      let args = call.arguments as? [String: Any]
+      let deactivateSession = args?["deactivateSession"] as? Bool ?? true
       queue.async { [weak self] in
-        self?.stopInternal(deactivateSession: true)
+        self?.stopInternal(deactivateSession: deactivateSession)
         DispatchQueue.main.async {
           result(nil)
         }
@@ -171,6 +196,7 @@ import UIKit
   private func requestPermissionsAndStart(
     keywords: [String],
     localeId: String,
+    generation: UInt64,
     result: @escaping FlutterResult
   ) {
     let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId))
@@ -180,18 +206,22 @@ import UIKit
     }
 
     SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
-      guard authStatus == .authorized else {
+      guard let self, authStatus == .authorized, generation == self.currentStartGeneration() else {
         DispatchQueue.main.async { result(false) }
         return
       }
 
       AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
-        guard granted, let self else {
+        guard let self, granted, generation == self.currentStartGeneration() else {
           DispatchQueue.main.async { result(false) }
           return
         }
 
         self.queue.async {
+          guard generation == self.currentStartGeneration() else {
+            DispatchQueue.main.async { result(false) }
+            return
+          }
           let started = self.startInternal(keywords: keywords, localeId: localeId)
           DispatchQueue.main.async {
             result(started)

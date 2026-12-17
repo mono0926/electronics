@@ -34,18 +34,24 @@ void main() {
           resumptionHandle: 'resume_tok_999',
         );
         final setup = setupMsg['setup'] as Map<String, dynamic>;
-        expect(setup['model'], 'models/gemini-3.8-live');
+        expect(setup['model'], 'models/gemini-4-live');
 
         final genConfig = setup['generationConfig'] as Map<String, dynamic>;
         expect(genConfig['responseModalities'], ['AUDIO']);
         final speechConfig = genConfig['speechConfig'] as Map<String, dynamic>;
-        expect(speechConfig.containsKey('languageCode'), isFalse);
+        expect(speechConfig['languageCode'], 'ja-JP');
         expect(
           ((speechConfig['voiceConfig']
                   as Map<String, dynamic>)['prebuiltVoiceConfig']
               as Map<String, dynamic>)['voiceName'],
           'Leda',
         );
+        expect(setup['inputAudioTranscription'], {
+          'languageCodes': ['ja-JP'],
+        });
+        expect(setup['outputAudioTranscription'], {
+          'languageCodes': ['ja-JP'],
+        });
 
         final sysParts =
             (setup['systemInstruction'] as Map<String, dynamic>)['parts']
@@ -53,8 +59,21 @@ void main() {
         final sysText =
             (sysParts.first as Map<String, dynamic>)['text'] as String;
         expect(sysText, contains('みみちゃん'));
+        expect(sysText, contains('言語厳守'));
         expect(sysText, contains('音声発話ルール'));
         expect(sysText, contains('犬が大好き'));
+
+        // 旧モデル指定時は speechConfig.languageCode を省略する後方互換を確認
+        final legacySetup =
+            GeminiLiveProtocol.buildSetupMessage(
+                  modelName: 'gemini-3.8-live',
+                )['setup']
+                as Map<String, dynamic>;
+        final legacySpeech =
+            (legacySetup['generationConfig']
+                    as Map<String, dynamic>)['speechConfig']
+                as Map<String, dynamic>;
+        expect(legacySpeech.containsKey('languageCode'), isFalse);
 
         final expectedByStyle = <FaceStyle, (String voice, String keyword)>{
           FaceStyle.catRive: ('Leda', 'みみちゃん'),
@@ -74,7 +93,7 @@ void main() {
           final styleGen =
               styleSetup['generationConfig'] as Map<String, dynamic>;
           final styleSpeech = styleGen['speechConfig'] as Map<String, dynamic>;
-          expect(styleSpeech.containsKey('languageCode'), isFalse);
+          expect(styleSpeech['languageCode'], 'ja-JP');
           expect(
             ((styleSpeech['voiceConfig']
                     as Map<String, dynamic>)['prebuiltVoiceConfig']

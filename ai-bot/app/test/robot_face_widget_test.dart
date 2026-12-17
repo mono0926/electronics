@@ -404,11 +404,13 @@ void main() {
   );
 
   test('SettingsRepository migrates legacy faceStyle keys safely', () async {
-    FlutterSecureStorage.setMockInitialValues({'ai_bot_face_style': 'cat'});
-    expect(
-      (await SettingsRepository().load()).faceStyle,
-      FaceStyle.catRive,
-    );
+    FlutterSecureStorage.setMockInitialValues({
+      'ai_bot_face_style': 'cat',
+      'ai_bot_gemini_model': 'gemini-3.8-live',
+    });
+    final migrated = await SettingsRepository().load();
+    expect(migrated.faceStyle, FaceStyle.catRive);
+    expect(migrated.modelName, 'gemini-4-live');
 
     FlutterSecureStorage.setMockInitialValues({'ai_bot_face_style': 'oneesan'});
     expect(
@@ -777,7 +779,7 @@ class _FakeGeminiLiveService() extends GeminiLiveService {
   Future<bool> connect({
     String apiKey = '',
     String ephemeralToken = '',
-    String modelName = 'gemini-3.8-live',
+    String modelName = 'gemini-4-live',
     String? memoryPromptBlock,
     String? resumptionHandle,
     FaceStyle faceStyle = FaceStyle.catRive,

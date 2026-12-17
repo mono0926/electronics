@@ -46,7 +46,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
         apiKey: _apiKeyCtrl.text.trim(),
         ephemeralToken: _tokenCtrl.text.trim(),
         modelName: _modelCtrl.text.trim().isEmpty
-            ? 'gemini-3.8-live'
+            ? 'gemini-4-live'
             : _modelCtrl.text.trim(),
         blePin: nextPin.length >= 4 ? nextPin : BleProtocol.defaultBlePin,
       ),
@@ -220,7 +220,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
               controller: _modelCtrl,
               decoration: const InputDecoration(
                 labelText: 'Live モデル名',
-                hintText: 'gemini-3.8-live',
+                hintText: 'gemini-4-live',
                 border: OutlineInputBorder(),
               ),
             ),

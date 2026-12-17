@@ -184,10 +184,12 @@ class WakeWordService() {
     }
   }
 
-  Future<void> stopListening() async {
+  Future<void> stopListening({bool deactivateSession = true}) async {
     _isListening = false;
     try {
-      await _methodChannel.invokeMethod<void>('stopListening');
+      await _methodChannel.invokeMethod<void>('stopListening', {
+        'deactivateSession': deactivateSession,
+      });
     } on MissingPluginException {
       // テスト環境等
     } on PlatformException {

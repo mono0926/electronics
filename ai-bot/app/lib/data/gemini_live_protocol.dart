@@ -24,6 +24,8 @@ class const GeminiLiveServerEvent({
 
 /// Gemini Live API (`BidiGenerateContent`) 用 WebSocket JSON プロトコル。
 class const GeminiLiveProtocol._() {
+  static const String defaultModelName = 'gemini-4-live';
+  static const String defaultLanguageCode = 'ja-JP';
   static const int defaultCompressionTriggerTokens = 25000;
   static const int defaultCompressionTargetTokens = 8000;
 
@@ -48,11 +50,12 @@ class const GeminiLiveProtocol._() {
   }
 
   static Map<String, dynamic> buildSetupMessage({
-    String modelName = 'gemini-3.8-live',
+    String modelName = defaultModelName,
     String? systemInstruction,
     String? memoryPromptBlock,
     String? resumptionHandle,
     FaceStyle faceStyle = FaceStyle.catRive,
+    String languageCode = defaultLanguageCode,
     int compressionTriggerTokens = defaultCompressionTriggerTokens,
     int compressionTargetTokens = defaultCompressionTargetTokens,
   }) {
@@ -60,7 +63,11 @@ class const GeminiLiveProtocol._() {
         ? modelName
         : 'models/$modelName';
     final profile = faceStyle.profile;
+    final trimmedLang = languageCode.trim();
     const spokenRule =
+        '【最重要・言語厳守】返答の音声・テキストは必ず100%自然な日本語のみで行ってください。'
+        '環境雑音・生活音・子どもの短い発声・猫語（「にゃん」「みみ」等）が韓国語・中国語・英語など'
+        '他言語に聞こえても、絶対に日本語以外の言語へ切り替えず、常にやさしい日本語だけで返答してください。\n'
         '【音声発話ルール】音声で直接おしゃべりするため、顔文字記号や「♪」「★」「〜」などの'
         '記号・括弧書きは声に出して読まず、自然な日本語の話し言葉だけで発話してください。\n';
     final baseInstruction =
@@ -100,16 +107,28 @@ class const GeminiLiveProtocol._() {
         ? <String, dynamic>{}
         : <String, dynamic>{'handle': handleTrimmed};
 
+    final supportsSpeechLanguageCode =
+        normalizedModel == 'models/gemini-4-live' ||
+        normalizedModel.startsWith('models/gemini-4-live-');
+    final speechConfig = <String, dynamic>{
+      'voiceConfig': {
+        'prebuiltVoiceConfig': {'voiceName': profile.voiceName},
+      },
+      if (supportsSpeechLanguageCode && trimmedLang.isNotEmpty)
+        'languageCode': trimmedLang,
+    };
+    final transcriptionConfig = trimmedLang.isNotEmpty
+        ? <String, dynamic>{
+            'languageCodes': [trimmedLang],
+          }
+        : <String, dynamic>{};
+
     return {
       'setup': {
         'model': normalizedModel,
         'generationConfig': {
           'responseModalities': ['AUDIO'],
-          'speechConfig': {
-            'voiceConfig': {
-              'prebuiltVoiceConfig': {'voiceName': profile.voiceName},
-            },
-          },
+          'speechConfig': speechConfig,
         },
         'systemInstruction': {
           'parts': [
@@ -121,8 +140,8 @@ class const GeminiLiveProtocol._() {
           'slidingWindow': {'targetTokens': '$compressionTargetTokens'},
         },
         'sessionResumption': sessionResumption,
-        'inputAudioTranscription': <String, dynamic>{},
-        'outputAudioTranscription': <String, dynamic>{},
+        'inputAudioTranscription': transcriptionConfig,
+        'outputAudioTranscription': transcriptionConfig,
         'tools': [
           {
             'functionDeclarations': [

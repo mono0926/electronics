@@ -21,10 +21,17 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
     try {
       final values = await _storage.readAll();
       final faceRaw = values[_keyFaceStyle];
+      final rawModel = (values[_keyModel] ?? '').trim();
+      final resolvedModel =
+          rawModel.isEmpty ||
+              rawModel == 'gemini-3.8-live' ||
+              rawModel == 'models/gemini-3.8-live'
+          ? 'gemini-4-live'
+          : rawModel;
       return RobotSettings(
         apiKey: values[_keyApiKey] ?? '',
         ephemeralToken: values[_keyToken] ?? '',
-        modelName: values[_keyModel] ?? 'gemini-3.8-live',
+        modelName: resolvedModel,
         blePin: (values[_keyBlePin]?.trim().isNotEmpty ?? false)
             ? values[_keyBlePin]!.trim()
             : BleProtocol.defaultBlePin,

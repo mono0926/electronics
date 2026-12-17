@@ -178,7 +178,7 @@ class const FaceDetectionResult({
 class const RobotSettings({
   final String apiKey = '',
   final String ephemeralToken = '',
-  final String modelName = 'gemini-3.8-live',
+  final String modelName = 'gemini-4-live',
   final String blePin = BleProtocol.defaultBlePin,
   final int maxSpeedPercent = 65,
   final double leftTrim = 1.0,
