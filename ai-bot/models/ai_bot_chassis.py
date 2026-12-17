@@ -10,6 +10,7 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       ・タイヤ軸の嵌合深化 (+1.2mm): ホイールハウス内壁厚を 4.0mm → 2.8mm（TTモーター M3 ボルト頭座ぐり 1.2mm・残肉 1.6mm・後部シリコンバンド逃げ凹み 1.8mm）へ最適化し、タイヤをより奥深く確実に差し込める化。
       ・下向き崖 ToF ポケット短辺拡大: 基板短辺ロット差・はんだ膨らみを吸収するためポケット幅を 25.8×12.6mm → 26.2×14.2mm へ拡大。
       ・水平前後 ToF 上の 90°/270° 上蓋ボス退避: M3 インサートボスの 45° ガセット開始高さを Z=36.4mm → Z=40.4mm へ +4.0mm 引き上げ、既印刷 ai_bot_top.step 互換を保ちつつ挿入・取り出し余裕を拡大。
+      ・背面 2 極電源スイッチ (uxcell KCD1-104) 穴の放射方向垂直化＆実測準拠 (v3.1.4): 実測（枠 20.8×14.8×t2.1mm / 本体 18.7×12.6×D14.4mm / 爪 22.0mm@段差+3.6mm）に合わせ、従来の World Y 斜め抜き（17.3°傾き）を廃し円筒法線方向 (SW_ANG_DEG=252.5°) へ 13.0×19.1mm の垂直穴を開口。外周壁厚 2.8mm < 爪位置 3.6mm のため内側ざぐり不要でそのままスナップ固定可能。
       ・(v3.0継承) 前方下向き段差 ToF ホルダ (0x32) を前右斜め外寄り (ang=+53°, r=80mm 接線配置) へ移設し、
         モバイルバッテリー (Anker A1257) を USB ポート＝前方 (+Y) 向きで収めることで全 3 ポート
         (USB-C1 基板電源 / USB-A iPhone 給電 / USB-C2 外部 20W 充電) 前方に 33.5〜35.7mm の障害物ゼロ空間を確保。
@@ -62,17 +63,17 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
     [Bambu PETG HF / 20% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 印刷時間 約4時間51分（開始準備込 / 純造形 約4時間43分）、フィラメント使用量 209.71g（68.11m / 290層 / サポートなし・警告ゼロ）
+    - ai_bot_bottom.step: 印刷時間 約4時間51分（開始準備込 / 純造形 約4時間43分）、フィラメント使用量 209.70g（68.11m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間13分（開始準備込 / 純造形 約2時間6分）、フィラメント使用量 46.69g（15.17m / 382層 / ツリーサポート有効・警告ゼロ）
     - ai_bot_rear_usbc_clamp.step: 印刷時間 約11分（開始準備込 / 純造形 約4分）、フィラメント使用量 1.19g（0.39m / 19層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約19分（開始準備込 / 純造形 約12分）、フィラメント使用量 3.06g（0.99m / 65層 / サポートなし・警告ゼロ）
-    - 必須5パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間19分）、フィラメント使用量 350.93g（113.98m）
+    - 必須5パーツ合計: 印刷時間 約9時間55分（開始準備込 / 純造形 約9時間19分）、フィラメント使用量 350.92g（113.98m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 約9時間1分（純造形 約8時間53分）・202.50g / ai_bot_top.step: 約3時間41分・84.69g /
+    - ai_bot_bottom.step: 約9時間1分（純造形 約8時間53分）・202.49g / ai_bot_top.step: 約3時間41分・84.69g /
       ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約11分（純造形 約4分）・1.16g /
-      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間45分・335.79g）
+      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間45分・335.78g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -240,10 +241,12 @@ CLIFF_SHELF_X = 16.6         # 左右丸耳受け棚間の X 開口幅（片側 
 CLIFF_WALL_T = 2.0           # ホルダ外壁厚 (0.4mm × 5ライン; 外寸 30.2×18.2mm)
 CLIFF_HOLDER_H = 29.0        # ホルダ総高さ（ポケット深さ 5.0mm、上蓋リップ非干渉）
 
-# 背面電源スイッチ (ミヤマ DS-850K-S-ON-K: 公称パネル穴 13.0×19.2mm + PETG収縮余裕 0.4mm)
-SW_CUT_W = 13.4
-SW_CUT_H = 19.6
-SW_OFFSET_X = -28.0
+# 背面 2 極電源スイッチ (uxcell KCD1-104 ノギス実測: フランジ 20.8×14.8mm/厚2.1mm, 胴体 18.7×12.6×14.4mm, 爪 22.0mm/段差3.6mm)
+# ※ 円筒外壁へ厳密垂直 (SW_ANG_DEG=252.5°) に貫通させ、壁厚 WALL_T=2.8mm が爪 3.6mm のロック域へ確実に収まる設計
+SW_CUT_W = 13.0              # 胴体実測 12.6 + 0.4mm PETG余裕 (フランジ14.8mmで左右各0.9mm被り)
+SW_CUT_H = 19.1              # 胴体実測 18.7 + 0.4mm PETG余裕 (フランジ20.8mmで上下各0.85mm被り)
+SW_ANG_DEG = 252.5           # 背面左・外壁垂直角 (X ≈ -28.3mm: 背面USB-C 231.5° と リアToF 270° の中間)
+SW_OFFSET_X = RADIUS * math.cos(math.radians(SW_ANG_DEG))
 SW_CENTER_Z = 26.0
 
 # 背面パネル内蔵・外部 USB-C 充電ポートクレードル (左後ろ ang=235°: 電源SWすぐ隣・下側段差ToFなし・蓋開閉時ケーブル非牽引)
@@ -518,11 +521,12 @@ def build_bottom_chassis():
                     mode=Mode.SUBTRACT,
                 )
 
-        # 8. 背面電源ロッカースイッチ穴 (ミヤマ DS-850K-S-ON-K: 13.4×19.6mm)
-        with Locations((SW_OFFSET_X, -(RADIUS - WALL_T / 2.0), SW_CENTER_Z)):
+        # 8. 背面 2 極電源ロッカースイッチ穴 (uxcell KCD1-104: 13.0×19.1mm・外壁に厳密垂直な放射方向カット)
+        #    ローカル +X=半径外向き, +Y=接線幅(SW_CUT_W), +Z=高さ(SW_CUT_H)
+        with Locations(Rot(Z=SW_ANG_DEG) * Pos(RADIUS - WALL_T / 2.0, 0.0, SW_CENTER_Z)):
             Box(
-                SW_CUT_W,
                 WALL_T + 10.0,
+                SW_CUT_W,
                 SW_CUT_H,
                 align=(Align.CENTER, Align.CENTER, Align.CENTER),
                 mode=Mode.SUBTRACT,

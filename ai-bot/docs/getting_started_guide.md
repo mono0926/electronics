@@ -120,9 +120,9 @@ _※画像は AI 生成による完成イメージです_
 
 | ファイル | サポート設定 | ポイント |
 | :--- | :---: | :--- |
-| [`ai_bot_bottom.step`](../models/ai_bot_bottom.step) | **OFF（なし）** | v3.0 理想版：前方 3 ポート完全開放・背面 USB-C 充電口内蔵・底面 `Z=0` 完全フラット・警告ゼロ（PETG HF 約 5時間39分 / `227.7g`） |
+| [`ai_bot_bottom.step`](../models/ai_bot_bottom.step) | **OFF（なし）** | v3.1 改良版：前方 3 ポート完全開放・背面 USB-C 充電口＆2 極 `KCD1-104` 放射垂直穴 (`13.0×19.1mm`)・底面 `Z=0` 完全フラット・警告ゼロ（PETG HF 約 4時間51分 / `209.7g`。※ハメ合い事前確認には [`fit_tests/ai_bot_fit_switch_usbc.step`](../models/fit_tests/ai_bot_fit_switch_usbc.step) 約 1時間7分・`17.3g` が便利） |
 | [`ai_bot_top.step`](../models/ai_bot_top.step) | **OFF（なし）** | 天面を下（`Z=0`）に事前反転済み・警告ゼロ。向きを変えずそのまま印刷（約 2時間21分 / `90.3g`） |
-| [`ai_bot_cradle.step`](../models/ai_bot_cradle.step) | **ON：ツリー（自動）** | **このパーツだけサポート ON！** ドロップイン式＋背面ソフト板バネ（約 2時間19分 / `53.1g`） |
+| [`ai_bot_cradle.step`](../models/ai_bot_cradle.step) | **ON：ツリー（自動）** | **このパーツだけサポート ON！** ドロップイン式＋背面ソフト板バネ＋低背下受けトレイ（約 2時間13分 / `46.7g`） |
 | [`ai_bot_rear_usbc_clamp.step`](../models/ai_bot_rear_usbc_clamp.step) | **OFF（なし）** | 背面内蔵 USB-C 充電ポートの上部押さえクランプ（100%充填・約 11分 / `1.2g`・警告ゼロ） |
 | [`ai_bot_hardware.step`](../models/ai_bot_hardware.step) | **OFF（なし）** | 前部 3mm 浮きスキッド・警告ゼロ。そのまま印刷（約 19分 / `3.1g`） |
 | 【任意】[`ai_bot_cradle_clip.step`](../models/ai_bot_cradle_clip.step) | **OFF（なし）** | 逆さ落下止めが欲しい場合のみ追加（横向き印刷・100%充填・約 21分 / `2.1g`） |

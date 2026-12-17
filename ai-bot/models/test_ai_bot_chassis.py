@@ -49,6 +49,7 @@ from ai_bot_chassis import (
     REAR_USBC_INSERT_R,
     REAR_USBC_INSERT_U,
     SKID_H,
+    SW_ANG_DEG,
     SW_CENTER_Z,
     SW_CUT_H,
     SW_CUT_W,
@@ -411,14 +412,25 @@ class TestAiBotChassis(unittest.TestCase):
                 0.05,
                 f"Rear USB-C M3 DIN912 bolt head collides with top cover on su={su}",
             )
-        # 背面電源ロッカースイッチ (DS-850K: 内側スナップ爪込み 16×22mm × 内向き奥行 20mm) が新設 USB-C クレードルと完全非干渉
+        # 背面 2 極ロッカースイッチ (uxcell KCD1-104: 胴体 12.6×18.7×14.4mm + 端子8mm = 奥行22.4mm, 爪 22.0mm)
+        # 1) 胴体 (12.6×18.7mm) が外壁を放射方向垂直に完全貫通通過できること
+        sw_rot = Rot(Z=SW_ANG_DEG)
+        sw_pass_mock = Box(
+            WALL_T + 4.0, 12.6, 18.7, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+        ).moved(sw_rot * Pos(RADIUS - WALL_T / 2.0, 0.0, SW_CENTER_Z))
+        self.assertLess(
+            _intersect_vol(bottom, sw_pass_mock),
+            0.05,
+            "Rear KCD1-104 switch body (12.6x18.7mm) blocked at radial cutout",
+        )
+        # 2) 内側へ張り出す胴体＋爪(22.0mm)＋端子(計22.4mm)が背面USB-Cクレードル等と完全非干渉
         sw_body_mock = Box(
-            16.0, 20.0, 22.0, align=(Align.CENTER, Align.MIN, Align.CENTER)
-        ).translate((SW_OFFSET_X, -83.5, SW_CENTER_Z))
+            20.0, 13.0, 22.0, align=(Align.MAX, Align.CENTER, Align.CENTER)
+        ).moved(sw_rot * Pos(RADIUS - WALL_T - 0.6, 0.0, SW_CENTER_Z))
         self.assertLess(
             _intersect_vol(bottom, sw_body_mock),
             0.05,
-            "Rear DS-850K power switch inward body/clips collide with rear USB-C cradle",
+            "Rear KCD1-104 power switch inward body/clips collide with rear USB-C cradle",
         )
 
         # 5. iPhone 12 Pro 実測 (147.0 × 72.4 × 8.3mm 保護ガラス貼付) ドロップイン無干渉 & ソフト板バネ検証
