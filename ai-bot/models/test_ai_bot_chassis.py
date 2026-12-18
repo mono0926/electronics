@@ -46,6 +46,10 @@ from ai_bot_chassis import (
     RADIUS,
     REAR_USBC_ANG_DEG,
     REAR_USBC_BACKSTOP_R,
+    REAR_USBC_BACKSTOP_T,
+    REAR_USBC_BOOT_END_H,
+    REAR_USBC_BOOT_END_W,
+    REAR_USBC_CABLE_DIA,
     REAR_USBC_CLAMP_RIB_H,
     REAR_USBC_CLAMP_T,
     REAR_USBC_CLAMP_Y_SHIFT,
@@ -59,6 +63,7 @@ from ai_bot_chassis import (
     SKID_H,
     SW_ANG_DEG,
     SW_CENTER_Z,
+    SW_CLAW_WALL_T,
     SW_CUT_H,
     SW_CUT_W,
     SW_OFFSET_X,
@@ -489,26 +494,26 @@ class TestAiBotChassis(unittest.TestCase):
             0.05,
             "Assembled rear USB-C clamp/backstop collides with PCB component stack (68x90mm)",
         )
-        # 物理段差ストッパー検証: ゴムブーツ後端を r=60.5mm よりさらに 2.0mm 奥へ押し込もうとすると背当て壁で確実にブロック
+        # 物理段差ストッパー検証: 実測黒ゴム末端 (幅7.0×厚6.4mm) を r=60.5mm よりさらに 2.0mm 奥へ押し込もうとすると背当て壁で確実にブロック
         push_past_probe = Box(
-            2.0, 9.0, 5.0, align=(Align.MAX, Align.CENTER, Align.MIN)
-        ).moved(usbc_rot * Pos(REAR_USBC_BACKSTOP_R, 0.0, REAR_USBC_FLOOR_Z + 1.2))
+            2.0, REAR_USBC_BOOT_END_W, REAR_USBC_BOOT_END_H, align=(Align.MAX, Align.CENTER, Align.CENTER)
+        ).moved(usbc_rot * Pos(REAR_USBC_BACKSTOP_R, 0.0, REAR_USBC_FLOOR_Z + 0.4 + REAR_USBC_SHELL_H / 2.0))
         self.assertGreater(
             _intersect_vol(clamp_assembled, push_past_probe),
-            10.0,
-            "Rear USB-C clamp backstop wall fails to physically block inward push",
+            15.0,
+            "Rear USB-C clamp backstop wall fails to physically block 7.0x6.4mm rubber boot push",
         )
-        # 編みケーブルが背当て壁から直進および即座に左回廊（-X側）へ 45° カーブしても衝突ゼロで抜けられること
+        # 実測 Ø4.6mm 網組ケーブルが狭い 5.0mm U字スリットを通過し、背当て壁出口直後から左回廊 (-X側) へ 45° カーブできること
         braid_cable_probe = Cylinder(
-            radius=2.5,
-            height=6.0,
+            radius=REAR_USBC_CABLE_DIA / 2.0,
+            height=8.0,
             rotation=(0, 90, 0),
             align=(Align.CENTER, Align.CENTER, Align.CENTER),
-        ).moved(usbc_rot * Pos(REAR_USBC_BACKSTOP_R - 2.0, 0.0, REAR_USBC_FLOOR_Z + 0.4 + REAR_USBC_SHELL_H / 2.0))
+        ).moved(usbc_rot * Pos(REAR_USBC_BACKSTOP_R - 1.5, 0.0, REAR_USBC_FLOOR_Z + 0.4 + REAR_USBC_SHELL_H / 2.0))
         self.assertLess(
             _intersect_vol(clamp_assembled, braid_cable_probe),
             0.05,
-            "Braided cable collides with rear backstop cable exit",
+            "Braided Ø4.6mm cable collides with rear backstop U-slot",
         )
         loc_clamp_pre = (
             usbc_rot
@@ -517,16 +522,16 @@ class TestAiBotChassis(unittest.TestCase):
             * Rot(X=180)
             * Pos(0.0, -REAR_USBC_CLAMP_Y_SHIFT, 0.0)
         )
-        y_stop_in = REAR_USBC_BACKSTOP_R - REAR_USBC_INSERT_R
+        y_stop_out = REAR_USBC_BACKSTOP_R - REAR_USBC_INSERT_R - REAR_USBC_BACKSTOP_T
         braid_left_sweep = Cylinder(
-            radius=2.5,
+            radius=REAR_USBC_CABLE_DIA / 2.0,
             height=16.0,
             align=(Align.CENTER, Align.CENTER, Align.MIN),
-        ).moved(loc_clamp_pre * Pos(0.0, y_stop_in, 6.95) * Rot(X=90) * Rot(Y=-45))
+        ).moved(loc_clamp_pre * Pos(0.0, y_stop_out - 0.5, 6.95) * Rot(X=90) * Rot(Y=-45))
         self.assertLess(
             _intersect_vol(clamp_assembled, braid_left_sweep),
             0.05,
-            "Braided cable curving immediately toward left corridor collides with rear backstop",
+            "Braided Ø4.6mm cable curving toward left corridor collides with rear backstop",
         )
         # M3×10mm ボルト軸 (貫入 Z=40.3..46.6mm) ＆ DIN912頭 (Z=50.3..53.3mm) 非干渉
         ear_top_z = REAR_USBC_FLOOR_Z + REAR_USBC_EAR_H
@@ -566,6 +571,24 @@ class TestAiBotChassis(unittest.TestCase):
             _intersect_vol(bottom, sw_body_mock),
             0.05,
             "Rear KCD1-104 power switch inward body/clips collide with rear USB-C cradle",
+        )
+        # 3) 内側爪逃げ段落としにより、上爪係合帯が実効壁厚 1.8mm へ薄肉化されつつ残壁が確実に残ること
+        sw_claw_z = SW_CENTER_Z + SW_CUT_H / 2.0 + 0.9
+        sw_relief_clear = Box(
+            1.5, 10.0, 1.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+        ).moved(sw_rot * Pos(RADIUS - SW_CLAW_WALL_T - 0.8, 0.0, sw_claw_z))
+        self.assertLess(
+            _intersect_vol(bottom, sw_relief_clear),
+            0.05,
+            "KCD1-104 switch inner claw relief pocket is blocked",
+        )
+        sw_claw_wall = Box(
+            1.2, 10.0, 1.0, align=(Align.CENTER, Align.CENTER, Align.CENTER)
+        ).moved(sw_rot * Pos(RADIUS - SW_CLAW_WALL_T / 2.0, 0.0, sw_claw_z))
+        self.assertGreater(
+            _intersect_vol(bottom, sw_claw_wall),
+            5.0,
+            "KCD1-104 switch 1.8mm claw engagement wall is missing",
         )
 
         # 5. iPhone 12 Pro 実測 (147.0 × 72.4 × 8.3mm 保護ガラス貼付) ドロップイン無干渉 & ソフト板バネ検証

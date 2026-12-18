@@ -123,7 +123,7 @@
 - [x] [DAOKAI `GY-VL53L0XV2` 2個セット (`B0B82GFB5C`)](https://www.amazon.co.jp/dp/B0B82GFB5C) × 2（¥1,998 — 水平前後＋玄関段差防止下向き前後 計 4 個）
 - [x] [M3×4mm 外径5mm ヒートセットインサート 100個 (`B0DP79J1G7`)](https://www.amazon.co.jp/dp/B0DP79J1G7) × 1（¥750）
 - [x] [uxcell DPST ボートロッカースイッチ `KCD1-104` 4ピン非照光・黒 2個入](https://www.amazon.co.jp/s?k=uxcell+DPST+%E3%83%9C%E3%83%BC%E3%83%88%E3%83%AD%E3%83%83%E3%82%AB%E3%83%BC%E3%82%B9%E3%82%A4%E3%83%83%E3%83%81+4%E3%83%94%E3%83%B3+%E3%83%96%E3%83%A9%E3%83%83%E3%82%AF) × 1（¥749 — **2 極電源スイッチ：`VBUS`＋`CC` 同時 ON/OFF 用**）
-- [x] `sauyeal` Type-C 延長ケーブル L字 `0.25M`（USB 3.2 Gen2 / PD 100W / ナイロン編み）× 1（¥699 — **背面外部 USB-C 充電ポート用**：メスアルミ殻 `12.4×6.7×23.0mm`＋フラット黒ゴム `10.0mm`＝計 `33.0mm`、L字オス前方突出 `18.7mm`）
+- [x] `sauyeal` Type-C 延長ケーブル L字 `0.25M`（USB 3.2 Gen2 / PD 100W / ナイロン編み）× 1（¥699 — **背面外部 USB-C 充電ポート用**：メスアルミ殻 `12.4×6.7×23.0mm`＋テーパー黒ゴム `10.0mm`＝計 `33.0mm`・末端段差 `7.0×6.4mm`・網組径 `Ø4.6mm`・L字オス前方突出 `18.7mm`）
 - [ ] **（要確認）** 足回り 5V 電源用モバイルバッテリー（[Anker `A1257` (`B0CQX67KTW`)](https://www.amazon.co.jp/dp/B0CQX67KTW) ¥3,490、または手持ちの 5V/2A 出力品＋短尺 USB-C ケーブルを流用）
 - *（不要：iPhone 12 Pro 内蔵バッテリー単体運用時）* `#5` L字 Lightning ケーブル [`B095VXYNKD`](https://www.amazon.co.jp/dp/B095VXYNKD)
 - *（手持ち流用で不要）* `#14` M3 ボルトセット・`#19` JST-XH・`#21` 330Ω 抵抗・`#22` ブレッドボード
