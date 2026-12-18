@@ -479,6 +479,16 @@ class TestAiBotChassis(unittest.TestCase):
             0.1,
             "Assembled rear USB-C clamp/backstop collides with seated sauyeal 33mm body",
         )
+        self.assertLess(
+            _intersect_vol(clamp_assembled, pcb),
+            0.05,
+            "Assembled rear USB-C clamp/backstop collides with PCB board",
+        )
+        self.assertLess(
+            _intersect_vol(clamp_assembled, pcb_stack_mock),
+            0.05,
+            "Assembled rear USB-C clamp/backstop collides with PCB component stack (68x90mm)",
+        )
         # 物理段差ストッパー検証: ゴムブーツ後端を r=60.5mm よりさらに 2.0mm 奥へ押し込もうとすると背当て壁で確実にブロック
         push_past_probe = Box(
             2.0, 9.0, 5.0, align=(Align.MAX, Align.CENTER, Align.MIN)
@@ -488,7 +498,7 @@ class TestAiBotChassis(unittest.TestCase):
             10.0,
             "Rear USB-C clamp backstop wall fails to physically block inward push",
         )
-        # 編みケーブルが背当て壁の中央 5.6mm U字スリットから衝突ゼロで抜けられること
+        # 編みケーブルが背当て壁から直進および即座に左回廊（-X側）へ 45° カーブしても衝突ゼロで抜けられること
         braid_cable_probe = Cylinder(
             radius=2.5,
             height=6.0,
@@ -498,7 +508,25 @@ class TestAiBotChassis(unittest.TestCase):
         self.assertLess(
             _intersect_vol(clamp_assembled, braid_cable_probe),
             0.05,
-            "Braided cable collides with rear backstop cable exit U-slot",
+            "Braided cable collides with rear backstop cable exit",
+        )
+        loc_clamp_pre = (
+            usbc_rot
+            * Pos(REAR_USBC_INSERT_R + REAR_USBC_CLAMP_Y_SHIFT, 0.0, clamp_top_z)
+            * Rot(Z=90)
+            * Rot(X=180)
+            * Pos(0.0, -REAR_USBC_CLAMP_Y_SHIFT, 0.0)
+        )
+        y_stop_in = REAR_USBC_BACKSTOP_R - REAR_USBC_INSERT_R
+        braid_left_sweep = Cylinder(
+            radius=2.5,
+            height=16.0,
+            align=(Align.CENTER, Align.CENTER, Align.MIN),
+        ).moved(loc_clamp_pre * Pos(0.0, y_stop_in, 6.95) * Rot(X=90) * Rot(Y=-45))
+        self.assertLess(
+            _intersect_vol(clamp_assembled, braid_left_sweep),
+            0.05,
+            "Braided cable curving immediately toward left corridor collides with rear backstop",
         )
         # M3×10mm ボルト軸 (貫入 Z=40.3..46.6mm) ＆ DIN912頭 (Z=50.3..53.3mm) 非干渉
         ear_top_z = REAR_USBC_FLOOR_Z + REAR_USBC_EAR_H

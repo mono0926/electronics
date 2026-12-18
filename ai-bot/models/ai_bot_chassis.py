@@ -6,10 +6,10 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
     - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・背面USB-C充電クランプ・底面スキッドの 6 パーツを生成する
       (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_rear_usbc_clamp.step, ai_bot_hardware.step)。
-    - 下部シャーシ (v3.2.1 改良版):
-      ・背面外部 USB-C 充電クレードル＆押さえクランプを sauyeal Type-C L字延長ケーブル (0.25M) 実測値準拠へ最適化 (v3.2.1):
+    - 下部シャーシ (v3.2.2 改良版):
+      ・背面外部 USB-C 充電クレードル＆押さえクランプを sauyeal Type-C L字延長ケーブル (0.25M) 実測値準拠へ最適化 (v3.2.1 / v3.2.2):
         - メス側実測 (アルミ殻 12.4×6.7×23.0mm ＋ フラット黒ゴムブーツ 10.0mm ＝ 計 33.0mm / オス L 字前方突出 18.7mm) に合わせ、U 溝内幅を 14.8 → 12.8mm、耳高さを 5.6 → 7.0mm、外壁窓を 12.8×7.4(+3.6mm 45°屋根) へ最適化し左右・上下のガタをゼロ化。
-        - 黒ゴムブーツ後端 (r=60.5mm = 外壁面 r=93.8mm − 33.3mm) を受ける押し込み防止背当て壁（5.6mm 編みケーブル逃げ U スリット付）を別体クランプ (`ai_bot_rear_usbc_clamp.step`) 側へ橋渡し一体造形し、サポートゼロ＆TTモーター/基板非干渉のまま挿抜ズレを物理的に完全阻止。
+        - 黒ゴムブーツ後端 (r=60.5mm = 外壁面 r=93.8mm − 33.3mm) を受ける押し込み防止背当て壁を別体クランプ (`ai_bot_rear_usbc_clamp.step`) 側へ橋渡し一体造形。v3.2.2 では背当て壁を +X 側（x=+2.8..+7.6mm）のみの左回廊開放型（縦面取り 1.2mm 付）へ最適化し、サポートゼロ・基板/実装非干渉のまま硬めの編みケーブルが基板左後ろ角上空を避けて即座に左モーター上の空き回廊へ曲がれる構成。
       ・ToF レーザー測距センサー (GY-VL53L0XV2 × 4) 全 4 箇所を実測値 (25.1×12.9mm / 2穴ピッチ 20.0mm / 穴径 Ø3.1mm) 準拠の 2 穴 M3 ネジ止め固定へ刷新 (v3.2.0):
         - 下向き崖 ToF (0x32 / 0x33): 4 面ポケット壁を廃止し、20.0mm ピッチの垂直スタンドオフ (Ø8.2mm × 2・上端 M3 インサート穴 Ø4.6×5mm＋下部逃し 5mm・中央 Ø13.6mm 光学窓) で上から M3×6〜8mm 留め。短辺引っ掛かりを原理的にゼロ化。
         - 水平前後 ToF (0x30 / 0x31): カードスロットを廃止し、外壁フラット座面 (|Y|=92.4mm) からの M3×8mm ボルト＋内側フラットボス (|Y|=89.0mm)＋内側 M3 ナットで 2 点固定（12mm 幅 45° ペンタゴン窓）。
@@ -71,14 +71,14 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
     - ai_bot_bottom.step: 印刷時間 約4時間44分（開始準備込 / 純造形 約4時間36分）、フィラメント使用量 202.25g（65.69m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間13分（開始準備込 / 純造形 約2時間6分）、フィラメント使用量 46.69g（15.17m / 382層 / ツリーサポート有効・警告ゼロ）
-    - ai_bot_rear_usbc_clamp.step: 印刷時間 約15分（開始準備込 / 純造形 約7分）、フィラメント使用量 2.51g（0.82m / 51層 / サポートなし・警告ゼロ）
+    - ai_bot_rear_usbc_clamp.step: 印刷時間 約13分（開始準備込 / 純造形 約6分）、フィラメント使用量 2.32g（0.75m / 51層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約19分（開始準備込 / 純造形 約12分）、フィラメント使用量 3.06g（0.99m / 65層 / サポートなし・警告ゼロ）
-    - 必須5パーツ合計: 印刷時間 約9時間52分（開始準備込 / 純造形 約9時間15分）、フィラメント使用量 344.79g（111.99m）
+    - 必須5パーツ合計: 印刷時間 約9時間50分（開始準備込 / 純造形 約9時間14分）、フィラメント使用量 344.60g（111.92m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
     - ai_bot_bottom.step: 約8時間39分（純造形 約8時間32分）・194.69g / ai_bot_top.step: 約3時間41分・84.69g /
-      ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約18分（純造形 約11分）・2.45g /
-      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間30分・329.27g）
+      ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約16分（純造形 約9分）・2.27g /
+      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間28分・329.09g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -281,9 +281,10 @@ REAR_USBC_CLAMP_RIB_H = 0.4  # クランプ下面のアルミ押さえリブ高 
 REAR_USBC_BACKSTOP_R = 60.5  # 押し込み防止背当て壁の内面半径 (外壁 93.8 - 33.3mm: 先端面一＆33.0mmゴムブーツ後端を物理受け)
 REAR_USBC_BACKSTOP_T = 3.2   # 背当て壁厚 (8ライン)
 REAR_USBC_BACKSTOP_H = 7.0   # 背当て壁高さ (クランプ下面 Z=47.1mm から下へ 7.0mm → Z=40.1mm)
-REAR_USBC_BACKSTOP_W = 14.0  # 後方延長アーム＆背当て壁幅 (左右肩幅 各4.2mm でゴムブーツ後端を確実支持)
-REAR_USBC_CABLE_SLOT_W = 5.6 # 編みケーブル逃げ U 字スリット幅 (ケーブルを上から跨いで装着)
-REAR_USBC_CABLE_SLOT_BRIDGE = 0.8  # スリット根元の連結ブリッジ増肉 (合計 4.0mm 厚)
+REAR_USBC_BACKSTOP_W = 14.0  # 後方延長アーム幅 (x = -7.0..+7.0mm)
+REAR_USBC_BACKSTOP_X_IN = 2.8    # 左回廊側 (local -X: x < +2.8mm) を完全開放し、Ø5mm 網組ケーブルが即座に左へ曲がれる逃げを確保
+REAR_USBC_BACKSTOP_X_OUT = 7.6   # +X側物理背当て壁の外端 (幅 4.8mm: ゴムブーツ後端 x=+2.8..+6.2 の 3.4mm 幅を確実支持)
+REAR_USBC_BACKSTOP_CHAMFER = 1.2 # 背当て壁内側後端の縦面取り（ケーブル擦れ防止）
 REAR_USBC_CLAMP_Y_SHIFT = (
     (REAR_USBC_BACKSTOP_R - REAR_USBC_BACKSTOP_T - REAR_USBC_INSERT_R)
     + (REAR_USBC_CLAMP_D / 2.0)
@@ -1173,29 +1174,35 @@ def build_cradle_clip():
 
 def build_rear_usbc_clamp():
     """
-    下部シャーシ背面 USB-C 充電ポート用の押さえクランプ＋押し込み防止背当て壁を生成する（Z=0 完全フラット・サポート不要）。
+    下部シャーシ背面 USB-C 充電ポート用の押さえクランプ＋左回廊開放型・押し込み防止背当て壁を生成する（Z=0 完全フラット・サポート不要）。
     sauyeal 0.25M L字延長ケーブル（アルミ殻 12.4×6.7×23.0mm＋フラットゴムブーツ 10.0mm＝計 33.0mm）を
     背面クレードルへ上から落とし、本パーツ＋M3×10mm ボルト×2 で真上から締め付ける。
-    後方へ延びたブリッジ先端の背当て壁（r=60.5mm）がゴムブーツ後ろ端を物理的に受け止め、充電プラグ挿入時の押し込みズレを完全阻止する。
+    後方ブリッジ先端の +X 側（x=+2.8..+7.6mm）のみに物理背当て壁（r=60.5mm）を設け、左回廊側（-X）を完全開放することで、
+    ゴムブーツ後端の押し込みズレを物理阻止しつつ、硬めの網組ケーブルが基板角上空を避けて即座に左空き回廊へ自然に曲がれる。
     """
     y_stop_in = REAR_USBC_BACKSTOP_R - REAR_USBC_INSERT_R       # -23.3mm (33.0mmゴムブーツ後端受け面)
     y_stop_out = y_stop_in - REAR_USBC_BACKSTOP_T               # -26.5mm
-    arm_y_span = -y_stop_out                                    # 26.5mm (y_stop_out .. 0.0)
-    wall_top_z = REAR_USBC_CLAMP_T + REAR_USBC_BACKSTOP_H       # 10.2mm
+    wall_x_in = REAR_USBC_BACKSTOP_X_IN                         # 2.8mm
+    wall_x_out = REAR_USBC_BACKSTOP_X_OUT                       # 7.6mm
+    wall_w = wall_x_out - wall_x_in                             # 4.8mm
+    wall_cx = (wall_x_in + wall_x_out) / 2.0                    # +5.2mm
 
     with BuildPart() as part:
-        # 1. 主翼クランプ板 (X=±14.8mm, Y=±5.2mm, Z=0..3.2mm) ＋ 後方延長ブリッジ (X=±7.0mm, Y=-26.5..0.0mm)
+        # 1. 主翼クランプ板 (X=±14.8mm, Y=±5.2mm, Z=0..3.2mm) ＋ 後方延長ブリッジ (左回廊側 x<2.8mm は y_stop_in=-23.3 で切り上げ)
         with BuildSketch(Plane.XY):
             RectangleRounded(REAR_USBC_CRADLE_W, REAR_USBC_CLAMP_D, radius=2.0)
         extrude(amount=REAR_USBC_CLAMP_T)
 
-        with Locations((0.0, y_stop_out / 2.0, 0.0)):
-            Box(
-                REAR_USBC_BACKSTOP_W,
-                arm_y_span,
-                REAR_USBC_CLAMP_T,
-                align=(Align.CENTER, Align.CENTER, Align.MIN),
+        with BuildSketch(Plane.XY):
+            Polygon(
+                (-REAR_USBC_BACKSTOP_W / 2.0, 0.0),
+                (wall_x_out, 0.0),
+                (wall_x_out, y_stop_out),
+                (wall_x_in, y_stop_out),
+                (wall_x_in, y_stop_in),
+                (-REAR_USBC_BACKSTOP_W / 2.0, y_stop_in),
             )
+        extrude(amount=REAR_USBC_CLAMP_T)
 
         # Z=0 外周面取り（M3穴・リブ追加前に実施）
         z0_edges = part.edges().filter_by(lambda e: abs(e.center().Z) < 0.01)
@@ -1212,22 +1219,23 @@ def build_rear_usbc_clamp():
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 )
 
-        # 3. 押し込み防止物理背当て壁 (r=60.5mm 内側面: ゴムブーツ後端の段差を受け、中央 5.6mm Uスリットで編み線を逃がす)
-        with Locations((0.0, (y_stop_out + y_stop_in) / 2.0, REAR_USBC_CLAMP_T - 0.1)):
-            Box(
-                REAR_USBC_BACKSTOP_W,
-                REAR_USBC_BACKSTOP_T,
-                REAR_USBC_BACKSTOP_H + 0.1,
-                align=(Align.CENTER, Align.CENTER, Align.MIN),
+        # 3. 左回廊開放型の押し込み防止物理背当て壁 (+X 側 x=+2.8..+7.6mm, r=60.5mm: 内側後端角を 1.2mm 縦面取りしてケーブル擦れ防止)
+        with BuildPart(mode=Mode.PRIVATE) as wall:
+            with Locations((wall_cx, (y_stop_out + y_stop_in) / 2.0, REAR_USBC_CLAMP_T - 0.1)):
+                Box(
+                    wall_w,
+                    REAR_USBC_BACKSTOP_T,
+                    REAR_USBC_BACKSTOP_H + 0.1,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+            inner_rear_edge = wall.edges().filter_by(
+                lambda e: abs(e.center().X - wall_x_in) < 0.05
+                and abs(e.center().Y - y_stop_out) < 0.05
+                and abs(e.length - (REAR_USBC_BACKSTOP_H + 0.1)) < 0.1
             )
-        with Locations((0.0, (y_stop_out + y_stop_in) / 2.0, REAR_USBC_CLAMP_T + REAR_USBC_CABLE_SLOT_BRIDGE)):
-            Box(
-                REAR_USBC_CABLE_SLOT_W,
-                REAR_USBC_BACKSTOP_T + 1.0,
-                wall_top_z - (REAR_USBC_CLAMP_T + REAR_USBC_CABLE_SLOT_BRIDGE) + 1.0,
-                align=(Align.CENTER, Align.CENTER, Align.MIN),
-                mode=Mode.SUBTRACT,
-            )
+            if inner_rear_edge:
+                chamfer(inner_rear_edge, length=REAR_USBC_BACKSTOP_CHAMFER)
+        add(wall.part)
 
         # 4. 左右 M3 貫通穴 × 2 (ピッチ 20.8mm)
         for sx in (-1.0, 1.0):
