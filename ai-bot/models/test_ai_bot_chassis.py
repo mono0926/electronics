@@ -10,6 +10,7 @@ import unittest
 from build123d import Align, Box, Cone, Cylinder, Plane, Pos, Rot
 
 from ai_bot_chassis import (
+    A1257_LPLUG_PROTRUSION,
     BASE_H,
     BATTERY_L,
     BATTERY_OFFSET_Y,
@@ -44,11 +45,17 @@ from ai_bot_chassis import (
     PCB_SHELF_Z,
     RADIUS,
     REAR_USBC_ANG_DEG,
+    REAR_USBC_BACKSTOP_R,
+    REAR_USBC_CLAMP_RIB_H,
     REAR_USBC_CLAMP_T,
+    REAR_USBC_CLAMP_Y_SHIFT,
     REAR_USBC_EAR_H,
     REAR_USBC_FLOOR_Z,
     REAR_USBC_INSERT_R,
     REAR_USBC_INSERT_U,
+    REAR_USBC_SHELL_H,
+    REAR_USBC_SHELL_W,
+    REAR_USBC_TOTAL_L,
     SKID_H,
     SW_ANG_DEG,
     SW_CENTER_Z,
@@ -177,6 +184,16 @@ class TestAiBotChassis(unittest.TestCase):
                 _intersect_vol(bottom, rise_corridor),
                 0.1,
                 f"Battery front port {pname} vertical cable rise blocked",
+            )
+        # sauyeal 0.25M オス L字を Anker A1257 へ上向き(+Z)に挿した際の実測前方突出 18.7mm が全ポートで非干渉
+        for pname, px in (("C1", 17.0), ("A", -2.0), ("C2", -20.0)):
+            lplug_mock = Box(
+                13.0, A1257_LPLUG_PROTRUSION, 30.0, align=(Align.CENTER, Align.MIN, Align.MIN)
+            ).translate((px, batt_front_y, FLOOR_T + 1.0))
+            self.assertLess(
+                _intersect_vol(bottom, lplug_mock),
+                0.05,
+                f"Anker A1257 forward L-plug ({A1257_LPLUG_PROTRUSION}mm) collides at port {pname}",
             )
 
         # 2. 秋月 100518 Bタイプユニバーサル基板 (72x95x1.6mm) ＋ 実装パーツ縦スタック検証
@@ -416,44 +433,74 @@ class TestAiBotChassis(unittest.TestCase):
                     f"Cliff ToF M3 bolt clearance bore {label} sx={sx} is blocked",
                 )
 
-        # 4c. 背面パネル内蔵・外部 USB-C 充電ポート (ang=235°) ＋ 上部押さえクランプ ＋ 電源スイッチ非干渉検証
+        # 4c. 背面パネル内蔵・外部 USB-C 充電ポート (sauyeal 0.25M 実測準拠: 12.4×6.7×33.0mm) ＋ クランプ＆物理背当て壁
         usbc_rot = Rot(Z=REAR_USBC_ANG_DEG)
-        # 厚型市販 USB-C メス (14.4×8.8×22.0mm) がクレードル底面 (リブ上 Z=39.5mm) に無干渉収容
+        # sauyeal メスアルミ殻(23.0mm)＋フラット黒ゴム(10.0mm)＝計 33.0mm (r=60.8..93.8mm) がクレードル底面リブ上に無干渉収容
         usbc_female_mock = Box(
-            22.0, 14.4, 8.8, align=(Align.CENTER, Align.CENTER, Align.MIN)
-        ).moved(usbc_rot * Pos(83.0, 0.0, REAR_USBC_FLOOR_Z + 0.5))
+            REAR_USBC_TOTAL_L, REAR_USBC_SHELL_W, REAR_USBC_SHELL_H, align=(Align.MAX, Align.CENTER, Align.MIN)
+        ).moved(usbc_rot * Pos(93.8, 0.0, REAR_USBC_FLOOR_Z + 0.4))
         self.assertLess(
             _intersect_vol(bottom, usbc_female_mock),
             0.1,
-            "Rear USB-C female plug (14.4x8.8x22mm) collides with rear cradle",
+            "sauyeal female body (12.4x6.7x33.0mm) collides with rear cradle",
         )
-        # 外壁から充電用オスプラグ (幅 13.6×厚 8.0mm) が完全に貫通進入できること
+        self.assertLess(
+            _intersect_vol(top_assembled, usbc_female_mock),
+            0.1,
+            "sauyeal female body collides with top cover",
+        )
+        # 外壁から USB-C 口 (幅 12.4×厚 6.7mm) へ充電プラグが完全に進入できること
         usbc_male_entry = Box(
-            18.0, 13.6, 8.0, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            18.0, REAR_USBC_SHELL_W, REAR_USBC_SHELL_H, align=(Align.CENTER, Align.CENTER, Align.MIN)
         ).moved(usbc_rot * Pos(95.0, 0.0, REAR_USBC_FLOOR_Z + 0.4))
         self.assertLess(
             _intersect_vol(bottom, usbc_male_entry),
             0.05,
             "Rear USB-C outer wall charging window is blocked",
         )
-        # 上部クランプ押さえ (ai_bot_rear_usbc_clamp) を厚型 8.8mm メス上へ反転装着＋M3×10mm DIN912 頭が蓋と非干渉
+        # 上部クランプ押さえ＋背当て壁 (ai_bot_rear_usbc_clamp) 組立配置時の無干渉＆物理ストッパー機能検証
         clamp = self.parts["rear_usbc_clamp"]
-        # 印刷時 X=接線(±15.5), Y=半径(±5.6), Z=0..3.8(リブ上向き) -> 組立時は反転してリブ下向き・ローカル+X=半径方向へ回転
-        clamp_top_z = REAR_USBC_FLOOR_Z + 0.5 + 8.8 + REAR_USBC_CLAMP_T  # 51.5mm
+        clamp_top_z = REAR_USBC_FLOOR_Z + 0.4 + REAR_USBC_SHELL_H + REAR_USBC_CLAMP_RIB_H + REAR_USBC_CLAMP_T  # 50.3mm
         clamp_assembled = clamp.moved(
-            usbc_rot * Pos(REAR_USBC_INSERT_R, 0.0, clamp_top_z) * Rot(Z=90) * Rot(X=180)
+            usbc_rot * Pos(REAR_USBC_INSERT_R + REAR_USBC_CLAMP_Y_SHIFT, 0.0, clamp_top_z) * Rot(Z=90) * Rot(X=180)
         )
         self.assertLess(
             _intersect_vol(bottom, clamp_assembled),
             0.1,
-            "Assembled rear USB-C clamp collides with bottom chassis curved wall",
+            "Assembled rear USB-C clamp/backstop collides with bottom chassis",
         )
         self.assertLess(
             _intersect_vol(top_assembled, clamp_assembled),
             0.1,
-            "Assembled rear USB-C clamp collides with top cover",
+            "Assembled rear USB-C clamp/backstop collides with top cover",
         )
-        # M3×10mm ボルト軸 (薄型6.0mmメス時の最大貫入 Z=38.6..44.6mm) ＆ DIN912頭 (厚型8.8mmメス時 Z=51.5..54.5mm)
+        self.assertLess(
+            _intersect_vol(clamp_assembled, usbc_female_mock),
+            0.1,
+            "Assembled rear USB-C clamp/backstop collides with seated sauyeal 33mm body",
+        )
+        # 物理段差ストッパー検証: ゴムブーツ後端を r=60.5mm よりさらに 2.0mm 奥へ押し込もうとすると背当て壁で確実にブロック
+        push_past_probe = Box(
+            2.0, 9.0, 5.0, align=(Align.MAX, Align.CENTER, Align.MIN)
+        ).moved(usbc_rot * Pos(REAR_USBC_BACKSTOP_R, 0.0, REAR_USBC_FLOOR_Z + 1.2))
+        self.assertGreater(
+            _intersect_vol(clamp_assembled, push_past_probe),
+            10.0,
+            "Rear USB-C clamp backstop wall fails to physically block inward push",
+        )
+        # 編みケーブルが背当て壁の中央 5.6mm U字スリットから衝突ゼロで抜けられること
+        braid_cable_probe = Cylinder(
+            radius=2.5,
+            height=6.0,
+            rotation=(0, 90, 0),
+            align=(Align.CENTER, Align.CENTER, Align.CENTER),
+        ).moved(usbc_rot * Pos(REAR_USBC_BACKSTOP_R - 2.0, 0.0, REAR_USBC_FLOOR_Z + 0.4 + REAR_USBC_SHELL_H / 2.0))
+        self.assertLess(
+            _intersect_vol(clamp_assembled, braid_cable_probe),
+            0.05,
+            "Braided cable collides with rear backstop cable exit U-slot",
+        )
+        # M3×10mm ボルト軸 (貫入 Z=40.3..46.6mm) ＆ DIN912頭 (Z=50.3..53.3mm) 非干渉
         ear_top_z = REAR_USBC_FLOOR_Z + REAR_USBC_EAR_H
         for su in (-1.0, 1.0):
             bolt_shaft = Cylinder(
