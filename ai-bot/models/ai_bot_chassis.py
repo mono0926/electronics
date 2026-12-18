@@ -6,7 +6,7 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
     - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・背面USB-C充電クランプ・底面スキッドの 6 パーツを生成する
       (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_rear_usbc_clamp.step, ai_bot_hardware.step)。
-    - 下部シャーシ (v3.2.3 改良版):
+    - 下部シャーシ (v3.2.4 改良版):
       ・背面外部 USB-C 充電クレードル＆押さえクランプを sauyeal Type-C L字延長ケーブル (0.25M) 実測値準拠へ最適化 (v3.2.1〜v3.2.3):
         - メス側実測 (アルミ殻 12.4×6.7×23.0mm ＋ テーパー黒ゴムブーツ 10.0mm ＝ 計 33.0mm / 末端段差 7.0×6.4mm / 網組径 Ø4.6mm / オス L 字前方突出 18.7mm) に合わせ、U 溝内幅を 12.8mm、耳高さを 7.0mm、外壁窓を 12.8×7.4(+3.6mm 45°屋根) へ最適化。
         - 別体クランプ (`ai_bot_rear_usbc_clamp.step`) 先端の物理背当て壁 (r=60.5mm, 壁厚 2.4mm) へ狭い幅 5.0mm U 字スリット（後端両角 1.4mm 45°面取り付）を設け、Ø4.6mm 網組ケーブルを逃がしつつ 7.0×6.4mm の黒ゴム末端段差を左右各 1.0mm の肩で確実にブロック（サポートゼロ・左 TT モーター／基板／上蓋非干渉）。
@@ -15,7 +15,7 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
         - 水平前後 ToF (0x30 / 0x31): カードスロットを廃止し、外壁フラット座面 (|Y|=92.4mm) からの M3×8mm ボルト＋内側フラットボス (|Y|=89.0mm)＋内側 M3 ナットで 2 点固定（12mm 幅 45° ペンタゴン窓）。
       ・タイヤ軸の嵌合深化 (+1.2mm): ホイールハウス内壁厚を 4.0mm → 2.8mm（TTモーター M3 ボルト頭座ぐり 1.2mm・残肉 1.6mm・後部シリコンバンド逃げ凹み 1.8mm）へ最適化し、タイヤをより奥深く確実に差し込める化。
       ・水平前後 ToF 上の 90°/270° 上蓋ボス退避: M3 インサートボスの 45° ガセット開始高さを Z=36.4mm → Z=40.4mm へ +4.0mm 引き上げ、既印刷 ai_bot_top.step 互換を保ちつつ挿入・取り出し余裕を拡大。
-      ・背面 2 極電源スイッチ (uxcell KCD1-104) 穴の放射方向垂直化＆内側爪逃げ追加 (v3.1.4 / v3.2.3): 実測（枠 20.8×14.8×t2.1mm / 本体 18.7×12.6×D14.4mm / 階段状ギザギザ爪 22.0mm@段差+3.6mm）に合わせ、円筒法線方向 (SW_ANG_DEG=252.5°) へ 13.0×19.6mm の垂直穴を開口。さらに内側爪係合部のみ 45° セルフサポート屋根付きで壁厚 2.8mm → 1.8mm へ段落としし、割れ・固着ゼロでパチンと軽く脱着可能。
+      ・背面 2 極電源スイッチ (uxcell KCD1-104) 穴の放射方向垂直化＆内側爪逃げ追加 (v3.1.4 / v3.2.3 / v3.2.4): 実測（枠 20.8×14.8×t2.1mm / 本体 18.7×12.6×D14.4mm / 階段状ギザギザ爪 22.0mm@段差+3.6mm）に合わせ、円筒法線方向 (SW_ANG_DEG=252.5°) へ 13.0×19.9mm の垂直穴を開口。さらに内側爪係合部のみ 45° セルフサポート屋根付きで壁厚 2.8mm → 1.8mm へ段落としし、斜め抜きしやすい硬さに調整。
       ・(v3.0継承) 前方下向き段差 ToF ホルダ (0x32) を前右斜め外寄り (ang=+53°, r=80mm 接線配置) へ移設し、
         モバイルバッテリー (Anker A1257) を USB ポート＝前方 (+Y) 向きで収めることで全 3 ポート
         (USB-C1 基板電源 / USB-A iPhone 給電 / USB-C2 外部 20W 充電) 前方に 33.5〜35.7mm の障害物ゼロ空間を確保。
@@ -68,17 +68,17 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
     [Bambu PETG HF / 20% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 印刷時間 約4時間43分（開始準備込 / 純造形 約4時間36分）、フィラメント使用量 202.13g（65.65m / 290層 / サポートなし・警告ゼロ）
+    - ai_bot_bottom.step: 印刷時間 約4時間44分（開始準備込 / 純造形 約4時間36分）、フィラメント使用量 202.12g（65.65m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間13分（開始準備込 / 純造形 約2時間6分）、フィラメント使用量 46.69g（15.17m / 382層 / ツリーサポート有効・警告ゼロ）
     - ai_bot_rear_usbc_clamp.step: 印刷時間 約14分（開始準備込 / 純造形 約6分）、フィラメント使用量 2.31g（0.75m / 51層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約19分（開始準備込 / 純造形 約12分）、フィラメント使用量 3.06g（0.99m / 65層 / サポートなし・警告ゼロ）
-    - 必須5パーツ合計: 印刷時間 約9時間50分（開始準備込 / 純造形 約9時間14分）、フィラメント使用量 344.47g（111.88m）
+    - 必須5パーツ合計: 印刷時間 約9時間51分（開始準備込 / 純造形 約9時間14分）、フィラメント使用量 344.46g（111.88m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 約8時間41分（純造形 約8時間33分）・194.93g / ai_bot_top.step: 約3時間41分・84.69g /
+    - ai_bot_bottom.step: 約8時間40分（純造形 約8時間32分）・194.58g / ai_bot_top.step: 約3時間41分・84.69g /
       ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約17分（純造形 約9分）・2.25g /
-      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間31分・329.31g）
+      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間30分・328.96g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -251,11 +251,11 @@ CLIFF_POST_R = 4.1           # 垂直スタンドオフ外半径 (Ø8.2mm: Ø4.6
 CLIFF_APERTURE_R = 6.8       # 底面光学窓半径 (Ø13.6mm: 25° FoV 錐体 Ø12.8mm を余裕包含、11.3°テーパーでサポート不要)
 
 # 背面 2 極電源スイッチ (uxcell KCD1-104 ノギス実測: フランジ 20.8×14.8mm/厚2.1mm, 胴体 18.7×12.6×14.4mm, 階段状ギザギザ爪 22.0mm/段差3.6mm)
-# ※ 円筒外壁へ厳密垂直 (SW_ANG_DEG=252.5°) に貫通させ、縦穴 19.6mm (+0.9mm余裕) ＋ 内側爪係合部のみ 2.8->1.8mm 段落としでパチンと軽く脱着
+# ※ 円筒外壁へ厳密垂直 (SW_ANG_DEG=252.5°) に貫通させ、縦穴 19.9mm (+1.2mm余裕) ＋ 内側爪係合部のみ 2.8->1.8mm 段落としで斜め抜きしやすい硬さに調整
 SW_CUT_W = 13.0              # 胴体実測 12.6 + 0.4mm PETG余裕 (フランジ14.8mmで左右各0.9mm被り、実機摩擦ゼロぴったり)
-SW_CUT_H = 19.6              # 胴体実測 18.7 + 0.9mm余裕 (フランジ20.8mmで上下各0.6mm被り、階段状爪の抜き差し負荷を低減)
+SW_CUT_H = 19.9              # 胴体実測 18.7 + 1.2mm余裕 (フランジ20.8mmで上下各0.45mm被り / 爪22.0mmに対し各1.05mm掛かり / 斜め抜き時の下爪残り噛み軽減)
 SW_CLAW_WALL_T = 1.8         # ギザギザ爪係合部の実効壁厚 (r=92.2..94.0mm: 2.8mm壁を内側1.0mm段落としし割れ・固着防止)
-SW_RELIEF_H = 23.6           # 内側爪逃げポケット高さ (SW_CUT_H+4.0mm: 22.0mm爪が楽に開閉でき指/工具で安全脱着)
+SW_RELIEF_H = 23.9           # 内側爪逃げポケット高さ (SW_CUT_H+4.0mm: 22.0mm爪が楽に開閉でき指/工具で安全脱着)
 SW_ANG_DEG = 252.5           # 背面左・外壁垂直角 (X ≈ -28.3mm: 背面USB-C 231.5° と リアToF 270° の中間)
 SW_OFFSET_X = RADIUS * math.cos(math.radians(SW_ANG_DEG))
 SW_CENTER_Z = 26.0
@@ -560,7 +560,7 @@ def build_bottom_chassis():
                     Polygon((-seat_t, -sy * seat_t), (seat_t, -sy * seat_t), (0.0, -sy * seat_apex))
                 extrude(amount=4.0, mode=Mode.SUBTRACT)
 
-        # 8. 背面 2 極電源ロッカースイッチ穴 (uxcell KCD1-104: 13.0×19.6mm・外壁に厳密垂直な放射方向カット ＋ 内側爪逃げ段落とし)
+        # 8. 背面 2 極電源ロッカースイッチ穴 (uxcell KCD1-104: 13.0×19.9mm・外壁に厳密垂直な放射方向カット ＋ 内側爪逃げ段落とし)
         #    ローカル +X=半径外向き, +Y=接線幅(SW_CUT_W), +Z=高さ(SW_CUT_H)
         with Locations(Rot(Z=SW_ANG_DEG) * Pos(RADIUS - WALL_T / 2.0, 0.0, SW_CENTER_Z)):
             Box(
@@ -574,8 +574,8 @@ def build_bottom_chassis():
         # 8b. スイッチ内側 爪係合部段落とし (壁厚 2.8mm -> 1.8mm、上端厳密 45° 屋根でサポート不要)
         sw_r_relief = RADIUS - SW_CLAW_WALL_T           # 92.2mm
         sw_r_in_clear = RADIUS - WALL_T - 3.0           # 88.2mm
-        sw_z_bot = SW_CENTER_Z - SW_RELIEF_H / 2.0      # 14.2mm
-        sw_z_top = SW_CENTER_Z + SW_RELIEF_H / 2.0      # 37.8mm
+        sw_z_bot = SW_CENTER_Z - SW_RELIEF_H / 2.0      # 14.05mm
+        sw_z_top = SW_CENTER_Z + SW_RELIEF_H / 2.0      # 37.95mm
         sw_taper_h = 1.4                                # 曲面内壁 (u=±6.5でr=90.97mm) まで厳密45°で抜く高さ
         with BuildPart(mode=Mode.PRIVATE) as local_sw_relief:
             with BuildSketch(Plane.XZ):

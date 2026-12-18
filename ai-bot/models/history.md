@@ -7,6 +7,14 @@
 
 ## 履歴
 
+### v3.2.4 (2026-12-18)
+- **`KCD1-104` 背面電源スイッチ穴の縦幅を `19.9mm` へ微調整し斜め抜き性を改善 (`ai_bot_bottom.step` / `fit_tests/ai_bot_fit_switch_usbc.step` — [Issue #7](https://github.com/mono0926/electronics/issues/7))**:
+  - 試刷実機検証（`v3.2.3`）にて、上爪を外して傾けた際も下側の爪の張り出し頂点手前がわずかに噛み残る現象を確認したため、`SW_CUT_H` を **`19.6 → 19.9mm`**（`+0.3mm`）、`SW_RELIEF_H` を **`23.6 → 23.9mm`** へ微調整しました。フランジ（`20.8mm`）は上下各 `0.45mm` 被って隙間を見せず、爪（`22.0mm`）の係合も上下各 `1.05mm` 確保しつつ、斜め抜き時の残り噛み量を軽減しています。
+  - 全 **13/13 `unittest` PASS**（`ai_bot_rear_usbc_clamp.step` の狭口 `5.0mm` U字スリットは実機試刷 OK 確認済のため形状変更なし・[Issue #8](https://github.com/mono0926/electronics/issues/8) クローズ）。
+  - Bambu Studio `02.09.02.65` 実スライス（P2S / `0.4mm` / `0.20mm Standard` / Arachne / 4ウォール / サポートなし、**すべて `warnings=[]` 警告ゼロ**）：
+    - `ai_bot_bottom.step`: `PETG HF (20%)` = **約 4時間44分**（純造形 約 4時間36分）・**`202.12g`**（`65.65m` / 290層）、`PETG Translucent (15%)` = **約 8時間40分**（純造形 約 8時間32分）・**`194.58g`**（`64.72m` / 290層）。
+    - `fit_tests/ai_bot_fit_switch_usbc.step`: `PETG HF (20%)` = **約 1時間8分**（純造形 約 1時間1分）・**`17.63g`**（`5.73m` / 290層）。
+
 ### v3.2.3 (2026-12-18)
 - **試刷実物フィードバック反映：`sauyeal 0.25M` 狭口 `5.0mm` Uスリット背当て壁 ＋ `KCD1-104` スイッチ穴拡張＆内側爪逃げ追加 (`ai_bot_bottom.step` / `ai_bot_rear_usbc_clamp.step` / `fit_tests/ai_bot_fit_switch_usbc.step` — [Issue #8](https://github.com/mono0926/electronics/issues/8))**:
   - **黒ゴム末端実寸に基づく狭口 5.0mm U字スリット背当て壁**: 実機写真・ノギス再採寸により黒ゴムブーツは末端へ向かってテーパー状に細くなり（末端 `幅 7.0 × 厚み 6.4mm`）、網組ケーブル（`Ø4.6mm`）付け根に明確な段差があることを確認。従来の片側壁（`x>=2.8mm`）では細いゴム末端が素通りしていたため、**左右対称の狭い幅 `5.0mm` U字スリット（壁厚 `2.4mm` スリム化・内角後端 `1.4mm` 45°縦面取り付）** へ刷新し、網組ケーブルを逃がしながら `7.0×6.4mm` のゴム末端を左右各 `1.0mm` の肩で確実に物理ブロックする構造にしました（`2mm` 押込検証体積 `21.95mm³`）。
