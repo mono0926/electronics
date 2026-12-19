@@ -1,20 +1,25 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/application/robot_controller.dart';
+import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/hide_and_seek.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
+import 'package:ai_bot_app/domain/play_activity.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/screens/vision_monitor_screen.dart';
+import 'package:ai_bot_app/ui/widgets/ambient_aura_overlay.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
 import 'package:ai_bot_app/ui/widgets/hide_and_seek_overlay.dart';
 import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/oneesan_face_view.dart';
+import 'package:ai_bot_app/ui/widgets/play_activity_overlay.dart';
 import 'package:ai_bot_app/ui/widgets/rive_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/spatial_map_overlay.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,8 +30,24 @@ class const RobotHomeScreen({super.key}) extends StatefulWidget {
 
 class _RobotHomeScreenState() extends State<RobotHomeScreen> {
   bool _showOverlay = false;
+  final ValueNotifier<TouchPulseEvent?> _touchPulse = ValueNotifier(null);
+  int _touchSeq = 0;
+
+  @override
+  void dispose() {
+    _touchPulse.dispose();
+    super.dispose();
+  }
 
   void _toggleOverlay() => setState(() => _showOverlay = !_showOverlay);
+
+  void _emitTouchPulse(Offset position, {bool isHeart = true}) {
+    _touchPulse.value = TouchPulseEvent(
+      position: position,
+      sequence: ++_touchSeq,
+      isHeart: isHeart,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -36,15 +57,21 @@ class _RobotHomeScreenState() extends State<RobotHomeScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          _RobotFaceLayer(onLongPress: _toggleOverlay),
+          _RobotFaceLayer(
+            onLongPress: _toggleOverlay,
+            onTouchPulse: _emitTouchPulse,
+          ),
+          _AmbientAuraLayer(touchPulse: _touchPulse),
           const _OledSleepDimmer(),
-          const _TopStatusBar(),
+          const _CompanionThoughtLayer(),
+          _TopStatusBar(showOverlay: _showOverlay),
           _BottomTranscriptLayer(showOverlay: _showOverlay),
           _BottomActionButtons(
             showOverlay: _showOverlay,
             onToggleOverlay: _toggleOverlay,
           ),
           const _HideAndSeekOverlayLayer(),
+          const _PlayActivityOverlayLayer(),
           const _SpatialOverlayLayer(),
           if (_showOverlay)
             const Positioned(
@@ -62,14 +89,94 @@ class _RobotHomeScreenState() extends State<RobotHomeScreen> {
   }
 }
 
-class const _RobotFaceLayer({required final VoidCallback onLongPress})
-    extends ConsumerStatefulWidget {
+class const _AmbientAuraLayer({
+  required final ValueListenable<TouchPulseEvent?> touchPulse,
+}) extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final aura = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          mood: ui.mood,
+          speechLevel: ui.speechLevel,
+          isBeingPetted: ui.isBeingPetted,
+          isPickedUp: ui.isPickedUp,
+          activeThought: ui.activeThought,
+          isNightMode: ui.isNightMode,
+          isCharging: ui.deviceEnv.isCharging,
+          thermalLevel: ui.thermalLevel,
+        ),
+      ),
+    );
+    return AmbientAuraOverlay(
+      mood: aura.mood,
+      speechLevel: aura.speechLevel,
+      isBeingPetted: aura.isBeingPetted,
+      isPickedUp: aura.isPickedUp,
+      activeThought: aura.activeThought,
+      touchPulse: touchPulse,
+      isNightMode: aura.isNightMode,
+      isCharging: aura.isCharging,
+      thermalLevel: aura.thermalLevel,
+      showThoughtBubble: false,
+    );
+  }
+}
+
+class const _CompanionThoughtLayer() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final data = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          activeThought: ui.activeThought,
+          mood: ui.mood,
+          isBeingPetted: ui.isBeingPetted,
+          isPickedUp: ui.isPickedUp,
+          isNightMode: ui.isNightMode,
+          isCharging: ui.deviceEnv.isCharging,
+        ),
+      ),
+    );
+    final accentColor = computeAmbientAuraColor(
+      mood: data.mood,
+      isBeingPetted: data.isBeingPetted,
+      isPickedUp: data.isPickedUp,
+      isNightMode: data.isNightMode,
+      isCharging: data.isCharging,
+    );
+    return CompanionThoughtBubble(
+      activeThought: data.activeThought,
+      accentColor: accentColor,
+    );
+  }
+}
+
+class const _RobotFaceLayer({
+  required final VoidCallback onLongPress,
+  required final void Function(Offset position, {bool isHeart}) onTouchPulse,
+}) extends ConsumerStatefulWidget {
   @override
   ConsumerState<_RobotFaceLayer> createState() => _RobotFaceLayerState();
 }
 
 class _RobotFaceLayerState() extends ConsumerState<_RobotFaceLayer> {
   Offset? _petFocalPoint;
+  Offset? _doubleTapLocalPos;
+
+  (double, double) _normalizePosition(Offset localPosition) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null ||
+        !box.hasSize ||
+        box.size.width <= 0 ||
+        box.size.height <= 0) {
+      return (0.5, 0.5);
+    }
+    return (
+      (localPosition.dx / box.size.width).clamp(0.0, 1.0),
+      (localPosition.dy / box.size.height).clamp(0.0, 1.0),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -110,17 +217,33 @@ class _RobotFaceLayerState() extends ConsumerState<_RobotFaceLayer> {
         final uiState = ref.read(robotControllerProvider);
         if (uiState.settings.hasGeminiCredentials) {
           unawaited(ctrl.toggleLiveSession());
-        } else if (!uiState.hideAndSeek.isActive) {
+        } else if (!uiState.hideAndSeek.isActive &&
+            !uiState.playActivity.isActive) {
           unawaited(ctrl.doHappyDance());
+        }
+      },
+      onDoubleTapDown: (details) => _doubleTapLocalPos = details.localPosition,
+      onDoubleTap: () {
+        final pos = _doubleTapLocalPos;
+        if (pos != null) {
+          widget.onTouchPulse(pos, isHeart: false);
+          final (nx, ny) = _normalizePosition(pos);
+          unawaited(ctrl.onDoubleTapAt(normalizedX: nx, normalizedY: ny));
+        } else {
+          unawaited(ctrl.onDoubleTapAt());
         }
       },
       onPanStart: (details) {
         setState(() => _petFocalPoint = details.localPosition);
-        ctrl.onPetted();
+        widget.onTouchPulse(details.localPosition, isHeart: true);
+        final (nx, ny) = _normalizePosition(details.localPosition);
+        unawaited(ctrl.onPettedAt(normalizedX: nx, normalizedY: ny));
       },
       onPanUpdate: (details) {
         setState(() => _petFocalPoint = details.localPosition);
-        ctrl.onPetted();
+        widget.onTouchPulse(details.localPosition, isHeart: true);
+        final (nx, ny) = _normalizePosition(details.localPosition);
+        unawaited(ctrl.onPettedAt(normalizedX: nx, normalizedY: ny));
       },
       onPanEnd: (_) => setState(() => _petFocalPoint = null),
       onPanCancel: () => setState(() => _petFocalPoint = null),
@@ -224,14 +347,20 @@ class _RobotFaceLayerState() extends ConsumerState<_RobotFaceLayer> {
 class const _OledSleepDimmer() extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isSleepy = ref.watch(
-      robotControllerProvider.select((ui) => ui.mood == RobotMood.sleepy),
+    final dim = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          isSleepy: ui.mood == RobotMood.sleepy,
+          isNightMode: ui.isNightMode,
+        ),
+      ),
     );
+    // ナイトモード時は AmbientAuraOverlay の夜スクリムと二重に暗くしない
     return Positioned.fill(
       child: IgnorePointer(
         child: AnimatedOpacity(
           key: const Key('oled_sleep_dimmer'),
-          opacity: isSleepy ? 0.56 : 0.0,
+          opacity: (dim.isSleepy && !dim.isNightMode) ? 0.56 : 0.0,
           duration: const Duration(milliseconds: 600),
           child: const ColoredBox(color: Colors.black),
         ),
@@ -271,18 +400,29 @@ class const _TelemetryStatusPill() extends ConsumerWidget {
   }
 }
 
-class const _TopStatusBar() extends ConsumerWidget {
+class const _TopStatusBar({required final bool showOverlay})
+    extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bar = ref.watch(
       robotControllerProvider.select(
         (ui) => (
           bleStatus: ui.bleStatus,
+          showTelemetryHud: ui.settings.showTelemetryHud,
+          hasTelemetryHazard:
+              ui.telemetry.isFrontBlocked ||
+              ui.telemetry.isRearBlocked ||
+              ui.telemetry.isCliffBlocked,
           hasRearLidarDepth: ui.face.hasRearLidarDepth,
           rearLidarDisplay: ui.face.rearLidarDisplay,
           dualCameraActive: ui.face.dualCameraActive,
           spatialActive: ui.spatial.isActive,
           hidePhase: ui.hideAndSeek.phase,
+          playType: ui.playActivity.type,
+          isPickedUp: ui.isPickedUp,
+          handGesture: ui.latestHandGesture,
+          bondLevel: ui.bond.level,
+          bondXp: ui.bond.xp,
           lidarMeshActive: ui.spatial.lidarMeshActive,
           isNavigating: ui.spatial.isNavigating,
           followMode: ui.followMode,
@@ -291,6 +431,9 @@ class const _TopStatusBar() extends ConsumerWidget {
           liveConnected: ui.liveConnected,
           wakeWordListening: ui.wakeWordListening,
           wakeWord: ui.settings.faceStyle.profile.wakePrimaryWord,
+          activePersonName: ui.activePersonName,
+          isNightMode: ui.isNightMode,
+          isCharging: ui.deviceEnv.isCharging,
         ),
       ),
     );
@@ -331,8 +474,12 @@ class const _TopStatusBar() extends ConsumerWidget {
                                   ? Colors.teal
                                   : Colors.orange),
                       ),
-                      const SizedBox(width: 8),
-                      const _TelemetryStatusPill(),
+                      if (bar.showTelemetryHud ||
+                          bar.hasTelemetryHazard ||
+                          showOverlay) ...[
+                        const SizedBox(width: 8),
+                        const _TelemetryStatusPill(),
+                      ],
                       const SizedBox(width: 8),
                       _StatusPill(
                         icon: bar.hasRearLidarDepth
@@ -357,12 +504,72 @@ class const _TopStatusBar() extends ConsumerWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (bar.showTelemetryHud &&
+                          bar.activePersonName != null &&
+                          bar.activePersonName!.isNotEmpty) ...[
+                        _CompactHudChip(
+                          key: const Key('hud_active_person_chip'),
+                          label: '💖 ${bar.activePersonName}',
+                          color: Colors.pink.shade400,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (bar.showTelemetryHud && bar.isNightMode) ...[
+                        _CompactHudChip(
+                          key: const Key('hud_night_mode_chip'),
+                          label: '🌙',
+                          color: Colors.indigo.shade600,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (bar.showTelemetryHud && bar.isCharging) ...[
+                        _CompactHudChip(
+                          key: const Key('hud_charging_chip'),
+                          label: '⚡',
+                          color: Colors.green.shade700,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (bar.isPickedUp) ...[
+                        _StatusPill(
+                          icon: Icons.pan_tool_alt,
+                          label: '抱っこ中',
+                          color: Colors.amber.shade800,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (bar.playType != PlayActivityType.none) ...[
+                        _StatusPill(
+                          icon: Icons.sports_esports,
+                          label: bar.playType.displayLabel,
+                          color: Colors.deepPurple,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (bar.handGesture != HandGesture.none) ...[
+                        _StatusPill(
+                          icon: Icons.front_hand,
+                          label: bar.handGesture.displayLabel,
+                          color: Colors.teal,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (bar.bondXp > 0 || showOverlay) ...[
+                        _StatusPill(
+                          icon: Icons.favorite,
+                          label: '絆 Lv.${bar.bondLevel}',
+                          color: Colors.pink.shade400,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       if (bar.hidePhase != HideAndSeekPhase.inactive) ...[
                         _StatusPill(
                           icon: Icons.visibility_off,
                           label: switch (bar.hidePhase) {
                             HideAndSeekPhase.counting => 'かくれんぼ待機',
                             HideAndSeekPhase.searching => 'かくれんぼ探索',
+                            HideAndSeekPhase.verifyingTarget => '本人確認中',
+                            HideAndSeekPhase.celebratingNext => '次の人を探すよ',
                             HideAndSeekPhase.found => 'みーつけた！',
                             HideAndSeekPhase.returningHome => '帰還中',
                             HideAndSeekPhase.inactive => '',
@@ -581,6 +788,32 @@ class const _HideAndSeekOverlayLayer() extends ConsumerWidget {
   }
 }
 
+class const _PlayActivityOverlayLayer() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final playActivity = ref.watch(
+      robotControllerProvider.select((ui) => ui.playActivity),
+    );
+    if (!playActivity.isActive) {
+      return const SizedBox.shrink();
+    }
+    final ctrl = ref.read(robotControllerProvider.notifier);
+    return Positioned(
+      left: 14,
+      top: 48,
+      child: SafeArea(
+        child: PlayActivityOverlay(
+          playActivity: playActivity,
+          onPlayRps: (hand) => unawaited(ctrl.playRockPaperScissorsMove(hand)),
+          onDarumaTouch: () => unawaited(ctrl.triggerDarumaPlayerTouch()),
+          onCaptureShowAndTell: () => unawaited(ctrl.captureShowAndTellItem()),
+          onStop: () => unawaited(ctrl.stopPlayActivity()),
+        ),
+      ),
+    );
+  }
+}
+
 class const _SpatialOverlayLayer() extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -600,6 +833,7 @@ class const _SpatialOverlayLayer() extends ConsumerWidget {
           onNavigateToPoint: (x, z) =>
               unawaited(ctrl.navigateToWorldPoint(x, z)),
           onReturnHome: () => unawaited(ctrl.returnHome()),
+          onSaveWorldMap: () => unawaited(ctrl.saveCurrentWorldMap()),
           onClose: () => unawaited(ctrl.stopSpatialExploration()),
         ),
       ),
@@ -639,6 +873,31 @@ class const _StatusPill({
   }
 }
 
+class const _CompactHudChip({
+  required final String label,
+  required final Color color,
+  super.key,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
 class const _TranscriptBubble({required final String text})
     extends StatelessWidget {
   @override
@@ -661,33 +920,58 @@ class const _TranscriptBubble({required final String text})
 }
 
 class const _ControlDrawer() extends ConsumerWidget {
+  Future<void> _promptRememberPlace(
+    BuildContext context,
+    RobotController ctrl,
+  ) async {
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (_) => const _RememberPlaceDialog(),
+    );
+    if (saved != null && saved.isNotEmpty) {
+      await ctrl.rememberCurrentPlace(saved);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final drawer = ref.watch(
       robotControllerProvider.select(
         (ui) => (
+          settings: ui.settings,
           followMode: ui.followMode,
           spatialActive: ui.spatial.isActive,
           hideAndSeekActive: ui.hideAndSeek.isActive,
+          playType: ui.playActivity.type,
           cameraMode: ui.cameraMode,
           leftMotorPct: ui.leftMotorPct,
           rightMotorPct: ui.rightMotorPct,
+          isReflecting: ui.isReflecting,
         ),
       ),
     );
     final ctrl = ref.read(robotControllerProvider.notifier);
 
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(16),
+    return Theme(
+      data: Theme.of(context).copyWith(
+        visualDensity: const VisualDensity(horizontal: -2, vertical: -3),
+        chipTheme: Theme.of(context).chipTheme.copyWith(
+          labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          labelStyle: const TextStyle(fontSize: 12),
+        ),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
           // 手動十字キー
           Column(
             mainAxisSize: MainAxisSize.min,
@@ -720,15 +1004,19 @@ class const _ControlDrawer() extends ConsumerWidget {
               ),
             ],
           ),
-          const SizedBox(width: 12),
-          // モード・アクションボタン
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Wrap(
-                spacing: 6,
+          const SizedBox(width: 10),
+          // モード・アクションボタン（左上 HUD と被らない高さに収めつつ折り返し一覧表示）
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 142),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 2,
+                    children: [
                   ChoiceChip(
                     label: const Text('後ろ追従'),
                     selected: drawer.followMode == FollowMode.person,
@@ -762,6 +1050,68 @@ class const _ControlDrawer() extends ConsumerWidget {
                       v ? ctrl.startHideAndSeek() : ctrl.stopHideAndSeek(),
                     ),
                   ),
+                  ChoiceChip(
+                    key: const Key('play_rps_chip'),
+                    label: const Text('じゃんけん'),
+                    selected:
+                        drawer.playType == PlayActivityType.rockPaperScissors,
+                    onSelected: (v) => unawaited(
+                      v
+                          ? ctrl.startPlayActivity(
+                              PlayActivityType.rockPaperScissors,
+                            )
+                          : ctrl.stopPlayActivity(),
+                    ),
+                  ),
+                  ChoiceChip(
+                    key: const Key('play_daruma_chip'),
+                    label: const Text('だるまさん'),
+                    selected:
+                        drawer.playType == PlayActivityType.redLightGreenLight,
+                    onSelected: (v) => unawaited(
+                      v
+                          ? ctrl.startPlayActivity(
+                              PlayActivityType.redLightGreenLight,
+                            )
+                          : ctrl.stopPlayActivity(),
+                    ),
+                  ),
+                  ChoiceChip(
+                    key: const Key('play_show_chip'),
+                    label: const Text('見せてクイズ'),
+                    selected: drawer.playType == PlayActivityType.showAndTell,
+                    onSelected: (v) => unawaited(
+                      v
+                          ? ctrl.startPlayActivity(PlayActivityType.showAndTell)
+                          : ctrl.stopPlayActivity(),
+                    ),
+                  ),
+                  ChoiceChip(
+                    key: const Key('play_dance_chip'),
+                    label: const Text('ダンスパーティー'),
+                    selected: drawer.playType == PlayActivityType.danceParty,
+                    onSelected: (v) => unawaited(
+                      v
+                          ? ctrl.startPlayActivity(PlayActivityType.danceParty)
+                          : ctrl.stopPlayActivity(),
+                    ),
+                  ),
+                  FilterChip(
+                    key: const Key('autonomous_life_chip'),
+                    label: const Text('自律ライフ'),
+                    selected: drawer.settings.autonomousLifeEnabled,
+                    onSelected: (v) => unawaited(
+                      ctrl.updateSettings(
+                        drawer.settings.copyWith(autonomousLifeEnabled: v),
+                      ),
+                    ),
+                  ),
+                  ActionChip(
+                    key: const Key('remember_place_chip'),
+                    label: const Text('ここを記憶'),
+                    onPressed: () =>
+                        unawaited(_promptRememberPlace(context, ctrl)),
+                  ),
                   if (drawer.spatialActive) ...[
                     ActionChip(
                       label: const Text('ホーム帰還'),
@@ -779,6 +1129,31 @@ class const _ControlDrawer() extends ConsumerWidget {
                   ActionChip(
                     label: const Text('ダンス'),
                     onPressed: () => unawaited(ctrl.doHappyDance()),
+                  ),
+                  ActionChip(
+                    key: const Key('drawer_diary_btn'),
+                    avatar: drawer.isReflecting
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 1.8),
+                          )
+                        : null,
+                    label: Text(
+                      drawer.isReflecting
+                          ? '執筆中'
+                          : (drawer.settings.reflectionEnabled
+                                ? '📖 日記'
+                                : '📖 日記(OFF)'),
+                    ),
+                    tooltip: drawer.settings.reflectionEnabled
+                        ? '今日の思い出日記を書く'
+                        : '設定で思い出日記がオフになっています',
+                    onPressed:
+                        (!drawer.settings.reflectionEnabled ||
+                            drawer.isReflecting)
+                        ? null
+                        : () => unawaited(ctrl.runBackgroundReflection()),
                   ),
                   Builder(
                     builder: (drawerCtx) => ActionChip(
@@ -822,15 +1197,67 @@ class const _ControlDrawer() extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              Text(
-                'Motor L:${drawer.leftMotorPct}%  R:${drawer.rightMotorPct}%',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  Text(
+                    'Motor L:${drawer.leftMotorPct}%  '
+                    'R:${drawer.rightMotorPct}%',
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ),
+            ),
+          ),
             ],
           ),
-        ],
         ),
       ),
+    );
+  }
+}
+
+class const _RememberPlaceDialog() extends StatefulWidget {
+  @override
+  State<_RememberPlaceDialog> createState() => _RememberPlaceDialogState();
+}
+
+class _RememberPlaceDialogState() extends State<_RememberPlaceDialog> {
+  late final TextEditingController _textCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl = TextEditingController(text: 'お気に入りスポット');
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('今いる場所を覚える'),
+      content: TextField(
+        controller: _textCtrl,
+        decoration: const InputDecoration(
+          labelText: '場所の名前（例: リビング、キッチン）',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_textCtrl.text.trim()),
+          child: const Text('覚える'),
+        ),
+      ],
     );
   }
 }

@@ -23,6 +23,8 @@ class const HideAndSeekOverlay({
     final (accentColor, badgeText) = switch (hideAndSeek.phase) {
       HideAndSeekPhase.counting => (Colors.indigo, '🙈 かくれんぼ待機'),
       HideAndSeekPhase.searching => (Colors.deepOrange, '🔍 鬼が探索中'),
+      HideAndSeekPhase.verifyingTarget => (Colors.purple, '🔎 本人確認中'),
+      HideAndSeekPhase.celebratingNext => (Colors.pinkAccent, '🎉 次の人を探すよ'),
       HideAndSeekPhase.found =>
         hideAndSeek.foundSource == HideAndSeekFoundSource.none
             ? (Colors.amber.shade800, '⏰ タイムアップ')
@@ -78,9 +80,13 @@ class const HideAndSeekOverlay({
           const SizedBox(height: 6),
           ...switch (hideAndSeek.phase) {
             HideAndSeekPhase.counting => _buildCountingBody(hideAndSeek),
-            HideAndSeekPhase.searching => _buildSearchingBody(
+            HideAndSeekPhase.searching ||
+            HideAndSeekPhase.verifyingTarget => _buildSearchingBody(
               hideAndSeek,
               isDemoMode: isDemoMode,
+            ),
+            HideAndSeekPhase.celebratingNext => _buildCelebratingNextBody(
+              hideAndSeek,
             ),
             HideAndSeekPhase.found => _buildFoundBody(
               hideAndSeek,
@@ -134,15 +140,28 @@ class const HideAndSeekOverlay({
     HideAndSeekState hs, {
     required bool isDemoMode,
   }) {
+    final countSuffix = hs.targetCount > 1
+        ? ' (${hs.foundCount}/${hs.targetCount}人)'
+        : '';
     return [
       Text(
-        '経過 ${hs.formattedClock}  ・  巡回 ${hs.visitedFrontierCount}地点',
+        hs.phase == HideAndSeekPhase.verifyingTarget
+            ? '探してる「${hs.targetDescription ?? '人'}」か確認中…'
+            : '経過 ${hs.formattedClock}  ・  '
+                  '巡回 ${hs.visitedFrontierCount}地点$countSuffix',
         style: const TextStyle(
           color: Colors.white,
           fontSize: 12,
           fontWeight: FontWeight.w600,
         ),
       ),
+      if (hs.targetDescription != null) ...[
+        const SizedBox(height: 2),
+        Text(
+          'ターゲット: ${hs.targetDescription}',
+          style: const TextStyle(color: Colors.amberAccent, fontSize: 10),
+        ),
+      ],
       if (hs.activeFrontierTarget != null) ...[
         const SizedBox(height: 2),
         Text(
@@ -169,6 +188,32 @@ class const HideAndSeekOverlay({
             onTap: onStop,
           ),
         ],
+      ),
+    ];
+  }
+
+  List<Widget> _buildCelebratingNextBody(HideAndSeekState hs) {
+    return [
+      Text(
+        '${hs.foundCount}人目みーつけた！次を探しに行くよ！',
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      if (hs.targetCount > 1) ...[
+        const SizedBox(height: 2),
+        Text(
+          '進行状況: ${hs.foundCount}/${hs.targetCount}人 発見',
+          style: const TextStyle(color: Colors.white70, fontSize: 10),
+        ),
+      ],
+      const SizedBox(height: 6),
+      _HudChipButton(
+        label: 'やめる',
+        color: Colors.blueGrey,
+        onTap: onStop,
       ),
     ];
   }

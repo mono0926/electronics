@@ -253,6 +253,227 @@ class const PathPlanner._() {
     );
   }
 
+  /// Pure Pursuit 曲線追従コントローラ：
+  /// 経路ポリライン上の前方注視点（lookahead）への曲率 $\kappa = 2 \sin(\alpha) / L_d$ から
+  /// 経由点ごとの一時停止を排した滑らかなカーブ走行指令を算出する。
+  static WaypointDriveResult computePurePursuitCommand({
+    required SpatialPose pose,
+    required List<SpatialPoint> path,
+    required int maxSpeedPct,
+    double lookaheadM = 0.38,
+    double wheelbaseM = 0.16,
+    bool driveRearFirst = true,
+    int frontDistanceMm = 0xFFFF,
+    int rearDistanceMm = 0xFFFF,
+    int rearLeftMm = 0xFFFF,
+    int rearCenterMm = 0xFFFF,
+    int rearRightMm = 0xFFFF,
+    bool? leadingSensorHealthy,
+    double arrivalToleranceM = 0.14,
+  }) {
+    if (path.isEmpty) {
+      return const WaypointDriveResult.idle();
+    }
+    final finalGoal = path.last;
+    final distToGoal = pose.distanceTo(finalGoal.x, finalGoal.z);
+    if (distToGoal <= arrivalToleranceM) {
+      return WaypointDriveResult(
+        command: MotorCommand.stop,
+        arrived: true,
+        distanceM: distToGoal,
+        headingErrorDeg: 0,
+      );
+    }
+
+    // 経路ポリライン各線分と半径 lookaheadM の円の進行方向側交点を算出（頂点スキップによる角ショートカット・往復を防止）
+    final lookaheadPt = _findPurePursuitLookahead(
+      pose: pose,
+      path: path,
+      lookaheadM: lookaheadM,
+    );
+
+    final dx = lookaheadPt.x - pose.x;
+    final dz = lookaheadPt.z - pose.z;
+    final ld = math.max(0.12, math.sqrt(dx * dx + dz * dz));
+    final activeYaw = driveRearFirst ? pose.rearYawRad : pose.frontYawRad;
+    final desiredYaw = headingRadForDelta(dx, dz);
+    final alpha = normalizeAngleRad(desiredYaw - activeYaw);
+    final headingErrDeg = alpha * 180.0 / math.pi;
+
+    // 大きく後ろ向き（55°超）の場合はその場旋回で向きを揃える
+    if (alpha.abs() > 55.0 * math.pi / 180.0) {
+      final spin = MotionController.computeTurnVelocity(
+        headingErrDeg,
+        maxSpeedPct: maxSpeedPct,
+      );
+      return WaypointDriveResult(
+        command: spin,
+        arrived: false,
+        distanceM: distToGoal,
+        headingErrorDeg: headingErrDeg,
+      );
+    }
+
+    // 進行方向側の近接障害物停止ガード（fail-closed）
+    final leadingDistMm = driveRearFirst ? rearDistanceMm : frontDistanceMm;
+    if (leadingSensorHealthy == false ||
+        (leadingDistMm > 0 && leadingDistMm < 200)) {
+      return WaypointDriveResult(
+        command: MotorCommand.stop,
+        arrived: false,
+        distanceM: distToGoal,
+        headingErrorDeg: headingErrDeg,
+      );
+    }
+
+    // ゴール近傍での穏やかな減速＋曲率に応じた自動コーナリング減速
+    final curvature = (2.0 * math.sin(alpha)) / ld;
+    final curveSlowdown = (1.0 / (1.0 + curvature.abs() * 0.25)).clamp(
+      0.42,
+      1.0,
+    );
+    final goalSlowdown = (distToGoal / 0.50).clamp(0.30, 0.82);
+    final v = goalSlowdown * curveSlowdown * maxSpeedPct;
+    final forwardSign = driveRearFirst ? -1.0 : 1.0;
+
+    final reactiveBias = driveRearFirst
+        ? MotionController.computeReactiveRearAvoidanceBias(
+            leftMm: rearLeftMm,
+            centerMm: rearCenterMm,
+            rightMm: rearRightMm,
+          )
+        : 0;
+    // 差動2輪: ω = v * curvature -> Δv = (wheelbase/2) * ω にゲイン調整＋障害物回避バイアス
+    final deltaTurn =
+        (v * curvature * wheelbaseM * 1.8) + reactiveBias * 0.45;
+    final cappedTurn = deltaTurn.clamp(
+      -maxSpeedPct * 0.52,
+      maxSpeedPct * 0.52,
+    );
+
+    final left = (forwardSign * v + cappedTurn).round().clamp(
+      -maxSpeedPct,
+      maxSpeedPct,
+    );
+    final right = (forwardSign * v - cappedTurn).round().clamp(
+      -maxSpeedPct,
+      maxSpeedPct,
+    );
+    return WaypointDriveResult(
+      command: MotorCommand(left, right),
+      arrived: false,
+      distanceM: distToGoal,
+      headingErrorDeg: headingErrDeg,
+    );
+  }
+
+  /// 現在位置の単調非減少な進行インデックスを算出する。
+  /// 頂点への直接到達（reachRadiusM 以内）に加え、線分 [cur, next] からの
+  /// 直交（クロストラック）距離が reachRadiusM 以内かつ十分進行（proj >= 0.5）した
+  /// 場合のみ 1 頂点だけ前進させることで、U 字・障害物迂回経路の壁越しショートカットを防ぐ。
+  static int advancePathIndex({
+    required SpatialPose pose,
+    required List<SpatialPoint> path,
+    required int currentIdx,
+    double reachRadiusM = 0.24,
+  }) {
+    if (path.isEmpty) {
+      return 0;
+    }
+    var idx = currentIdx.clamp(0, path.length - 1);
+    while (idx < path.length - 1) {
+      final cur = path[idx];
+      if (pose.distanceTo(cur.x, cur.z) <= reachRadiusM) {
+        idx++;
+        continue;
+      }
+      final next = path[idx + 1];
+      final segDx = next.x - cur.x;
+      final segDz = next.z - cur.z;
+      final segLenSq = segDx * segDx + segDz * segDz;
+      if (segLenSq < 1e-6) {
+        idx++;
+        continue;
+      }
+      final proj =
+          ((pose.x - cur.x) * segDx + (pose.z - cur.z) * segDz) / segLenSq;
+      final clampedProj = proj.clamp(0.0, 1.0);
+      final closestX = cur.x + segDx * clampedProj;
+      final closestZ = cur.z + segDz * clampedProj;
+      final crossTrackDist = pose.distanceTo(closestX, closestZ);
+      // 線分コリドー内（crossTrackDist <= reachRadiusM）かつ後半（proj >= 0.5）に
+      // 十分進入している場合のみ 1 頂点前進し、1 ティックでの連鎖コーナー飛ばしを防ぐ
+      if (crossTrackDist <= reachRadiusM &&
+          proj >= 0.5 &&
+          pose.distanceTo(next.x, next.z) <= pose.distanceTo(cur.x, cur.z)) {
+        idx++;
+      }
+      break;
+    }
+    return idx;
+  }
+
+  static SpatialPoint _findPurePursuitLookahead({
+    required SpatialPose pose,
+    required List<SpatialPoint> path,
+    required double lookaheadM,
+  }) {
+    final finalGoal = path.last;
+    if (path.length == 1) {
+      return finalGoal;
+    }
+    // 全中間頂点が lookaheadM 以内に収まる単純直近経路のみ finalGoal を直接返す
+    // （U 字・仕切り迂回経路で障害物越しに finalGoal へショートカットするのを防ぐ）
+    var allWithinLookahead = true;
+    for (final pt in path) {
+      if (pose.distanceTo(pt.x, pt.z) > lookaheadM) {
+        allWithinLookahead = false;
+        break;
+      }
+    }
+    if (allWithinLookahead) {
+      return finalGoal;
+    }
+
+    // ポリラインを先頭から順に辿り、現在位置を中心とする半径 lookaheadM の円から
+    // 初めて外へ出る線分の交点を採用した時点で打ち切る（非隣接の後続区間へ飛び越えない）
+    for (var i = 0; i < path.length; i++) {
+      final a = i == 0 ? SpatialPoint(pose.x, pose.z) : path[i - 1];
+      final b = path[i];
+      if (pose.distanceTo(b.x, b.z) < lookaheadM) {
+        continue;
+      }
+      final dx = b.x - a.x;
+      final dz = b.z - a.z;
+      final fx = a.x - pose.x;
+      final fz = a.z - pose.z;
+      final qa = dx * dx + dz * dz;
+      if (qa < 1e-6) {
+        continue;
+      }
+      final qb = 2.0 * (fx * dx + fz * dz);
+      final qc = fx * fx + fz * fz - lookaheadM * lookaheadM;
+      final disc = qb * qb - 4.0 * qa * qc;
+      if (disc < 0) {
+        // この線分自体が円の完全に外側にあるため、手前の未到達頂点へ復帰する
+        return i == 0 ? b : a;
+      }
+      final sqrtDisc = math.sqrt(disc);
+      final t1 = (-qb - sqrtDisc) / (2.0 * qa);
+      final t2 = (-qb + sqrtDisc) / (2.0 * qa);
+      // 円から外へ抜ける交点（大きい方の t ∈ [0, 1]）を優先して即座に返す
+      if (t2 >= 0.0 && t2 <= 1.0) {
+        return SpatialPoint(a.x + dx * t2, a.z + dz * t2);
+      }
+      if (t1 >= 0.0 && t1 <= 1.0) {
+        return SpatialPoint(a.x + dx * t1, a.z + dz * t1);
+      }
+      return i == 0 ? b : a;
+    }
+    // 経路から lookaheadM 以上外れている場合は先頭の未到達頂点へ安全復帰
+    return path.first;
+  }
+
   static ({int gx, int gz})? _nearestWalkableCell(
     OccupancyGrid safe,
     ({int gx, int gz}) center, {

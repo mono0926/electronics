@@ -1110,9 +1110,22 @@ class _FakeArkitSpatialService(
   Future<bool> isLiDARMeshSupported() async => lidarMeshSupported;
 
   @override
-  Future<({bool started, bool lidarMeshActive})> start() async {
+  Future<
+    ({
+      bool started,
+      bool lidarMeshActive,
+      bool meshClassificationActive,
+      bool loadedSavedMap,
+    })
+  >
+  start({bool loadSavedMap = true}) async {
     log.add('spatial.start');
-    return (started: supported, lidarMeshActive: lidarMeshSupported);
+    return (
+      started: supported,
+      lidarMeshActive: lidarMeshSupported,
+      meshClassificationActive: false,
+      loadedSavedMap: false,
+    );
   }
 
   @override

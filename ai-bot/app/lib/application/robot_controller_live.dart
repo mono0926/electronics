@@ -2,76 +2,8 @@ part of 'robot_controller.dart';
 
 /// Gemini Live セッション・音声/映像ストリーム・ウェイクワード・長期記憶・ツール実行。
 extension RobotControllerLive on RobotController {
-  /// 画面をなでなでしたときの喜び反応（CoreHaptics＋キャラクター反応＋未接続時オートLive）。
-  void onPetted() {
-    final now = DateTime.now();
-    _lastActivityAt = now;
-    final profile = _ui.settings.faceStyle.profile;
-    if (_lastHapticAt == null ||
-        now.difference(_lastHapticAt!) >= const Duration(milliseconds: 650)) {
-      _lastHapticAt = now;
-      unawaited(_haptics.play(PetHapticPattern.forPersona(profile.persona)));
-    }
-    final petBanner = profile.petBanner;
-    _petResetTimer?.cancel();
-    _ui = _ui.copyWith(
-      isBeingPetted: true,
-      mood: RobotMood.happy,
-      statusBanner: petBanner,
-    );
-    _petResetTimer = Timer(_ref.read(petResetDurationProvider), () {
-      if (!_ref.mounted) {
-        return;
-      }
-      final isCritical = _ui.thermalLevel == DeviceThermalLevel.critical;
-      final canResetMood = _ui.mood == RobotMood.happy;
-      final canResetBanner =
-          _ui.statusBanner == petBanner &&
-          !_isReconnectingLive &&
-          !_isStartingLive;
-      _ui = _ui.copyWith(
-        isBeingPetted: false,
-        mood: canResetMood
-            ? (_ui.liveConnected
-                  ? RobotMood.listening
-                  : (isCritical ? RobotMood.sleepy : RobotMood.neutral))
-            : null,
-        statusBanner: canResetBanner
-            ? (isCritical
-                  ? _ui.settings.faceStyle.profile.thermalRestBanner
-                  : (_ui.liveConnected
-                        ? _connectedBanner(_ui.settings)
-                        : _defaultBanner(_ui.settings)))
-            : null,
-      );
-    });
-
-    if (_live.isConnected) {
-      if (_petTriggeredLive) {
-        _armPetLiveIdleTimer();
-      }
-      _armLiveIdleTimer();
-      if (_lastPetCueSentAt == null ||
-          now.difference(_lastPetCueSentAt!) >= const Duration(seconds: 4)) {
-        _lastPetCueSentAt = now;
-        _live.sendText(profile.petLiveCue);
-      }
-      return;
-    }
-
-    if (!_settingsLoaded) {
-      // 起動直後の Keychain 設定読込完了前になでなでされた場合、完了後に即 Live を起動する
-      _pendingPetLiveCueAfterInit = profile.petLiveCue;
-      return;
-    }
-
-    if (_ui.settings.hasGeminiCredentials &&
-        !_isStartingLive &&
-        !_isReconnectingLive &&
-        !_wantsLiveSession) {
-      unawaited(_startPetTriggeredLiveSession(profile.petLiveCue));
-    }
-  }
+  /// 画面をなでなでしたときの喜び反応（部位別触覚＋サウンド＋未接続時オートLive）。
+  void onPetted() => unawaited(onPettedAt());
 
   void _armPetLiveIdleTimer() {
     _petLiveIdleTimer?.cancel();
@@ -100,6 +32,7 @@ extension RobotControllerLive on RobotController {
     }
     if (_ui.spatial.isActive ||
         _ui.hideAndSeek.isActive ||
+        _ui.playActivity.isActive ||
         _isDrainingQueue ||
         _isNavigating) {
       _armLiveIdleTimer();
@@ -229,6 +162,8 @@ extension RobotControllerLive on RobotController {
       return;
     }
     _lastWakeTriggerAt = now;
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
 
     final profile = _ui.settings.faceStyle.profile;
     await _stopWakeWordListening(deactivateSession: false);
@@ -329,6 +264,12 @@ extension RobotControllerLive on RobotController {
         aiTranscript: '',
       );
 
+      _live.configureSessionOptions(
+        proactiveVideoEnabled: _ui.settings.proactiveVideoEnabled,
+        liveContextBlock: _buildRichLiveContextBlock(),
+      );
+      _visualGate.reset();
+
       // WebSocket ハンドシェイクと VoiceProcessingIO オーディオエンジン初期化を並列実行し、
       // 会話開始時の立ち上がり待ち時間を短縮する
       final connectFuture = _live.connect(
@@ -400,34 +341,71 @@ extension RobotControllerLive on RobotController {
       return;
     }
     final profile = ThermalPolicy.forLevel(_ui.thermalLevel);
-    final intervalSec = profile.effectiveLiveVideoIntervalSec(
+    final baseIntervalSec = profile.effectiveLiveVideoIntervalSec(
       spatialActive: _ui.spatial.isActive,
     );
+    final tickSec = _ui.settings.proactiveVideoEnabled ? 1 : baseIntervalSec;
     _videoFrameTimer = Timer.periodic(
-      Duration(seconds: intervalSec),
-      (_) async {
-        if (!_ref.mounted || !_live.isConnected) {
-          return;
-        }
-        // かくれんぼカウントダウン中（ズル防止）は映像フレームを撮影・送信しない
-        if (_ui.hideAndSeek.isAntiCheatBlind) {
-          return;
-        }
-        final jpeg = _ui.spatial.isActive && !_ui.spatial.isDemoSimulated
-            ? await _spatial.captureAnnotatedJpeg(
-                waypoints: _ui.spatial.candidateWaypoints,
-                quality: profile.liveJpegQuality,
-              )
-            : await _camera.captureJpeg(
-                mode: _ui.cameraMode,
-                maxWidth: profile.liveJpegMaxWidth,
-                quality: profile.liveJpegQuality,
-              );
-        if (jpeg != null && _ref.mounted && _live.isConnected) {
-          _live.sendVideoFrameJpeg(jpeg);
-        }
-      },
+      Duration(seconds: tickSec),
+      (_) => unawaited(_sendVisualFrameNow(baseIntervalSec: baseIntervalSec)),
     );
+  }
+
+  Future<void> _sendVisualFrameNow({
+    int? baseIntervalSec,
+    bool forceImmediate = false,
+    bool bypassGate = false,
+  }) async {
+    if (!_ref.mounted || !_live.isConnected) {
+      return;
+    }
+    // かくれんぼカウントダウン中（ズル防止）は映像フレームを撮影・送信しない
+    if (_ui.hideAndSeek.isAntiCheatBlind) {
+      return;
+    }
+    final profile = ThermalPolicy.forLevel(_ui.thermalLevel);
+    final effectiveBase =
+        baseIntervalSec ??
+        profile.effectiveLiveVideoIntervalSec(
+          spatialActive: _ui.spatial.isActive,
+        );
+    final forced = forceImmediate || _forceNextLiveFrame;
+    // 熱保護（serious / critical）時は VisualChangeGate の最短間隔も ThermalPolicy に揃える
+    final minActiveSec =
+        (_ui.thermalLevel == DeviceThermalLevel.serious ||
+            _ui.thermalLevel == DeviceThermalLevel.critical)
+        ? effectiveBase.toDouble()
+        : 1.0;
+    if (_ui.settings.proactiveVideoEnabled) {
+      final shouldSend = _visualGate.shouldSendFrame(
+        now: DateTime.now(),
+        baseIntervalSec: effectiveBase,
+        face: _ui.face,
+        spatialActive: _ui.spatial.isActive,
+        playActive:
+            _ui.playActivity.isActive || _ui.hideAndSeek.isActive,
+        forceImmediate: forced,
+        bypassRateLimit: bypassGate,
+        minActiveIntervalSec: minActiveSec,
+      );
+      if (!shouldSend) {
+        return;
+      }
+    }
+    _forceNextLiveFrame = false;
+    final jpeg = _ui.spatial.isActive && !_ui.spatial.isDemoSimulated
+        ? await _spatial.captureAnnotatedJpeg(
+            waypoints: _ui.spatial.candidateWaypoints,
+            quality: profile.liveJpegQuality,
+          )
+        : await _camera.captureJpeg(
+            mode: _ui.cameraMode,
+            maxWidth: profile.liveJpegMaxWidth,
+            quality: profile.liveJpegQuality,
+          );
+    if (jpeg != null && _ref.mounted && _live.isConnected) {
+      _live.sendVideoFrameJpeg(jpeg);
+    }
   }
 
   Future<void> _stopLiveMediaStreams() async {
@@ -512,6 +490,9 @@ extension RobotControllerLive on RobotController {
       }
       if (hasUserText) {
         hasConversationActivity = true;
+        final now = DateTime.now();
+        _lastActivityAt = now;
+        _lastUserInteractionAt = now;
       }
       _pendingUserTranscript.write(event.inputTranscription);
       final currentUserTx = _pendingUserTranscript.toString();
@@ -525,6 +506,10 @@ extension RobotControllerLive on RobotController {
       _pendingAiTranscript.write(event.outputTranscription);
       _ui = _ui.copyWith(aiTranscript: _pendingAiTranscript.toString());
     }
+    if (event.cachedContentTokens != null &&
+        event.cachedContentTokens! != _ui.cachedLiveTokens) {
+      _ui = _ui.copyWith(cachedLiveTokens: event.cachedContentTokens);
+    }
 
     if (hasConversationActivity && _live.isConnected && _wantsLiveSession) {
       _armLiveIdleTimer();
@@ -532,7 +517,15 @@ extension RobotControllerLive on RobotController {
 
     if (event.turnComplete && !event.interrupted) {
       _hideAndSeekVoiceBuffer.clear();
+      final completedAiText = _pendingAiTranscript.toString().trim();
+      final completedUserText = _pendingUserTranscript.toString().trim();
       unawaited(_flushPendingTranscripts());
+      if (completedAiText.isNotEmpty) {
+        _triggerCoSpeechBehaviorIfAppropriate(completedAiText);
+      }
+      if (completedUserText.isNotEmpty || completedAiText.isNotEmpty) {
+        _awardBondXp(xpDelta: 2, conversationDelta: 1);
+      }
       if (_ui.speechLevel > 0.01) {
         _pendingTurnComplete = true;
         _scheduleTurnCompleteRelease(const Duration(seconds: 3));
@@ -546,11 +539,47 @@ extension RobotControllerLive on RobotController {
       unawaited(_reconnectLiveWithResumption());
     }
 
-    // Gemini ツール呼び出しは順序逆転（move_robot の後に stop_robot 等）を防ぐため直列実行
-    for (final call in event.toolCalls) {
+    // stop_robot が単発／先頭で到着した場合は進行中の重いツールを待たず即時非常停止する。
+    // 同一イベント内の後続（例: [move_robot, stop_robot]）は宣言順を保ちつつ、
+    // すでに別ツールが実行中ならハードウェア停止のみ先行実行する。
+    for (var i = 0; i < event.toolCalls.length; i++) {
+      final call = event.toolCalls[i];
+      if (call.name == 'stop_robot' && i == 0) {
+        _toolStopEpoch++;
+        unawaited(
+          _executeToolCall(call).catchError((Object err, StackTrace _) {
+            debugPrint('[RobotController] Emergency stop_robot failed: $err');
+            if (_ref.mounted) {
+              _live.sendToolResponse(
+                id: call.id,
+                name: call.name,
+                result: {'error': 'tool_execution_failed: $err'},
+              );
+            }
+          }),
+        );
+        continue;
+      }
+      if (call.name == 'stop_robot' && _inFlightToolCalls > 0) {
+        unawaited(emergencyStop());
+      }
+      final queuedStopEpoch = _toolStopEpoch;
+      _inFlightToolCalls++;
       _toolCallQueue = _toolCallQueue
           .then((_) async {
             if (!_ref.mounted) {
+              return;
+            }
+            if (queuedStopEpoch != _toolStopEpoch &&
+                _isMotionInitiatingTool(call.name)) {
+              _live.sendToolResponse(
+                id: call.id,
+                name: call.name,
+                result: {
+                  'queued': false,
+                  'aborted': 'preempted_by_stop_robot',
+                },
+              );
               return;
             }
             await _executeToolCall(call);
@@ -563,6 +592,11 @@ extension RobotControllerLive on RobotController {
                 name: call.name,
                 result: {'error': 'tool_execution_failed: $err'},
               );
+            }
+          })
+          .whenComplete(() {
+            if (_inFlightToolCalls > 0) {
+              _inFlightToolCalls--;
             }
           });
     }
@@ -584,7 +618,7 @@ extension RobotControllerLive on RobotController {
       next = next.appendTurn(role: 'assistant', text: aiText);
     }
     _memorySnapshot = next;
-    await _memoryRepo.save(next);
+    await _persistMemorySnapshot();
   }
 
   Future<void> _reconnectLiveWithResumption() async {
@@ -612,6 +646,27 @@ extension RobotControllerLive on RobotController {
     'left',
     'right',
   };
+
+  static const _motionInitiatingTools = <String>{
+    'move_robot',
+    'turn_angle',
+    'run_action_sequence',
+    'do_happy_dance',
+    'perform_behavior',
+    'compose_custom_behavior',
+    'perform_learned_skill',
+    'set_follow_mode',
+    'inspect_detail',
+    'start_spatial_exploration',
+    'navigate_to_waypoint',
+    'return_home',
+    'go_to_place',
+    'start_hide_and_seek',
+    'start_play_activity',
+  };
+
+  static bool _isMotionInitiatingTool(String name) =>
+      _motionInitiatingTools.contains(name);
 
   _DriveAction _buildDriveAction({
     required String direction,
@@ -653,6 +708,19 @@ extension RobotControllerLive on RobotController {
     var result = <String, dynamic>{'status': 'ok'};
     switch (call.name) {
       case 'move_robot':
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'queued': false,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued': false, 'error': 'thermal_rest'};
+          break;
+        }
         final rawDir = _asString(call.args['direction'])?.trim();
         if (rawDir == null || !_validMoveDirections.contains(rawDir)) {
           result = {
@@ -686,6 +754,19 @@ extension RobotControllerLive on RobotController {
           },
         };
       case 'turn_angle':
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'queued': false,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued': false, 'error': 'thermal_rest'};
+          break;
+        }
         final rawDeg = _asNum(call.args['degrees'])?.toDouble();
         if (rawDeg == null || !rawDeg.isFinite) {
           result = {
@@ -698,6 +779,19 @@ extension RobotControllerLive on RobotController {
         unawaited(_enqueueActions([_TurnAction(deg)]));
         result = {'queued': true, 'turned_degrees': deg};
       case 'run_action_sequence':
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'queued_steps': 0,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued_steps': 0, 'error': 'thermal_rest'};
+          break;
+        }
         final rawSteps = call.args['steps'];
         final actions = <_QueuedAction>[];
         if (rawSteps is List) {
@@ -744,20 +838,32 @@ extension RobotControllerLive on RobotController {
           'person' => FollowMode.person,
           _ => FollowMode.off,
         };
+        if (followMode != FollowMode.off &&
+            ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {
+            'follow_mode': _ui.followMode.name,
+            'error': 'thermal_rest',
+          };
+          break;
+        }
         await setFollowMode(followMode);
-        result = {'follow_mode': followMode.name};
+        result = {'follow_mode': _ui.followMode.name};
       case 'save_memory':
         final category = _asString(call.args['category'])?.trim() ?? 'episode';
         final content = _asString(call.args['content']) ?? '';
+        final prevCount = _memorySnapshot.facts.length;
         _memorySnapshot = _memorySnapshot.addFact(
           category: category,
           content: content,
         );
-        await _memoryRepo.save(_memorySnapshot);
+        await _persistMemorySnapshot();
+        final latestFact = _memorySnapshot.facts.length > prevCount
+            ? _memorySnapshot.facts.last.content
+            : content.trim();
         _ui = _ui.copyWith(
           memories: _memorySnapshot.facts,
-          statusBanner: content.trim().isNotEmpty
-              ? '記憶を保存しました: ${content.trim()}'
+          statusBanner: latestFact.isNotEmpty
+              ? '記憶を保存しました: $latestFact'
               : null,
         );
         result = {
@@ -768,7 +874,7 @@ extension RobotControllerLive on RobotController {
         final query = _asString(call.args['query']) ?? '';
         final res = _memorySnapshot.forgetFacts(query);
         _memorySnapshot = res.snapshot;
-        await _memoryRepo.save(_memorySnapshot);
+        await _persistMemorySnapshot();
         _ui = _ui.copyWith(
           memories: _memorySnapshot.facts,
           statusBanner: res.removedCount > 0
@@ -795,6 +901,19 @@ extension RobotControllerLive on RobotController {
         setMood(mood);
         result = {'mood': mood.name};
       case 'do_happy_dance':
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'queued': false,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued': false, 'error': 'thermal_rest'};
+          break;
+        }
         unawaited(_enqueueActions([const _DanceAction()]));
         result = {'queued': true, 'dance': true};
       case 'stop_robot':
@@ -823,6 +942,13 @@ extension RobotControllerLive on RobotController {
         await stopSpatialExploration(autoTurnBack: autoTurnBack);
         result = {'stopped': true};
       case 'navigate_to_waypoint':
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'navigating': false,
+            'error': 'blocked_during_active_game',
+          };
+          break;
+        }
         final wpId = _asNum(call.args['waypoint_id'])?.toInt();
         final xM = _asNum(call.args['x_m'])?.toDouble();
         final zM = _asNum(call.args['z_m'])?.toDouble();
@@ -842,10 +968,17 @@ extension RobotControllerLive on RobotController {
         };
       case 'return_home':
         if (_ui.hideAndSeek.phase == HideAndSeekPhase.found) {
-          final ok = await returnHomeFromHideAndSeek();
+          final ok = await returnHomeFromHideAndSeek(awaitNavigation: false);
           result = {
             'returning_home': ok,
             'waypoint_count': _ui.spatial.plannedPath.length,
+          };
+          break;
+        }
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'returning_home': false,
+            'error': 'blocked_during_active_game',
           };
           break;
         }
@@ -855,6 +988,17 @@ extension RobotControllerLive on RobotController {
           'waypoint_count': _ui.spatial.plannedPath.length,
         };
       case 'inspect_detail':
+        if (_ui.hideAndSeek.isAntiCheatBlind) {
+          result = {
+            'captured': false,
+            'error': 'blocked_during_hide_and_seek_countdown',
+          };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'captured': false, 'error': 'thermal_rest'};
+          break;
+        }
         final autoTurn180 = _asBool(call.args['auto_turn_180']) ?? false;
         final res = await captureInspectDetailPreview(
           autoTurn180: autoTurn180,
@@ -866,11 +1010,21 @@ extension RobotControllerLive on RobotController {
         };
       case 'start_hide_and_seek':
         final sec = _asNum(call.args['countdown_sec'])?.toInt() ?? 10;
-        final started = await startHideAndSeek(countdownSec: sec);
+        final targetDesc = _asString(call.args['target_description'])?.trim();
+        final targetCount =
+            _asNum(call.args['target_count'])?.toInt() ?? 1;
+        final started = await startHideAndSeek(
+          countdownSec: sec,
+          targetDescription: targetDesc,
+          targetCount: targetCount,
+        );
         result = {
           'started': started,
           'countdown_sec': _ui.hideAndSeek.countdownTotalSec,
           'anti_cheat_blind': _ui.hideAndSeek.isAntiCheatBlind,
+          if (_ui.hideAndSeek.targetDescription != null)
+            'target_description': _ui.hideAndSeek.targetDescription,
+          'target_count': _ui.hideAndSeek.targetCount,
         };
       case 'report_hide_and_seek_found':
         final note = _asString(call.args['location_note'])?.trim();
@@ -881,8 +1035,185 @@ extension RobotControllerLive on RobotController {
         };
       case 'stop_hide_and_seek':
         final returnHomeFirst = _asBool(call.args['return_home']) ?? false;
-        await stopHideAndSeek(returnHomeFirst: returnHomeFirst);
+        await stopHideAndSeek(
+          returnHomeFirst: returnHomeFirst,
+          awaitReturnHome: false,
+        );
         result = {'stopped': true, 'returned_home': returnHomeFirst};
+      case 'perform_behavior':
+        if (_ui.hideAndSeek.isAntiCheatBlind || _ui.playActivity.isActive) {
+          result = {
+            'queued': false,
+            'error': 'blocked_during_active_game',
+          };
+          break;
+        }
+        final rawBehavior = _asString(call.args['behavior']);
+        final behavior = ExpressiveChoreography.parse(rawBehavior);
+        if (behavior == null) {
+          result = {
+            'queued': false,
+            'error': 'unknown behavior: ${call.args['behavior']}',
+          };
+          break;
+        }
+        unawaited(performBehavior(behavior));
+        result = {'queued': true, 'behavior': behavior.wireName};
+      case 'play_sound_effect':
+        final rawEffect = _asString(call.args['effect']);
+        final fx = RobotSoundEffect.parse(rawEffect);
+        if (fx == null) {
+          result = {
+            'played': false,
+            'error': 'unknown effect: ${call.args['effect']}',
+          };
+          break;
+        }
+        unawaited(_playEffect(fx));
+        result = {'played': true, 'effect': fx.wireName};
+      case 'start_play_activity':
+        final rawAct = _asString(call.args['activity']);
+        final actType = PlayActivityType.parse(rawAct);
+        if (actType == PlayActivityType.none) {
+          result = {
+            'started': false,
+            'error': 'unknown activity: ${call.args['activity']}',
+          };
+          break;
+        }
+        final prompt = _asString(call.args['prompt'])?.trim();
+        final started = await startPlayActivity(actType, focusPrompt: prompt);
+        result = {'started': started, 'activity': actType.name};
+      case 'stop_play_activity':
+        await stopPlayActivity();
+        result = {'stopped': true};
+      case 'remember_place':
+        final name = _asString(call.args['name'])?.trim() ?? '';
+        if (name.isEmpty) {
+          result = {'saved': false, 'error': 'missing place name'};
+          break;
+        }
+        final note = _asString(call.args['note'])?.trim() ?? '';
+        final saved = await rememberCurrentPlace(name, note: note);
+        result = {
+          'saved': saved,
+          'name': name,
+          'total_places': _ui.savedPlaces.length,
+        };
+      case 'go_to_place':
+        final name = _asString(call.args['name'])?.trim() ?? '';
+        if (name.isEmpty) {
+          result = {'navigating': false, 'error': 'missing place name'};
+          break;
+        }
+        final ok = await goToSavedPlace(name);
+        result = {'navigating': ok, 'name': name};
+      case 'verify_hide_and_seek_target':
+        final isTarget = _asBool(call.args['is_target']);
+        if (isTarget == null) {
+          result = {
+            'resolved': false,
+            'error': 'missing boolean is_target',
+          };
+          break;
+        }
+        final desc = _asString(call.args['person_description'])?.trim();
+        final loc = _asString(call.args['location_note'])?.trim();
+        final resolved = await resolveHideAndSeekTargetVerification(
+          isTarget: isTarget,
+          personDescription: desc,
+          locationNote: loc,
+        );
+        result = {'resolved': resolved, 'is_target': isTarget};
+      case 'compose_custom_behavior':
+        if (_ui.hideAndSeek.isAntiCheatBlind || _ui.playActivity.isActive) {
+          result = {
+            'performed': false,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
+        final plan = CustomBehaviorPlan.fromMap(call.args);
+        final ok = await performCustomBehavior(plan, awaitMotion: false);
+        result = {
+          'performed': ok,
+          'name': plan.name,
+          'step_count': plan.steps.length,
+          'note_count': plan.soundNotes.length,
+          'saved_as_skill': plan.saveAsSkill,
+        };
+      case 'perform_learned_skill':
+        if (_ui.hideAndSeek.isAntiCheatBlind || _ui.playActivity.isActive) {
+          result = {
+            'performed': false,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
+        final name = _asString(call.args['name'])?.trim() ?? '';
+        if (name.isEmpty) {
+          result = {'performed': false, 'error': 'missing skill name'};
+          break;
+        }
+        final ok = await performLearnedSkill(name, awaitMotion: false);
+        result = {
+          'performed': ok,
+          'name': name,
+          'available_skills': [for (final s in _ui.learnedSkills) s.name],
+        };
+      case 'save_world_map':
+        final savedRes = await saveCurrentWorldMap();
+        result = {'saved': savedRes.saved, 'message': savedRes.message};
+      case 'enroll_family_face':
+        final name = _asString(call.args['name'])?.trim() ?? '';
+        final enrollRes = await enrollCurrentFace(name);
+        result = {
+          'enrolled': enrollRes.enrolled,
+          'name': enrollRes.name,
+          'sample_count': enrollRes.sampleCount,
+          'message': enrollRes.message,
+        };
+      case 'generate_daily_diary':
+        if (!_ui.settings.reflectionEnabled) {
+          result = {
+            'generated': false,
+            'disabled': true,
+            'message': '設定で熟考日記が無効になっています',
+          };
+          break;
+        }
+        final entry = await runBackgroundReflection();
+        result = {
+          'generated': entry != null,
+          if (entry != null) ...{
+            'title': entry.title,
+            'summary': entry.summary,
+            'date_key': entry.dateKey,
+          },
+        };
+      case 'report_capability_gap':
+        final title = _asString(call.args['title'])?.trim() ?? '';
+        final userReq = _asString(call.args['user_request'])?.trim() ?? '';
+        final improvised =
+            _asString(call.args['improvised_action'])?.trim() ?? '';
+        final proposed =
+            _asString(call.args['proposed_implementation'])?.trim() ?? '';
+        final gapRes = await recordAndMaybeFileCapabilityGap(
+          title: title,
+          userRequest: userReq,
+          improvisedAction: improvised,
+          proposedImplementation: proposed,
+        );
+        result = {
+          'recorded': gapRes.recorded,
+          'filed_to_github': gapRes.filed,
+          if (gapRes.issueUrl != null) 'issue_url': gapRes.issueUrl,
+          'message': gapRes.message,
+        };
       default:
         result = {'error': 'unknown tool ${call.name}'};
     }
@@ -892,14 +1223,55 @@ extension RobotControllerLive on RobotController {
 
   Future<void> deleteMemoryById(String id) async {
     _memorySnapshot = _memorySnapshot.removeFactById(id);
-    await _memoryRepo.save(_memorySnapshot);
-    _ui = _ui.copyWith(memories: _memorySnapshot.facts);
+    await _persistMemorySnapshot();
+    if (_ref.mounted) {
+      _ui = _ui.copyWith(memories: _memorySnapshot.facts);
+    }
   }
 
+  /// 保存済みの長期記憶（facts）と直近会話のみを消去し、特技・スポット・日記・絆・顔登録は保持する。
+  Future<void> clearFactsOnly() async {
+    _memoryResetEpoch++;
+    _pendingUserTranscript.clear();
+    _pendingAiTranscript.clear();
+    _memorySnapshot = _memorySnapshot.clearFactsAndTurns();
+    await _persistMemorySnapshot();
+    if (_ref.mounted) {
+      _ui = _ui.copyWith(
+        memories: const [],
+        userTranscript: '',
+        aiTranscript: '',
+      );
+    }
+  }
+
+  /// 全データ（長期記憶・スポット・特技・日記・進化メモ・絆・オンデバイス顔登録）を完全に消去する。
   Future<void> clearAllMemories() async {
+    _memoryResetEpoch++;
+    _pendingUserTranscript.clear();
+    _pendingAiTranscript.clear();
+    _lastGreetedByPerson.clear();
+    _lastRecognizedPersonSeenAt = null;
     _memorySnapshot = BotMemorySnapshot.empty;
-    await _memoryRepo.clear();
-    _ui = _ui.copyWith(memories: const []);
+    await _clearMemoryStorage();
+    if (!kIsWeb) {
+      await _camera.clearEnrolledFaces();
+    }
+    if (!_ref.mounted) {
+      return;
+    }
+    _ui = _ui.copyWith(
+      memories: const [],
+      savedPlaces: const [],
+      learnedSkills: const [],
+      diaryEntries: const [],
+      capabilityGaps: const [],
+      bond: const CompanionBondProfile(),
+      enrolledFaceNames: const [],
+      clearActivePersonName: true,
+      userTranscript: '',
+      aiTranscript: '',
+    );
   }
 
   Future<void> _ensureDesiredLivePersona({

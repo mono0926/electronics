@@ -17,9 +17,19 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
   late TextEditingController _tokenCtrl;
   late TextEditingController _modelCtrl;
   late TextEditingController _blePinCtrl;
+  late TextEditingController _enrollFaceNameCtrl;
+  late TextEditingController _githubTokenCtrl;
+  late TextEditingController _githubRepoCtrl;
   bool _showApiKey = false;
   bool _showToken = false;
   bool _showBlePin = false;
+  bool _showGithubToken = false;
+  bool _enrollingFace = false;
+  bool _testingGitHub = false;
+  final Set<String> _filingGapIds = <String>{};
+  String? _githubRepoError;
+  String? _githubTestMessage;
+  bool? _githubTestOk;
 
   @override
   void initState() {
@@ -29,6 +39,18 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     _tokenCtrl = TextEditingController(text: s.ephemeralToken);
     _modelCtrl = TextEditingController(text: s.modelName);
     _blePinCtrl = TextEditingController(text: s.blePin);
+    _enrollFaceNameCtrl = TextEditingController();
+    _githubTokenCtrl = TextEditingController(text: s.githubToken);
+    _githubRepoCtrl = TextEditingController(
+      text: s.githubRepo.isEmpty ? 'mono0926/electronics' : s.githubRepo,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(
+          ref.read(robotControllerProvider.notifier).refreshEnrolledFaces(),
+        );
+      }
+    });
   }
 
   @override
@@ -37,6 +59,9 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     _tokenCtrl.dispose();
     _modelCtrl.dispose();
     _blePinCtrl.dispose();
+    _enrollFaceNameCtrl.dispose();
+    _githubTokenCtrl.dispose();
+    _githubRepoCtrl.dispose();
     super.dispose();
   }
 
@@ -44,6 +69,23 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     final ctrl = ref.read(robotControllerProvider.notifier);
     final current = ref.read(robotControllerProvider).settings;
     final nextPin = _blePinCtrl.text.trim();
+    final nextRepo = _githubRepoCtrl.text.trim();
+    if (nextRepo.isNotEmpty && !RobotSettings.isValidGitHubRepo(nextRepo)) {
+      setState(
+        () => _githubRepoError = 'owner/repo 形式で入力してください',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('GitHub リポジトリは「owner/repo」形式で入力してください'),
+          ),
+        );
+      }
+      return;
+    }
+    if (_githubRepoError != null) {
+      setState(() => _githubRepoError = null);
+    }
     await ctrl.updateSettings(
       current.copyWith(
         apiKey: _apiKeyCtrl.text.trim(),
@@ -52,6 +94,8 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             ? 'gemini-4-live'
             : _modelCtrl.text.trim(),
         blePin: nextPin.length >= 4 ? nextPin : BleProtocol.defaultBlePin,
+        githubToken: _githubTokenCtrl.text.trim(),
+        githubRepo: nextRepo.isEmpty ? 'mono0926/electronics' : nextRepo,
       ),
     );
     if (mounted) {
@@ -61,13 +105,109 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _confirmClearMemories(RobotController ctrl) async {
+  Future<void> _enrollFace(RobotController ctrl) async {
+    if (_enrollingFace) {
+      return;
+    }
+    setState(() => _enrollingFace = true);
+    try {
+      final res = await ctrl.enrollCurrentFace(_enrollFaceNameCtrl.text);
+      if (!mounted) {
+        return;
+      }
+      if (res.enrolled) {
+        _enrollFaceNameCtrl.clear();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _enrollingFace = false);
+      }
+    }
+  }
+
+  Future<void> _testGitHub(RobotController ctrl) async {
+    if (_testingGitHub) {
+      return;
+    }
+    final nextRepo = _githubRepoCtrl.text.trim();
+    if (nextRepo.isNotEmpty && !RobotSettings.isValidGitHubRepo(nextRepo)) {
+      setState(() {
+        _githubRepoError = 'owner/repo 形式で入力してください';
+        _githubTestOk = false;
+        _githubTestMessage = 'GitHub リポジトリ形式が不正です';
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('GitHub リポジトリは「owner/repo」形式で入力してください'),
+          ),
+        );
+      }
+      return;
+    }
+    setState(() {
+      _testingGitHub = true;
+      _githubRepoError = null;
+      _githubTestMessage = null;
+      _githubTestOk = null;
+    });
+    try {
+      final current = ref.read(robotControllerProvider).settings;
+      await ctrl.updateSettings(
+        current.copyWith(
+          githubToken: _githubTokenCtrl.text.trim(),
+          githubRepo: nextRepo.isEmpty ? 'mono0926/electronics' : nextRepo,
+        ),
+      );
+      final res = await ctrl.testGitHubConnection();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _githubTestOk = res.ok;
+        _githubTestMessage = res.message;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _testingGitHub = false);
+      }
+    }
+  }
+
+  Future<void> _fileCapabilityGap(RobotController ctrl, String gapId) async {
+    if (_filingGapIds.contains(gapId)) {
+      return;
+    }
+    setState(() => _filingGapIds.add(gapId));
+    try {
+      final res = await ctrl.filePendingCapabilityGap(gapId);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _filingGapIds.remove(gapId));
+      }
+    }
+  }
+
+  Future<void> _confirmClearFacts(RobotController ctrl) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        title: const Text('すべての記憶を消去しますか？'),
+        title: const Text('記憶と会話履歴を消去しますか？'),
         content: const Text(
-          'AI Bot が覚えているエピソードや好みが端末から完全に削除され、元に戻せません。',
+          '保存された記憶（エピソードや好み）と会話履歴が端末から完全に削除され、元に戻せません。'
+          '覚えた特技・お気に入りスポット・思い出日記・絆・登録済みの顔は保持されます。',
         ),
         actions: [
           TextButton(
@@ -77,6 +217,36 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
           FilledButton(
             onPressed: () => Navigator.of(dialogCtx).pop(true),
             child: const Text('消去する'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await ctrl.clearFactsOnly();
+    }
+  }
+
+  Future<void> _confirmFactoryReset(RobotController ctrl) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('全データを初期化しますか？'),
+        content: const Text(
+          '記憶・会話履歴・特技・お気に入りスポット・思い出日記・絆・登録済みの顔が'
+          'すべて端末から完全に削除され、元に戻せません。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogCtx).colorScheme.error,
+              foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('全消去する'),
           ),
         ],
       ),
@@ -115,6 +285,12 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     final memories = ref.watch(
       robotControllerProvider.select((u) => u.memories),
     );
+    final places = ref.watch(
+      robotControllerProvider.select((u) => u.savedPlaces),
+    );
+    final bond = ref.watch(
+      robotControllerProvider.select((u) => u.bond),
+    );
     final bleStatus = ref.watch(
       robotControllerProvider.select((u) => u.bleStatus),
     );
@@ -122,6 +298,24 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
       robotControllerProvider.select(
         (u) => u.statusBanner.startsWith('BLE') ? u.statusBanner : '',
       ),
+    );
+    final enrolledFaces = ref.watch(
+      robotControllerProvider.select((u) => u.enrolledFaceNames),
+    );
+    final learnedSkills = ref.watch(
+      robotControllerProvider.select((u) => u.learnedSkills),
+    );
+    final diaryEntries = ref.watch(
+      robotControllerProvider.select((u) => u.diaryEntries),
+    );
+    final isReflecting = ref.watch(
+      robotControllerProvider.select((u) => u.isReflecting),
+    );
+    final spatial = ref.watch(
+      robotControllerProvider.select((u) => u.spatial),
+    );
+    final capabilityGaps = ref.watch(
+      robotControllerProvider.select((u) => u.capabilityGaps),
     );
     final ctrl = ref.read(robotControllerProvider.notifier);
     final ble = ref.read(bleServiceProvider);
@@ -315,16 +509,18 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'AI Bot の記憶（端末内暗号化保存: ${memories.length}件）',
-                  style: Theme.of(context).textTheme.titleMedium,
+                Expanded(
+                  child: Text(
+                    'AI Bot の記憶（端末内暗号化保存: ${memories.length}件）',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
                 if (memories.isNotEmpty)
                   TextButton.icon(
                     key: const Key('clear_all_memories_btn'),
-                    onPressed: () => unawaited(_confirmClearMemories(ctrl)),
+                    onPressed: () => unawaited(_confirmClearFacts(ctrl)),
                     icon: const Icon(Icons.delete_sweep),
-                    label: const Text('すべて消去'),
+                    label: const Text('記憶を消去'),
                   ),
               ],
             ),
@@ -347,14 +543,162 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                     onPressed: () => unawaited(ctrl.deleteMemoryById(mem.id)),
                   ),
                 ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton.icon(
+                  key: const Key('factory_reset_memories_btn'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  onPressed: () => unawaited(_confirmFactoryReset(ctrl)),
+                  icon: const Icon(Icons.delete_forever_outlined),
+                  label: const Text(
+                    '全データ初期化（記憶・特技・日記・顔登録を全消去）',
+                  ),
+                ),
+              ],
+            ),
+            const Divider(),
+            Text(
+              'コンパニオン＆AI表現設定',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            SwitchListTile(
+              key: const Key('autonomous_life_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('自律ライフモード（生きた振る舞い）'),
+              subtitle: const Text(
+                '人を見つけた挨拶・きょろきょろ・居眠り・遊びの提案を自発的に行います',
+              ),
+              value: s.autonomousLifeEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(autonomousLifeEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('proactive_video_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Proactive Video（視覚の自発声かけ）'),
+              subtitle: const Text(
+                '変化があったときだけ映像を送り、笑顔や手振りに自然に反応します',
+              ),
+              value: s.proactiveVideoEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(proactiveVideoEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('sound_effects_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('非言語チャープ効果音'),
+              subtitle: const Text(
+                'なでなで・発見・ジェスチャー時に可愛い感情サウンドを鳴らします',
+              ),
+              value: s.soundEffectsEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(soundEffectsEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('telemetry_hud_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('センサーHUD常時表示'),
+              subtitle: const Text(
+                'OFFにすると待機中の距離ピルを隠して顔を大きく見せます（危険時は自動表示）',
+              ),
+              value: s.showTelemetryHud,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(showTelemetryHud: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('ambient_sound_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('環境音リアクション（拍手・くしゃみ・音楽等）'),
+              subtitle: const Text(
+                'オンデバイス SoundAnalysis で拍手や笑い声などに反応します',
+              ),
+              value: s.ambientSoundEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(ambientSoundEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('night_mode_auto_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('暗所ナイトモード自動切替'),
+              subtitle: const Text(
+                'お部屋が暗くなると自動で優しいナイトライト表示と小声トーンに切り替えます',
+              ),
+              value: s.nightModeAutoEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(nightModeAutoEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('reflection_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('熟考脳の思い出日記（Gemini 4 Hydrogen）'),
+              subtitle: const Text(
+                '会話や遊びを振り返って記憶の整理と今日の思い出日記を作成します',
+              ),
+              value: s.reflectionEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(reflectionEnabled: v)),
+              ),
+            ),
+            const Divider(),
+            Text(
+              '絆＆お気に入りスポット（Lv.${bond.level} / ${bond.rankTitle}）',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: bond.levelProgress),
+            const SizedBox(height: 6),
+            Text(
+              'XP: ${bond.xp}  ・  なでなで ${bond.petCount}回  ・  '
+              'あそび ${bond.playCount}回  ・  会話 ${bond.conversationCount}回',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (places.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  '覚えたスポットはまだありません。「ここをキッチンって覚えて」と話すか操作パネルから登録できます。',
+                ),
+              )
+            else
+              for (final place in places)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.place_outlined),
+                  title: Text(place.name),
+                  subtitle: Text(
+                    '(${place.x.toStringAsFixed(2)}m, '
+                    '${place.z.toStringAsFixed(2)}m)'
+                    '${place.note.isEmpty ? '' : ' ・ ${place.note}'}',
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'このスポットを削除',
+                    icon: const Icon(Icons.close),
+                    onPressed: () =>
+                        unawaited(ctrl.deleteSavedPlaceById(place.id)),
+                  ),
+                ),
             const Divider(),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'BLE デバイス接続（チャレンジ認証）',
-                  style: Theme.of(context).textTheme.titleMedium,
+                Expanded(
+                  child: Text(
+                    'BLE デバイス接続（チャレンジ認証）',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
+                const SizedBox(width: 8),
                 FilledButton.icon(
                   onPressed:
                       (s.demoMode ||
@@ -434,6 +778,344 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 );
               },
             ),
+            const Divider(),
+            Text(
+              '家族の顔登録（オンデバイス識別）',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '・オンデバイス Vision の特徴量のみを端末内へ保存します（クラウド送信なし・iCloud バックアップ除外）。\n'
+              '・あくまで呼びかけ等のパーソナライズ用途であり、セキュリティ認証機能ではありません。\n'
+              '・本名ではなくニックネーム（「パパ」「ママ」など）での登録を推奨します。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('enroll_face_name_field'),
+                    controller: _enrollFaceNameCtrl,
+                    maxLength: 24,
+                    buildCounter:
+                        (
+                          _, {
+                          required currentLength,
+                          required isFocused,
+                          maxLength,
+                        }) => null,
+                    decoration: const InputDecoration(
+                      labelText: '登録する名前',
+                      hintText: '例: パパ、ママ',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  key: const Key('enroll_face_btn'),
+                  onPressed: _enrollingFace
+                      ? null
+                      : () => unawaited(_enrollFace(ctrl)),
+                  icon: _enrollingFace
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.face_retouching_natural),
+                  label: const Text('今の顔を登録'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (enrolledFaces.isEmpty)
+              Text(
+                '登録済みの顔はまだありません。前面カメラに顔が映る状態で名前を入力して登録できます。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final name in enrolledFaces)
+                    InputChip(
+                      avatar: const Icon(Icons.person, size: 16),
+                      label: Text(name),
+                      onDeleted: () => unawaited(ctrl.deleteEnrolledFace(name)),
+                    ),
+                ],
+              ),
+            const Divider(),
+            Text(
+              '覚えた特技（${learnedSkills.length}件）',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (learnedSkills.isEmpty)
+              Text(
+                'まだ覚えた特技はありません。会話で新しい動きを教えてあげるとここに並びます。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final skill in learnedSkills)
+                    InputChip(
+                      avatar: Text(skill.plan.thoughtEmoji),
+                      label: Text(skill.name),
+                      tooltip: skill.description.isEmpty
+                          ? 'タップして実演'
+                          : skill.description,
+                      onPressed: () => unawaited(
+                        ctrl.performLearnedSkill(skill.name).then((ok) {
+                          if (!context.mounted) {
+                            return;
+                          }
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? '特技「${skill.name}」を実演します'
+                                    : '「${skill.name}」を実行できませんでした',
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                      onDeleted: () =>
+                          unawaited(ctrl.deleteLearnedSkillById(skill.id)),
+                    ),
+                ],
+              ),
+            const Divider(),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    '思い出日記（${diaryEntries.length}件）',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: s.reflectionEnabled
+                      ? '今日の思い出を振り返って日記を作成します'
+                      : '設定で「熟考脳の思い出日記」がオフのため無効です',
+                  child: FilledButton.tonalIcon(
+                    key: const Key('generate_diary_btn'),
+                    onPressed: (!s.reflectionEnabled || isReflecting)
+                        ? null
+                        : () => unawaited(ctrl.runBackgroundReflection()),
+                    icon: isReflecting
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.menu_book),
+                    label: Text(
+                      isReflecting
+                          ? '執筆中...'
+                          : (s.reflectionEnabled ? '今すぐ日記を書く' : '日記機能オフ'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (!s.reflectionEnabled) ...[
+              const SizedBox(height: 4),
+              Text(
+                '※「熟考脳の思い出日記」スイッチを ON にすると作成できます。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 6),
+            if (diaryEntries.isEmpty)
+              Text(
+                'まだ日記はありません。「今すぐ日記を書く」で今日の思い出を振り返ります。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              for (final entry in diaryEntries.reversed)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Text(
+                    entry.dateKey,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  title: Text(entry.title),
+                  subtitle: Text(
+                    entry.summary,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            const Divider(),
+            Text(
+              '永続空間マップ（ARWorldMap）& 自己進化・GitHub 自動起票',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(
+                  spatial.hasSavedWorldMap ? Icons.map : Icons.map_outlined,
+                  size: 18,
+                  color: spatial.hasSavedWorldMap ? Colors.green : Colors.grey,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    spatial.hasSavedWorldMap
+                        ? (spatial.relocalizedFromSavedMap
+                              ? 'お部屋マップ: 保存済み（再ローカライズ済）'
+                              : 'お部屋マップ: 保存済み')
+                        : 'お部屋マップ: 未保存',
+                  ),
+                ),
+                if (spatial.hasSavedWorldMap)
+                  TextButton.icon(
+                    onPressed: () => unawaited(ctrl.clearSavedWorldMap()),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('マップを削除'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _buildSecretField(
+              fieldKey: const Key('github_token_field'),
+              controller: _githubTokenCtrl,
+              labelText: 'GitHub PAT（Issues: Read and write）',
+              visible: _showGithubToken,
+              onToggleVisibility: () =>
+                  setState(() => _showGithubToken = !_showGithubToken),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('github_repo_field'),
+              controller: _githubRepoCtrl,
+              onChanged: (_) {
+                if (_githubRepoError != null) {
+                  setState(() => _githubRepoError = null);
+                }
+              },
+              decoration: InputDecoration(
+                labelText: 'GitHub リポジトリ（owner/repo）',
+                hintText: 'mono0926/electronics',
+                errorText: _githubRepoError,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('auto_file_gap_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('未対応アクションを自動起票'),
+              subtitle: const Text(
+                'できなかった要望を記録し、認証設定済みなら GitHub Issue へ自動起票します',
+              ),
+              value: s.autoFileCapabilityGap,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(autoFileCapabilityGap: v)),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '※ ON にすると公開リポジトリへ自動起票されます（10分あたり最大2件）。家族名・トークンは自動伏せ字化されます。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('github_test_btn'),
+                  onPressed: _testingGitHub
+                      ? null
+                      : () => unawaited(_testGitHub(ctrl)),
+                  icon: _testingGitHub
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.verified_outlined),
+                  label: const Text('接続テスト'),
+                ),
+                if (_githubTestMessage != null) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _githubTestMessage!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _githubTestOk == true
+                            ? Colors.green
+                            : Colors.redAccent,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (capabilityGaps.isEmpty)
+              Text(
+                '未対応アクションの進化メモはまだありません。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              for (final gap in capabilityGaps.reversed)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: gap.isFiled
+                      ? Chip(
+                          label: Text('#${gap.issueNumber ?? 0}'),
+                          visualDensity: VisualDensity.compact,
+                        )
+                      : const Icon(Icons.pending_actions_outlined),
+                  title: Text(gap.title),
+                  subtitle: gap.userRequest.isEmpty
+                      ? null
+                      : Text(
+                          gap.userRequest,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!gap.isFiled)
+                        TextButton(
+                          onPressed: _filingGapIds.contains(gap.id)
+                              ? null
+                              : () => unawaited(
+                                  _fileCapabilityGap(ctrl, gap.id),
+                                ),
+                          child: Text(
+                            _filingGapIds.contains(gap.id) ? '起票中...' : '起票',
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: '削除',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () =>
+                            unawaited(ctrl.deleteCapabilityGapById(gap.id)),
+                      ),
+                    ],
+                  ),
+                ),
           ],
         ),
       ),

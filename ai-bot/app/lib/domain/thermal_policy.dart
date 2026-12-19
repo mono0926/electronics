@@ -18,6 +18,7 @@ class const ThermalAdaptationProfile({
   required final double liveJpegQuality,
   required final bool forceSingleCamera,
   required final bool pauseSpatialExploration,
+  required final bool pauseAmbientSound,
   required final bool showThermalPill,
 }) {
   double get visionMinIntervalSec => 1.0 / visionFps;
@@ -48,6 +49,7 @@ class const ThermalPolicy._() {
           liveJpegQuality: 0.70,
           forceSingleCamera: false,
           pauseSpatialExploration: false,
+          pauseAmbientSound: false,
           showThermalPill: false,
         ),
         DeviceThermalLevel.fair => const ThermalAdaptationProfile(
@@ -61,6 +63,7 @@ class const ThermalPolicy._() {
           liveJpegQuality: 0.65,
           forceSingleCamera: false,
           pauseSpatialExploration: false,
+          pauseAmbientSound: false,
           showThermalPill: false,
         ),
         DeviceThermalLevel.serious => const ThermalAdaptationProfile(
@@ -74,6 +77,7 @@ class const ThermalPolicy._() {
           liveJpegQuality: 0.55,
           forceSingleCamera: false,
           pauseSpatialExploration: false,
+          pauseAmbientSound: true,
           showThermalPill: true,
         ),
         DeviceThermalLevel.critical => const ThermalAdaptationProfile(
@@ -87,6 +91,7 @@ class const ThermalPolicy._() {
           liveJpegQuality: 0.45,
           forceSingleCamera: true,
           pauseSpatialExploration: true,
+          pauseAmbientSound: true,
           showThermalPill: true,
         ),
       };

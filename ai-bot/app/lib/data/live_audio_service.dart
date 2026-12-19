@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/domain/custom_behavior.dart';
 import 'package:flutter/services.dart';
 
 /// iOS ネイティブ (`LiveAudioPlugin.swift`) と連携し、
@@ -72,6 +73,49 @@ class LiveAudioService() {
   Future<void> clearPlayback() async {
     try {
       await _methodChannel.invokeMethod<void>('clearPlayback');
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
+
+  Future<void> playSoundEffect({
+    required String effect,
+    required String persona,
+  }) async {
+    try {
+      await _methodChannel.invokeMethod<void>('playSoundEffect', {
+        'effect': effect,
+        'persona': persona,
+      });
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
+
+  Future<void> playCustomMelody({
+    required List<CustomToneNote> notes,
+    required String persona,
+  }) async {
+    if (notes.isEmpty) {
+      return;
+    }
+    try {
+      await _methodChannel.invokeMethod<void>('playCustomMelody', {
+        'notes': [
+          for (final n in notes)
+            {
+              'startHz': n.startHz,
+              'endHz': n.endHz,
+              'durationSec': n.durationMs / 1000.0,
+              'gain': n.gain,
+            },
+        ],
+        'persona': persona,
+      });
     } on MissingPluginException {
       // noop
     } on PlatformException {

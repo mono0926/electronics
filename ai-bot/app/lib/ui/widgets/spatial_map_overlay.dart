@@ -9,6 +9,7 @@ class const SpatialMapOverlay({
   required final void Function(double xM, double zM) onNavigateToPoint,
   required final VoidCallback onReturnHome,
   required final VoidCallback onClose,
+  final VoidCallback? onSaveWorldMap,
   super.key,
 }) extends StatelessWidget {
   static const double _mapSize = 152;
@@ -57,6 +58,28 @@ class const SpatialMapOverlay({
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (onSaveWorldMap != null && !spatial.isDemoSimulated) ...[
+                GestureDetector(
+                  key: const Key('spatial_save_map_btn'),
+                  onTap: onSaveWorldMap,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.indigo.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.save_alt,
+                      size: 12,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
               GestureDetector(
                 key: const Key('spatial_return_home_btn'),
                 onTap: onReturnHome,
@@ -109,8 +132,74 @@ class const SpatialMapOverlay({
             textAlign: TextAlign.center,
             overflow: TextOverflow.ellipsis,
           ),
+          if (spatial.relocalizedFromSavedMap ||
+              spatial.semanticLandmarks.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              spatial.relocalizedFromSavedMap
+                  ? '再ローカライズ済'
+                  : '家具${spatial.semanticLandmarks.length}: '
+                        '${spatial.semanticLandmarks.map(
+                          (l) => l.type.labelJa,
+                        ).toSet().join('・')}',
+              style: TextStyle(
+                color: spatial.relocalizedFromSavedMap
+                    ? const Color(0xFF10B981)
+                    : Colors.amber.shade200,
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+              ),
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+          if (spatial.grid?.semanticCells != null) ...[
+            const SizedBox(height: 3),
+            const _SemanticLegendRow(),
+          ],
         ],
       ),
+    );
+  }
+}
+
+class const _SemanticLegendRow() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return const Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 6,
+      runSpacing: 2,
+      children: [
+        _LegendDot(color: Color(0xFFF59E0B), label: '机'),
+        _LegendDot(color: Color(0xFFA855F7), label: '席'),
+        _LegendDot(color: Color(0xFF10B981), label: '扉'),
+        _LegendDot(color: Color(0xFFE05247), label: '壁'),
+      ],
+    );
+  }
+}
+
+class const _LegendDot({
+  required final Color color,
+  required final String label,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 2),
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white60, fontSize: 9),
+        ),
+      ],
     );
   }
 }
@@ -123,9 +212,11 @@ class const SpatialMapCanvas({
   final Key? canvasKey,
   super.key,
 }) extends StatelessWidget {
+  static final OccupancyGrid _emptyGrid = OccupancyGrid.empty();
+
   @override
   Widget build(BuildContext context) {
-    final grid = spatial.grid ?? OccupancyGrid.empty();
+    final grid = spatial.grid ?? _emptyGrid;
     return GestureDetector(
       key: canvasKey,
       onTapDown: (details) {
@@ -140,21 +231,29 @@ class const SpatialMapCanvas({
       child: SizedBox(
         width: size,
         height: size,
-        child: CustomPaint(
-          painter: _SpatialGridPainter(
-            grid: grid,
-            spatial: spatial,
-          ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _StaticOccupancyGridPainter(grid: grid),
+              ),
+            ),
+            CustomPaint(
+              painter: _DynamicSpatialOverlayPainter(
+                grid: grid,
+                spatial: spatial,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class const _SpatialGridPainter({
-  required final OccupancyGrid grid,
-  required final SpatialNavigationState spatial,
-}) extends CustomPainter {
+class const _StaticOccupancyGridPainter({required final OccupancyGrid grid})
+    extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final bgPaint = Paint()..color = const Color(0xFF121722);
@@ -164,25 +263,54 @@ class const _SpatialGridPainter({
     final cellH = size.height / grid.height;
     final freePaint = Paint()..color = const Color(0xFF214A56);
     final occPaint = Paint()..color = const Color(0xFFE05247);
+    final tablePaint = Paint()..color = const Color(0xFFF59E0B);
+    final seatPaint = Paint()..color = const Color(0xFFA855F7);
+    final doorPaint = Paint()..color = const Color(0xFF10B981);
+    final hasSemantics = grid.semanticCells != null;
 
     for (var gz = 0; gz < grid.height; gz++) {
       for (var gx = 0; gx < grid.width; gx++) {
         final v = grid.cellAt(gx, gz);
-        if (v == OccupancyGrid.cellUnknown) {
+        final sem = hasSemantics
+            ? grid.semanticAt(gx, gz)
+            : SemanticCellType.none;
+        if (v == OccupancyGrid.cellUnknown && sem == SemanticCellType.none) {
           continue;
         }
+        final paint = switch (sem) {
+          SemanticCellType.floor => freePaint,
+          SemanticCellType.wall => occPaint,
+          SemanticCellType.table => tablePaint,
+          SemanticCellType.seat => seatPaint,
+          SemanticCellType.door => doorPaint,
+          SemanticCellType.other => occPaint,
+          SemanticCellType.none =>
+            v == OccupancyGrid.cellOccupied ? occPaint : freePaint,
+        };
         final rect = Rect.fromLTWH(
           gx * cellW,
           gz * cellH,
           cellW + 0.3,
           cellH + 0.3,
         );
-        canvas.drawRect(
-          rect,
-          v == OccupancyGrid.cellOccupied ? occPaint : freePaint,
-        );
+        canvas.drawRect(rect, paint);
       }
     }
+  }
+
+  @override
+  bool shouldRepaint(_StaticOccupancyGridPainter oldDelegate) =>
+      oldDelegate.grid != grid;
+}
+
+class const _DynamicSpatialOverlayPainter({
+  required final OccupancyGrid grid,
+  required final SpatialNavigationState spatial,
+}) extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cellW = size.width / grid.width;
+    final cellH = size.height / grid.height;
 
     Offset worldToPx(double x, double z) {
       final gx = (x - grid.originX) / grid.cellSizeM;
@@ -270,6 +398,10 @@ class const _SpatialGridPainter({
   }
 
   @override
-  bool shouldRepaint(_SpatialGridPainter oldDelegate) =>
-      oldDelegate.grid != grid || oldDelegate.spatial != spatial;
+  bool shouldRepaint(_DynamicSpatialOverlayPainter oldDelegate) =>
+      oldDelegate.grid != grid ||
+      oldDelegate.spatial.pose != spatial.pose ||
+      oldDelegate.spatial.plannedPath != spatial.plannedPath ||
+      oldDelegate.spatial.candidateWaypoints != spatial.candidateWaypoints ||
+      oldDelegate.spatial.activeGoal != spatial.activeGoal;
 }

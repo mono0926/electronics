@@ -10,6 +10,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
 {
   private let sessionQueue = DispatchQueue(label: "ai_bot.camera.session")
   private let visionQueue = DispatchQueue(label: "ai_bot.camera.vision")
+  private let faceIdQueue = DispatchQueue(label: "ai_bot.camera.face_id", qos: .utility)
   private let depthQueue = DispatchQueue(label: "ai_bot.camera.depth")
   private let telephotoQueue = DispatchQueue(label: "ai_bot.camera.telephoto")
   private let encodeQueue = DispatchQueue(label: "ai_bot.camera.encode", qos: .userInitiated)
@@ -110,8 +111,41 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   }
 
   private var lastVisionTimestamp: CFAbsoluteTime = 0
+  private var lastHandPoseTimestamp: CFAbsoluteTime = 0
+  private let handPoseMinIntervalSec: CFAbsoluteTime = 0.20
+  private var lastBodyPoseTimestamp: CFAbsoluteTime = 0
+  private let bodyPoseMinIntervalSec: CFAbsoluteTime = 0.26
+  private var lastFaceIdTimestamp: CFAbsoluteTime = 0
+  private var faceIdBusy = false
+  private var faceIdEpoch: UInt64 = 0
+  private var lastRecognizedPersonName: String = ""
+  private var lastRecognizedPersonConfidence: Double = 0.0
+  private var lastBrightnessTimestamp: CFAbsoluteTime = 0
+  private var latestAmbientBrightness: Double = 0.5
+  private var lastFrameHadPersonOrFace = false
+  private var lastHandGesture: String = "none"
+  private var lastHandCx: Double = 0.5
+  private var lastHandCy: Double = 0.5
+  private var lastHandConfidence: Double = 0.0
+  private var lastHandEvalTs: CFAbsoluteTime = 0
+  private var lastBodyPose: String = "none"
+  private var lastBodyPoseTs: CFAbsoluteTime = 0
+  private var wristXHistory: [(ts: CFAbsoluteTime, x: Double)] = []
   private var lastFrontSnapshotTs: CFAbsoluteTime = 0
   private var lastRearSnapshotTs: CFAbsoluteTime = 0
+  private var _lastCaptureRequestTs: CFAbsoluteTime = 0
+  private var lastCaptureRequestTs: CFAbsoluteTime {
+    get {
+      stateLock.lock()
+      defer { stateLock.unlock() }
+      return _lastCaptureRequestTs
+    }
+    set {
+      stateLock.lock()
+      _lastCaptureRequestTs = newValue
+      stateLock.unlock()
+    }
+  }
   private let snapshotMinIntervalSec: CFAbsoluteTime = 0.18
   private var visionBusy = false
   private var sessionShouldRun = false
@@ -139,6 +173,20 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         req.upperBodyOnly = false
       }
       return req
+    }
+    return nil
+  }()
+  private lazy var reusableHandPoseRequest: AnyObject? = {
+    if #available(iOS 14.0, *) {
+      let req = VNDetectHumanHandPoseRequest()
+      req.maximumHandCount = 1
+      return req
+    }
+    return nil
+  }()
+  private lazy var reusableBodyPoseRequest: AnyObject? = {
+    if #available(iOS 14.0, *) {
+      return VNDetectHumanBodyPoseRequest()
     }
     return nil
   }()
@@ -208,6 +256,22 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     }
   }
 
+  private func clearRecognizedPerson(bumpEpoch: Bool = false) {
+    stateLock.lock()
+    lastRecognizedPersonName = ""
+    lastRecognizedPersonConfidence = 0.0
+    if bumpEpoch {
+      faceIdEpoch &+= 1
+    }
+    stateLock.unlock()
+  }
+
+  private func snapshotRecognizedPerson() -> (name: String, confidence: Double) {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return (lastRecognizedPersonName, lastRecognizedPersonConfidence)
+  }
+
   private func snapshotDepthState() -> (
     minMm: Int,
     leftMm: Int,
@@ -233,6 +297,14 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     personHeight: Double = 0.0,
     smileScore: Double = 0.0,
     isLookingAtRobot: Bool = false,
+    handGesture: String = "none",
+    handCx: Double = 0.5,
+    handCy: Double = 0.5,
+    handConfidence: Double = 0.0,
+    bodyPose: String = "none",
+    ambientBrightness: Double = 0.5,
+    recognizedPersonName: String = "",
+    recognizedPersonConfidence: Double = 0.0,
     sourceIsFront: Bool = true,
     interrupted: Bool? = nil
   ) -> [String: Any] {
@@ -258,6 +330,14 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       "frontDepthMm": depth.frontMm,
       "smileScore": smileScore,
       "isLookingAtRobot": isLookingAtRobot,
+      "handGesture": handGesture,
+      "handCx": handCx,
+      "handCy": handCy,
+      "handConfidence": handConfidence,
+      "bodyPose": bodyPose,
+      "ambientBrightness": ambientBrightness,
+      "recognizedPersonName": recognizedPersonName,
+      "recognizedPersonConfidence": recognizedPersonConfidence,
       "activeCamera": preferredCamera,
       "sourceIsFront": sourceIsFront,
     ]
@@ -345,6 +425,32 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       let maxWidth = args?["maxWidth"] as? Int ?? 640
       let quality = args?["quality"] as? Double ?? 0.65
       captureJpeg(mode: mode, maxWidth: maxWidth, quality: quality, result: result)
+    case "enrollFace":
+      let args = call.arguments as? [String: Any]
+      let rawName = args?["name"] as? String ?? ""
+      enrollCurrentFace(name: rawName, result: result)
+    case "listEnrolledFaces":
+      FaceIdentityStore.shared.enrolledNames { names in
+        DispatchQueue.main.async {
+          result(names)
+        }
+      }
+    case "deleteEnrolledFace":
+      let args = call.arguments as? [String: Any]
+      let name = (args?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      clearRecognizedPerson(bumpEpoch: true)
+      FaceIdentityStore.shared.deletePerson(name: name) { remaining in
+        DispatchQueue.main.async {
+          result(remaining)
+        }
+      }
+    case "clearEnrolledFaces":
+      clearRecognizedPerson(bumpEpoch: true)
+      FaceIdentityStore.shared.clearAll {
+        DispatchQueue.main.async {
+          result(nil)
+        }
+      }
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -536,6 +642,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     isDualActive = false
     isLiDARActive = false
     isFrontTrueDepthActive = false
+    clearRecognizedPerson(bumpEpoch: true)
     frameLock.lock()
     latestFrontImage = nil
     latestRearImage = nil
@@ -918,37 +1025,61 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
 
       let currentFront = frontOutput
       let isFront = (output === currentFront)
-      let now = CFAbsoluteTimeGetCurrent()
       let shouldRunVision = isFront || (!isDualActive && currentFront == nil)
+      let now = CFAbsoluteTimeGetCurrent()
+      if shouldRunVision && (now - lastBrightnessTimestamp) >= 1.0 {
+        lastBrightnessTimestamp = now
+        latestAmbientBrightness = Self.computeAverageBrightness(from: pixelBuffer)
+      }
+      let currentVisionInterval = visionMinIntervalSec
+      let lastCaptureTs = lastCaptureRequestTs
       let visionDue =
-        shouldRunVision && !visionBusy && (now - lastVisionTimestamp) >= visionMinIntervalSec
+        shouldRunVision && !visionBusy && (now - lastVisionTimestamp) >= currentVisionInterval
+      let effectiveSnapshotInterval: CFAbsoluteTime
+      if isFront {
+        effectiveSnapshotInterval = max(snapshotMinIntervalSec, currentVisionInterval)
+      } else if isDualActive && (now - lastCaptureTs) > 3.0 {
+        effectiveSnapshotInterval = max(1.0, currentVisionInterval)
+      } else {
+        effectiveSnapshotInterval = max(snapshotMinIntervalSec, currentVisionInterval)
+      }
       let snapshotDue = isFront
-        ? (now - lastFrontSnapshotTs) >= snapshotMinIntervalSec
-        : (now - lastRearSnapshotTs) >= snapshotMinIntervalSec
+        ? (now - lastFrontSnapshotTs) >= effectiveSnapshotInterval
+        : (now - lastRearSnapshotTs) >= effectiveSnapshotInterval
 
-      // Vision 実行・スナップショット更新のどちらも不要なフレームは CGImage 変換をスキップし発熱を削減
+      // Vision 実行・スナップショット更新のどちらも不要なフレームは処理をスキップし発熱を削減
       guard visionDue || snapshotDue else { return }
 
-      let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-      guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
-
-      if isFront {
-        lastFrontSnapshotTs = now
-      } else {
-        lastRearSnapshotTs = now
+      var cachedCGImage: CGImage?
+      if snapshotDue {
+        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        if let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) {
+          cachedCGImage = cgImage
+          if isFront {
+            lastFrontSnapshotTs = now
+          } else {
+            lastRearSnapshotTs = now
+          }
+          frameLock.lock()
+          if isFront {
+            latestFrontImage = cgImage
+          } else {
+            latestRearImage = cgImage
+          }
+          frameLock.unlock()
+        }
       }
-      frameLock.lock()
-      if isFront {
-        latestFrontImage = cgImage
-      } else {
-        latestRearImage = cgImage
-      }
-      frameLock.unlock()
 
       if visionDue {
         lastVisionTimestamp = now
         visionBusy = true
-        runVisionDetection(on: cgImage, isFront: isFront)
+        runVisionDetection(
+          on: pixelBuffer,
+          existingCGImage: cachedCGImage,
+          isFront: isFront,
+          visionInterval: currentVisionInterval,
+          now: now
+        )
       }
     }
   }
@@ -1073,7 +1204,13 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     depthLock.unlock()
   }
 
-  private func runVisionDetection(on cgImage: CGImage, isFront: Bool) {
+  private func runVisionDetection(
+    on pixelBuffer: CVPixelBuffer,
+    existingCGImage: CGImage?,
+    isFront: Bool,
+    visionInterval: Double,
+    now: CFAbsoluteTime
+  ) {
     defer { visionBusy = false }
     let faceRequest = reusableFaceRequest
     var requests: [VNRequest] = [faceRequest]
@@ -1082,7 +1219,32 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       requests.append(hReq)
     }
 
-    let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+    let handPoseMinGap = max(handPoseMinIntervalSec, visionInterval)
+    let allowPose = isFront && visionInterval < 0.20 && lastFrameHadPersonOrFace
+    var activeHandRequest: VNRequest?
+    if #available(iOS 14.0, *),
+      allowPose,
+      (now - lastHandPoseTimestamp) >= handPoseMinGap,
+      let handReq = reusableHandPoseRequest as? VNDetectHumanHandPoseRequest
+    {
+      lastHandPoseTimestamp = now
+      requests.append(handReq)
+      activeHandRequest = handReq
+    }
+
+    let bodyPoseMinGap = max(bodyPoseMinIntervalSec, visionInterval)
+    var activeBodyRequest: VNRequest?
+    if #available(iOS 14.0, *),
+      allowPose,
+      (now - lastBodyPoseTimestamp) >= bodyPoseMinGap,
+      let bodyReq = reusableBodyPoseRequest as? VNDetectHumanBodyPoseRequest
+    {
+      lastBodyPoseTimestamp = now
+      requests.append(bodyReq)
+      activeBodyRequest = bodyReq
+    }
+
+    let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
     do {
       try handler.perform(requests)
       let faces = faceRequest.results ?? []
@@ -1123,6 +1285,118 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         }
       }
 
+      let hasPersonOrFace = (largestFace != nil) || personDetected
+      lastFrameHadPersonOrFace = hasPersonOrFace
+
+      if !isFront || !hasPersonOrFace || visionInterval >= 0.20 {
+        lastHandGesture = "none"
+        lastHandCx = 0.5
+        lastHandCy = 0.5
+        lastHandConfidence = 0.0
+        lastHandEvalTs = 0
+        lastBodyPose = "none"
+        lastBodyPoseTs = 0
+        if !isFront || !hasPersonOrFace {
+          wristXHistory.removeAll()
+        }
+      } else {
+        if #available(iOS 14.0, *),
+          let handReq = activeHandRequest as? VNDetectHumanHandPoseRequest
+        {
+          lastHandEvalTs = now
+          if let obs = handReq.results?.first {
+            let classified = classifyHandPose(obs, now: now)
+            lastHandGesture = classified.gesture
+            lastHandCx = classified.cx
+            lastHandCy = classified.cy
+            lastHandConfidence = classified.confidence
+          } else {
+            wristXHistory.removeAll(where: { (now - $0.ts) > 1.2 })
+            lastHandGesture = "none"
+            lastHandCx = 0.5
+            lastHandCy = 0.5
+            lastHandConfidence = 0.0
+          }
+        } else if (now - lastHandEvalTs) > handPoseMinIntervalSec * 1.6 {
+          lastHandGesture = "none"
+          lastHandCx = 0.5
+          lastHandCy = 0.5
+          lastHandConfidence = 0.0
+        }
+
+        if #available(iOS 14.0, *),
+          let bodyReq = activeBodyRequest as? VNDetectHumanBodyPoseRequest
+        {
+          lastBodyPoseTs = now
+          if let bodyObs = bodyReq.results?.first {
+            lastBodyPose = Self.classifyBodyPose(bodyObs)
+          } else {
+            lastBodyPose = "none"
+          }
+        } else if (now - lastBodyPoseTs) > bodyPoseMinIntervalSec * 1.6 {
+          lastBodyPose = "none"
+        }
+      }
+
+      let handGesture = lastHandGesture
+      let handCx = lastHandCx
+      let handCy = lastHandCy
+      let handConfidence = lastHandConfidence
+      let bodyPose = lastBodyPose
+      let ambientBrightness = latestAmbientBrightness
+
+      let hasEnrolled = FaceIdentityStore.shared.hasEnrolledPeople
+      if !isFront || largestFace == nil || !hasEnrolled || (largestFace?.boundingBox.width ?? 0) < 0.12 || visionInterval >= 0.20 {
+        clearRecognizedPerson(bumpEpoch: true)
+      } else if let face = largestFace {
+        let currentRecognized = snapshotRecognizedPerson()
+        let faceIdMinGap: CFAbsoluteTime = currentRecognized.name.isEmpty ? 1.2 : 3.5
+        if (now - lastFaceIdTimestamp) >= faceIdMinGap {
+          stateLock.lock()
+          let canDispatch = !faceIdBusy
+          let expectedEpoch = faceIdEpoch
+          if canDispatch {
+            faceIdBusy = true
+          }
+          stateLock.unlock()
+          if canDispatch {
+            let cgImageForFaceId: CGImage?
+            if let existing = existingCGImage {
+              cgImageForFaceId = existing
+            } else {
+              let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+              cgImageForFaceId = ciContext.createCGImage(ciImage, from: ciImage.extent)
+            }
+            if let cgImage = cgImageForFaceId {
+              lastFaceIdTimestamp = now
+              let faceBox = face.boundingBox
+              faceIdQueue.async { [weak self] in
+                let match = FaceIdentityStore.shared.identifyFace(in: cgImage, faceBox: faceBox)
+                guard let self else { return }
+                self.stateLock.lock()
+                if self.faceIdEpoch == expectedEpoch {
+                  if let match {
+                    self.lastRecognizedPersonName = match.name
+                    self.lastRecognizedPersonConfidence = match.confidence
+                  } else {
+                    self.lastRecognizedPersonName = ""
+                    self.lastRecognizedPersonConfidence = 0.0
+                  }
+                }
+                self.faceIdBusy = false
+                self.stateLock.unlock()
+              }
+            } else {
+              stateLock.lock()
+              faceIdBusy = false
+              stateLock.unlock()
+            }
+          }
+        }
+      }
+
+      let recognized = snapshotRecognizedPerson()
+
       // Vision は左下原点 (0..1) -> UI向けに Y 反転 (0=上, 1=下)
       let payload = buildVisionPayload(
         detected: largestFace != nil,
@@ -1137,12 +1411,120 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         personHeight: personHeight,
         smileScore: smileScore,
         isLookingAtRobot: isLookingAtRobot,
+        handGesture: handGesture,
+        handCx: handCx,
+        handCy: handCy,
+        handConfidence: handConfidence,
+        bodyPose: bodyPose,
+        ambientBrightness: ambientBrightness,
+        recognizedPersonName: recognized.name,
+        recognizedPersonConfidence: recognized.confidence,
         sourceIsFront: isFront
       )
       eventSink.sendOnMain(payload)
     } catch {
       // 1フレーム失敗時はスキップ
     }
+  }
+
+  @available(iOS 14.0, *)
+  private func classifyHandPose(
+    _ observation: VNHumanHandPoseObservation,
+    now: CFAbsoluteTime
+  ) -> (gesture: String, cx: Double, cy: Double, confidence: Double) {
+    guard let points = try? observation.recognizedPoints(.all),
+      let wrist = points[.wrist], wrist.confidence >= 0.30
+    else {
+      wristXHistory.removeAll(where: { (now - $0.ts) > 1.2 })
+      return ("none", 0.5, 0.5, 0.0)
+    }
+
+    func dist(_ a: VNRecognizedPoint, _ b: VNRecognizedPoint) -> Double {
+      let dx = a.location.x - b.location.x
+      let dy = a.location.y - b.location.y
+      return sqrt(dx * dx + dy * dy)
+    }
+
+    func isFingerExtended(
+      mcp: VNHumanHandPoseObservation.JointName,
+      pip: VNHumanHandPoseObservation.JointName,
+      tip: VNHumanHandPoseObservation.JointName
+    ) -> Bool? {
+      guard let pMcp = points[mcp], pMcp.confidence >= 0.25,
+        let pPip = points[pip], pPip.confidence >= 0.25,
+        let pTip = points[tip], pTip.confidence >= 0.25
+      else {
+        return nil
+      }
+      return dist(wrist, pTip) > dist(wrist, pPip) * 1.12
+        && dist(pMcp, pTip) > dist(pMcp, pPip) * 1.05
+    }
+
+    let indexExt = isFingerExtended(mcp: .indexMCP, pip: .indexPIP, tip: .indexTip)
+    let middleExt = isFingerExtended(mcp: .middleMCP, pip: .middlePIP, tip: .middleTip)
+    let ringExt = isFingerExtended(mcp: .ringMCP, pip: .ringPIP, tip: .ringTip)
+    let littleExt = isFingerExtended(mcp: .littleMCP, pip: .littlePIP, tip: .littleTip)
+
+    let thumbExt: Bool
+    if let pCmc = points[.thumbCMC], pCmc.confidence >= 0.25,
+      let pIp = points[.thumbIP], pIp.confidence >= 0.25,
+      let pTip = points[.thumbTip], pTip.confidence >= 0.25,
+      let pIndexMcp = points[.indexMCP], pIndexMcp.confidence >= 0.25
+    {
+      thumbExt = dist(pCmc, pTip) > dist(pCmc, pIp) * 1.15
+        && dist(wrist, pTip) > dist(wrist, pIndexMcp) * 0.85
+    } else {
+      thumbExt = false
+    }
+
+    let wristX = Double(wrist.location.x)
+    let wristY = Double(1.0 - wrist.location.y)
+    wristXHistory.append((ts: now, x: wristX))
+    wristXHistory.removeAll(where: { (now - $0.ts) > 1.2 })
+    if wristXHistory.count > 8 {
+      wristXHistory.removeFirst(wristXHistory.count - 8)
+    }
+
+    let states = [indexExt, middleExt, ringExt, littleExt].compactMap { $0 }
+    let extendedCount = states.filter { $0 }.count
+    let baseConfidence = Double(wrist.confidence)
+
+    // 手首の左右往復（バイバイ）の判定
+    if extendedCount >= 2 && wristXHistory.count >= 4 {
+      var minX = Double.greatestFiniteMagnitude
+      var maxX = -Double.greatestFiniteMagnitude
+      var directionChanges = 0
+      var lastSign = 0
+      for i in 0..<wristXHistory.count {
+        let vx = wristXHistory[i].x
+        minX = min(minX, vx)
+        maxX = max(maxX, vx)
+        if i > 0 {
+          let delta = vx - wristXHistory[i - 1].x
+          if abs(delta) >= 0.025 {
+            let sign = delta > 0 ? 1 : -1
+            if lastSign != 0 && sign != lastSign {
+              directionChanges += 1
+            }
+            lastSign = sign
+          }
+        }
+      }
+      if directionChanges >= 2 && (maxX - minX) >= 0.08 {
+        return ("wave", wristX, wristY, baseConfidence)
+      }
+    }
+
+    if extendedCount >= 4 || (extendedCount >= 3 && thumbExt) {
+      return ("open_palm", wristX, wristY, baseConfidence)
+    }
+    if indexExt == true && middleExt == true && ringExt == false && littleExt == false {
+      return ("peace", wristX, wristY, baseConfidence)
+    }
+    if states.count >= 3 && extendedCount == 0 && !thumbExt {
+      return ("fist", wristX, wristY, baseConfidence)
+    }
+    return ("none", wristX, wristY, 0.0)
   }
 
   private static func computeSmileScore(from face: VNFaceObservation?) -> Double {
@@ -1173,12 +1555,178 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     return min(1.0, widthScore * 0.65 + liftScore * 0.35)
   }
 
+  @available(iOS 14.0, *)
+  private static func classifyBodyPose(_ observation: VNHumanBodyPoseObservation) -> String {
+    guard let pts = try? observation.recognizedPoints(.all) else { return "none" }
+    let leftShoulder = pts[.leftShoulder]
+    let rightShoulder = pts[.rightShoulder]
+    let leftWrist = pts[.leftWrist]
+    let rightWrist = pts[.rightWrist]
+    let nose = pts[.nose]
+    let root = pts[.root]
+    let leftKnee = pts[.leftKnee]
+    let rightKnee = pts[.rightKnee]
+
+    let leftUp: Bool
+    if let lw = leftWrist, lw.confidence >= 0.35, let ls = leftShoulder, ls.confidence >= 0.35 {
+      leftUp = lw.location.y > ls.location.y + 0.10
+    } else {
+      leftUp = false
+    }
+    let rightUp: Bool
+    if let rw = rightWrist, rw.confidence >= 0.35, let rs = rightShoulder, rs.confidence >= 0.35 {
+      rightUp = rw.location.y > rs.location.y + 0.10
+    } else {
+      rightUp = false
+    }
+
+    if leftUp && rightUp {
+      return "arms_raised"
+    }
+    if leftUp {
+      return "left_hand_up"
+    }
+    if rightUp {
+      return "right_hand_up"
+    }
+
+    // しゃがみ判定: 腰(root)と膝の垂直距離が極端に縮んでいる、または頭が画面下部に寄っている
+    if let r = root, r.confidence >= 0.35 {
+      let kneeY = [leftKnee, rightKnee]
+        .compactMap { ($0?.confidence ?? 0) >= 0.30 ? $0?.location.y : nil }
+        .first
+      if let ky = kneeY, abs(r.location.y - ky) < 0.08 {
+        return "crouch"
+      }
+      if let n = nose, n.confidence >= 0.35, n.location.y < 0.36, r.location.y < 0.25 {
+        return "crouch"
+      }
+    }
+    return "none"
+  }
+
+  private static func computeAverageBrightness(from pixelBuffer: CVPixelBuffer) -> Double {
+    guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else {
+      return 0.5
+    }
+    CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+    guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+      return 0.5
+    }
+    let width = CVPixelBufferGetWidth(pixelBuffer)
+    let height = CVPixelBufferGetHeight(pixelBuffer)
+    let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+    guard width > 0, height > 0, bytesPerRow >= width * 4 else {
+      return 0.5
+    }
+
+    let ptr = baseAddress.assumingMemoryBound(to: UInt8.self)
+    let grid = 16
+    var lumaSum = 0.0
+    var count = 0
+    for gy in 0..<grid {
+      let y = min(height - 1, (gy * height + height / 2) / grid)
+      let rowOffset = y * bytesPerRow
+      for gx in 0..<grid {
+        let x = min(width - 1, (gx * width + width / 2) / grid)
+        let offset = rowOffset + x * 4
+        let b = Double(ptr[offset]) / 255.0
+        let g = Double(ptr[offset + 1]) / 255.0
+        let r = Double(ptr[offset + 2]) / 255.0
+        lumaSum += 0.299 * r + 0.587 * g + 0.114 * b
+        count += 1
+      }
+    }
+    guard count > 0 else { return 0.5 }
+    return max(0.0, min(1.0, lumaSum / Double(count)))
+  }
+
+  private func enrollCurrentFace(name rawName: String, result: @escaping FlutterResult) {
+    let name = FaceIdentityStore.sanitizePersonName(rawName)
+    guard !name.isEmpty else {
+      FaceIdentityStore.shared.enrolledNames { names in
+        DispatchQueue.main.async {
+          result([
+            "enrolled": false,
+            "sampleCount": 0,
+            "names": names,
+            "error": "invalid_name",
+          ])
+        }
+      }
+      return
+    }
+    encodeQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(["enrolled": false, "sampleCount": 0, "names": [], "error": "disposed"]) }
+        return
+      }
+      self.frameLock.lock()
+      let front = self.latestFrontImage
+      self.frameLock.unlock()
+
+      guard let cgImage = front else {
+        FaceIdentityStore.shared.enrolledNames { names in
+          DispatchQueue.main.async {
+            result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_camera_frame"])
+          }
+        }
+        return
+      }
+
+      let req = VNDetectFaceRectanglesRequest()
+      let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+      do {
+        try handler.perform([req])
+        guard let largest = (req.results ?? []).max(by: {
+          ($0.boundingBox.width * $0.boundingBox.height)
+            < ($1.boundingBox.width * $1.boundingBox.height)
+        }) else {
+          FaceIdentityStore.shared.enrolledNames { names in
+            DispatchQueue.main.async {
+              result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_face_detected"])
+            }
+          }
+          return
+        }
+
+        if let enrolled = FaceIdentityStore.shared.enroll(
+          name: name,
+          in: cgImage,
+          faceBox: largest.boundingBox
+        ) {
+          DispatchQueue.main.async {
+            result([
+              "enrolled": true,
+              "sampleCount": enrolled.sampleCount,
+              "names": enrolled.names,
+            ])
+          }
+        } else {
+          FaceIdentityStore.shared.enrolledNames { names in
+            DispatchQueue.main.async {
+              result(["enrolled": false, "sampleCount": 0, "names": names, "error": "feature_print_failed"])
+            }
+          }
+        }
+      } catch {
+        FaceIdentityStore.shared.enrolledNames { names in
+          DispatchQueue.main.async {
+            result(["enrolled": false, "sampleCount": 0, "names": names, "error": error.localizedDescription])
+          }
+        }
+      }
+    }
+  }
+
   private func captureJpeg(
     mode: String,
     maxWidth: Int,
     quality: Double,
     result: @escaping FlutterResult
   ) {
+    lastCaptureRequestTs = CFAbsoluteTimeGetCurrent()
     // リサイズ・合成・JPEG エンコードを専用バックグラウンドキューへ逃がしメインスレッド詰まりを解消
     encodeQueue.async { [weak self] in
       autoreleasepool {
@@ -1272,6 +1820,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   }
 
   private func captureDepthHeatmapJpeg(result: @escaping FlutterResult) {
+    lastCaptureRequestTs = CFAbsoluteTimeGetCurrent()
     depthLock.lock()
     let grid = latestDepthHeatmapGrid
     let fromFront = depthIsFromFront
@@ -1363,6 +1912,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     quality: Double,
     result: @escaping FlutterResult
   ) {
+    lastCaptureRequestTs = CFAbsoluteTimeGetCurrent()
     sessionQueue.async { [weak self] in
       autoreleasepool {
         guard let self = self else {

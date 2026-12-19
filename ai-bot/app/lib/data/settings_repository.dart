@@ -15,11 +15,58 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
   static const _keyDualCam = 'ai_bot_dual_cam';
   static const _keyDemoMode = 'ai_bot_demo_mode';
   static const _keyWakeWord = 'ai_bot_wake_word_enabled';
+  static const _keyAutonomousLife = 'ai_bot_autonomous_life_enabled';
+  static const _keyProactiveVideo = 'ai_bot_proactive_video_enabled';
+  static const _keySoundEffects = 'ai_bot_sound_effects_enabled';
+  static const _keyShowTelemetryHud = 'ai_bot_show_telemetry_hud';
+  static const _keyAmbientSound = 'ai_bot_ambient_sound_enabled';
+  static const _keyNightModeAuto = 'ai_bot_night_mode_auto_enabled';
+  static const _keyReflection = 'ai_bot_reflection_enabled';
+  static const _keyGitHubToken = 'ai_bot_github_token';
+  static const _keyGitHubRepo = 'ai_bot_github_repo';
+  static const _keyAutoFileGap = 'ai_bot_auto_file_capability_gap';
   static const _keyFaceStyle = 'ai_bot_face_style';
+
+  static const _allKeys = <String>[
+    _keyApiKey,
+    _keyToken,
+    _keyModel,
+    _keyBlePin,
+    _keyMaxSpeed,
+    _keyLeftTrim,
+    _keyRightTrim,
+    _keyDualCam,
+    _keyDemoMode,
+    _keyWakeWord,
+    _keyAutonomousLife,
+    _keyProactiveVideo,
+    _keySoundEffects,
+    _keyShowTelemetryHud,
+    _keyAmbientSound,
+    _keyNightModeAuto,
+    _keyReflection,
+    _keyGitHubToken,
+    _keyGitHubRepo,
+    _keyAutoFileGap,
+    _keyFaceStyle,
+  ];
+
+  bool _lastLoadFailed = false;
+  bool get lastLoadFailed => _lastLoadFailed;
 
   Future<RobotSettings> load() async {
     try {
-      final values = await _storage.readAll();
+      // readAll() による他 Keychain エントリ（MemoryRepository 等）の不要復号を避けるため
+      // 設定専用キーのみを並列取得する
+      final entries = await Future.wait([
+        for (final key in _allKeys)
+          _storage.read(key: key).then((v) => MapEntry(key, v)),
+      ]);
+      final values = <String, String>{
+        for (final e in entries)
+          if (e.value != null) e.key: e.value!,
+      };
+      _lastLoadFailed = false;
       final faceRaw = values[_keyFaceStyle];
       final rawModel = (values[_keyModel] ?? '').trim();
       final resolvedModel =
@@ -45,6 +92,18 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         dualCameraEnabled: values[_keyDualCam] != 'false',
         demoMode: values[_keyDemoMode] != 'false',
         wakeWordEnabled: values[_keyWakeWord] != 'false',
+        autonomousLifeEnabled: values[_keyAutonomousLife] != 'false',
+        proactiveVideoEnabled: values[_keyProactiveVideo] != 'false',
+        soundEffectsEnabled: values[_keySoundEffects] != 'false',
+        showTelemetryHud: values[_keyShowTelemetryHud] != 'false',
+        ambientSoundEnabled: values[_keyAmbientSound] != 'false',
+        nightModeAutoEnabled: values[_keyNightModeAuto] != 'false',
+        reflectionEnabled: values[_keyReflection] != 'false',
+        githubToken: values[_keyGitHubToken] ?? '',
+        githubRepo: (values[_keyGitHubRepo]?.trim().isNotEmpty ?? false)
+            ? values[_keyGitHubRepo]!.trim()
+            : 'mono0926/electronics',
+        autoFileCapabilityGap: values[_keyAutoFileGap] == 'true',
         faceStyle: switch (faceRaw) {
           'catIllust' => FaceStyle.catIllust,
           'oneesanRive' => FaceStyle.oneesanRive,
@@ -56,6 +115,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         },
       );
     } on Object catch (_) {
+      _lastLoadFailed = true;
       return const RobotSettings();
     }
   }
@@ -81,7 +141,42 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         key: _keyWakeWord,
         value: settings.wakeWordEnabled.toString(),
       ),
+      _storage.write(
+        key: _keyAutonomousLife,
+        value: settings.autonomousLifeEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyProactiveVideo,
+        value: settings.proactiveVideoEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keySoundEffects,
+        value: settings.soundEffectsEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyShowTelemetryHud,
+        value: settings.showTelemetryHud.toString(),
+      ),
+      _storage.write(
+        key: _keyAmbientSound,
+        value: settings.ambientSoundEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyNightModeAuto,
+        value: settings.nightModeAutoEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyReflection,
+        value: settings.reflectionEnabled.toString(),
+      ),
+      _storage.write(key: _keyGitHubToken, value: settings.githubToken),
+      _storage.write(key: _keyGitHubRepo, value: settings.githubRepo),
+      _storage.write(
+        key: _keyAutoFileGap,
+        value: settings.autoFileCapabilityGap.toString(),
+      ),
       _storage.write(key: _keyFaceStyle, value: settings.faceStyle.name),
     ]);
+    _lastLoadFailed = false;
   }
 }

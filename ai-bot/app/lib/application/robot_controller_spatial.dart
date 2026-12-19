@@ -5,7 +5,9 @@ extension RobotControllerSpatial on RobotController {
   /// 背面 2x 望遠（または探索時 ARKit 高精細フレーム）をスポット撮影して Live へ送信・プレビュー返却する。
   Future<({Uint8List jpeg, bool opticalTelephoto, String source})?>
   captureInspectDetailPreview({bool autoTurn180 = false}) async {
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        _ui.hideAndSeek.isAntiCheatBlind ||
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
       return null;
     }
     if (_ui.spatial.isActive && !_ui.spatial.isDemoSimulated) {
@@ -92,6 +94,7 @@ extension RobotControllerSpatial on RobotController {
           gridIntervalSec: profile.spatialGridIntervalSec,
         ),
       );
+      _syncAmbientSoundEnabled();
     }
     if (_ui.liveConnected && prev != level) {
       _restartLiveVideoTimer();
@@ -106,6 +109,10 @@ extension RobotControllerSpatial on RobotController {
     if (profile.pauseSpatialExploration && _ui.hideAndSeek.isActive) {
       _cancelHideAndSeekSync(stopSpatial: false);
       _ui = _ui.copyWith(hideAndSeek: const HideAndSeekState());
+    }
+    if (profile.pauseSpatialExploration && _ui.playActivity.isActive) {
+      _cancelPlayActivityTimers();
+      _ui = _ui.copyWith(playActivity: const PlayActivityState());
     }
     var restartedCameraBySpatialStop = false;
     if (profile.pauseSpatialExploration &&
@@ -180,14 +187,39 @@ extension RobotControllerSpatial on RobotController {
     if (update.grid != null) {
       _latestSpatialGrid = update.grid;
     }
-    final waypoints =
+    final lastWpPose = _lastWaypointCalcPose;
+    final poseMovedEnough =
+        lastWpPose == null ||
+        update.pose.distanceTo(lastWpPose.x, lastWpPose.z) >= 0.08 ||
+        PathPlanner.normalizeAngleRad(
+              update.pose.rearYawRad - lastWpPose.rearYawRad,
+            ).abs() >=
+            0.175;
+    final shouldRecomputeWaypoints =
         grid != null &&
-            update.pose.trackingState != SpatialTrackingState.notAvailable
-        ? grid.generateCandidateWaypoints(update.pose)
+        update.pose.trackingState != SpatialTrackingState.notAvailable &&
+        (update.gridUpdated ||
+            poseMovedEnough ||
+            _ui.spatial.candidateWaypoints.isEmpty);
+    final waypoints = shouldRecomputeWaypoints
+        ? () {
+            _lastWaypointCalcPose = update.pose;
+            return grid.generateCandidateWaypoints(update.pose);
+          }()
         : _ui.spatial.candidateWaypoints;
+    final landmarks =
+        grid != null &&
+            (update.gridUpdated || _ui.spatial.semanticLandmarks.isEmpty)
+        ? grid.extractLandmarks()
+        : _ui.spatial.semanticLandmarks;
     _ui = _ui.copyWith(
       spatial: _ui.spatial.copyWith(
         lidarMeshActive: update.pose.lidarMeshActive,
+        meshClassificationActive: update.meshClassificationActive,
+        worldMappingStatus: update.worldMappingStatus,
+        relocalizedFromSavedMap: update.relocalizedFromSavedMap,
+        hasSavedWorldMap: update.hasSavedWorldMap,
+        semanticLandmarks: landmarks,
         pose: update.pose,
         grid: grid,
         candidateWaypoints: waypoints,
@@ -199,9 +231,12 @@ extension RobotControllerSpatial on RobotController {
       _handleHideAndSeekVision(
         faceDetected: update.faceDetected,
         personDetected: update.personDetected,
-        faceWidth: update.targetWidth,
-        personHeight: update.targetHeight,
+        faceWidth: update.faceWidth > 0 ? update.faceWidth : update.targetWidth,
+        personHeight: update.personHeight > 0
+            ? update.personHeight
+            : update.targetHeight,
         seenFromRear: true,
+        recognizedPersonName: update.recognizedPersonName,
       );
     }
   }
@@ -210,6 +245,7 @@ extension RobotControllerSpatial on RobotController {
   Future<bool> startSpatialExploration({
     bool autoTurn180 = true,
     bool updateStatusBanner = true,
+    bool preserveHideAndSeek = false,
   }) async {
     if (!_ref.mounted) {
       return false;
@@ -231,6 +267,18 @@ extension RobotControllerSpatial on RobotController {
     try {
       _cancelQueuedActions();
       _cancelSpatialNavigation();
+      if (!preserveHideAndSeek && _ui.hideAndSeek.isActive) {
+        await stopHideAndSeek();
+        if (!_ref.mounted || mySpatialEpoch != _spatialEpoch) {
+          return false;
+        }
+      }
+      if (_ui.playActivity.isActive) {
+        await stopPlayActivity();
+        if (!_ref.mounted || mySpatialEpoch != _spatialEpoch) {
+          return false;
+        }
+      }
       if (_ui.followMode != FollowMode.off) {
         _ui = _ui.copyWith(
           followMode: FollowMode.off,
@@ -271,6 +319,7 @@ extension RobotControllerSpatial on RobotController {
         }
         final initGrid = OccupancyGrid.empty();
         _latestSpatialGrid = initGrid;
+        _lastWaypointCalcPose = null;
         _ui = _ui.copyWith(
           mood: RobotMood.curious,
           spatial: _ui.spatial.copyWith(
@@ -278,6 +327,11 @@ extension RobotControllerSpatial on RobotController {
             isSupported: true,
             isDemoSimulated: false,
             lidarMeshActive: started.lidarMeshActive,
+            meshClassificationActive: started.meshClassificationActive,
+            // 破損バンドル自動削除時に古い true が残留して goToSavedPlace が 4 秒ハングしないよう実状態を反映
+            hasSavedWorldMap: started.loadedSavedMap,
+            relocalizedFromSavedMap: false,
+            semanticLandmarks: const [],
             pose: SpatialPose(
               lidarMeshActive: started.lidarMeshActive,
             ),
@@ -289,9 +343,13 @@ extension RobotControllerSpatial on RobotController {
             meshAnchorCount: 0,
           ),
           statusBanner: updateStatusBanner
-              ? (started.lidarMeshActive
-                    ? 'ARKit LiDAR 空間探索モード稼働中'
-                    : 'ARKit 空間探索モード稼働中')
+              ? (started.loadedSavedMap
+                    ? '保存済みマップを再ローカライズ中（LiDAR SLAM）...'
+                    : (started.meshClassificationActive
+                          ? 'LiDAR 家具意味認識 SLAM 稼働中'
+                          : (started.lidarMeshActive
+                                ? 'ARKit LiDAR 空間探索モード稼働中'
+                                : 'ARKit 空間探索モード稼働中')))
               : null,
         );
         _restartLiveVideoTimer();
@@ -312,12 +370,15 @@ extension RobotControllerSpatial on RobotController {
           trackingState: SpatialTrackingState.normal,
         );
         final waypoints = demoGrid.generateCandidateWaypoints(demoPose);
+        final demoLandmarks = demoGrid.extractLandmarks();
         _ui = _ui.copyWith(
           mood: RobotMood.curious,
           spatial: _ui.spatial.copyWith(
             isActive: true,
             isDemoSimulated: true,
             lidarMeshActive: false,
+            meshClassificationActive: true,
+            semanticLandmarks: demoLandmarks,
             pose: demoPose,
             grid: demoGrid,
             plannedPath: const [],
@@ -349,14 +410,41 @@ extension RobotControllerSpatial on RobotController {
   Future<void> stopSpatialExploration({
     bool autoTurnBack = false,
     bool updateStatusBanner = true,
+    bool preserveHideAndSeek = false,
   }) async {
-    _spatialEpoch++;
+    final mySpatialEpoch = ++_spatialEpoch;
+    if (!preserveHideAndSeek && _ui.hideAndSeek.isActive) {
+      _cancelHideAndSeekSync(stopSpatial: false);
+      _ui = _ui.copyWith(hideAndSeek: const HideAndSeekState());
+    }
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     await sendMotor(0, 0);
+    if (!_ref.mounted || mySpatialEpoch != _spatialEpoch) {
+      return;
+    }
     _latestSpatialGrid = null;
+    _lastWaypointCalcPose = null;
     final wasActive = _ui.spatial.isActive || _isStartingSpatial;
     final wasDemoSim = _ui.spatial.isDemoSimulated;
+    final mappingStatus = _ui.spatial.worldMappingStatus;
+    final hasSavedBefore = _ui.spatial.hasSavedWorldMap;
+    final relocalized = _ui.spatial.relocalizedFromSavedMap;
+    var autoSavedWorldMap = hasSavedBefore;
+    if (wasActive &&
+        !wasDemoSim &&
+        !kIsWeb &&
+        (!hasSavedBefore || relocalized) &&
+        (mappingStatus == WorldMappingStatus.mapped ||
+            mappingStatus == WorldMappingStatus.extending)) {
+      final savedRes = await _spatial.saveWorldMap();
+      if (!_ref.mounted || mySpatialEpoch != _spatialEpoch) {
+        return;
+      }
+      if (savedRes.saved) {
+        autoSavedWorldMap = true;
+      }
+    }
     _ui = _ui.copyWith(
       mood: updateStatusBanner
           ? (_ui.liveConnected ? RobotMood.listening : RobotMood.neutral)
@@ -366,6 +454,11 @@ extension RobotControllerSpatial on RobotController {
         isActive: false,
         isDemoSimulated: false,
         lidarMeshActive: false,
+        meshClassificationActive: false,
+        hasSavedWorldMap: autoSavedWorldMap,
+        relocalizedFromSavedMap: false,
+        worldMappingStatus: WorldMappingStatus.notAvailable,
+        semanticLandmarks: const [],
         pose: SpatialPose.origin,
         plannedPath: const [],
         candidateWaypoints: const [],
@@ -382,9 +475,15 @@ extension RobotControllerSpatial on RobotController {
     _restartLiveVideoTimer();
     if (wasActive && !wasDemoSim && !kIsWeb) {
       await _spatial.stop();
+      if (!_ref.mounted || mySpatialEpoch != _spatialEpoch) {
+        return;
+      }
       await _startCameraIfPermitted(_ui.settings);
     }
-    if (wasActive && autoTurnBack && _ref.mounted) {
+    if (wasActive &&
+        autoTurnBack &&
+        _ref.mounted &&
+        mySpatialEpoch == _spatialEpoch) {
       unawaited(_enqueueActions([const _TurnAction(180)]));
     }
   }
@@ -434,6 +533,7 @@ extension RobotControllerSpatial on RobotController {
         ? OccupancyGrid.demoLivingRoom()
         : OccupancyGrid.empty();
     _latestSpatialGrid = nextGrid;
+    _lastWaypointCalcPose = null;
     if (!_ui.spatial.isDemoSimulated && !kIsWeb) {
       await _spatial.resetMap();
     }
@@ -443,6 +543,9 @@ extension RobotControllerSpatial on RobotController {
     _ui = _ui.copyWith(
       spatial: _ui.spatial.copyWith(
         grid: nextGrid,
+        semanticLandmarks: _ui.spatial.isDemoSimulated
+            ? nextGrid.extractLandmarks()
+            : const [],
         plannedPath: const [],
         candidateWaypoints: const [],
         clearGoal: true,
@@ -460,12 +563,25 @@ extension RobotControllerSpatial on RobotController {
     bool manageUiFeedback = true,
     Completer<bool>? completion,
   }) async {
+    if (!_ref.mounted ||
+        _ui.isPickedUp ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive) {
+      if (completion != null && !completion.isCompleted) {
+        completion.complete(false);
+      }
+      return false;
+    }
     if (!_ui.spatial.isActive) {
       final started = await startSpatialExploration(
         autoTurn180: false,
         updateStatusBanner: manageUiFeedback,
       );
-      if (!started || !_ref.mounted) {
+      if (!started ||
+          !_ref.mounted ||
+          _ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
         if (completion != null && !completion.isCompleted) {
           completion.complete(false);
         }
@@ -485,6 +601,13 @@ extension RobotControllerSpatial on RobotController {
     );
     if (path.isEmpty) {
       _isNavigating = false;
+      await sendMotor(0, 0);
+      if (!_ref.mounted) {
+        if (completion != null && !completion.isCompleted) {
+          completion.complete(false);
+        }
+        return false;
+      }
       _ui = _ui.copyWith(
         mood: manageUiFeedback ? RobotMood.surprised : null,
         spatial: _ui.spatial.copyWith(
@@ -558,6 +681,7 @@ extension RobotControllerSpatial on RobotController {
   void _cancelSpatialNavigation() {
     _navEpoch++;
     _isNavigating = false;
+    _velocityRamper.emergencyStop();
     _completeActiveNav(false);
     if (_ui.spatial.isNavigating ||
         _ui.spatial.plannedPath.isNotEmpty ||
@@ -608,6 +732,11 @@ extension RobotControllerSpatial on RobotController {
         break;
       }
 
+      if (_ui.spatial.isDemoSimulated && !_ui.settings.demoMode) {
+        await sendMotor(0, 0);
+        abortReason = '実機モード切替';
+        break;
+      }
       final pose = _ui.spatial.pose;
       if (!_ui.spatial.isDemoSimulated &&
           pose.trackingState != SpatialTrackingState.normal) {
@@ -622,17 +751,20 @@ extension RobotControllerSpatial on RobotController {
       }
       trackingLostTicks = 0;
 
-      // ファーム側の崖・ESTOP・後方衝突ガード作動時は無限押し付けを防ぐ
-      if (_ui.telemetry.isCliffBlocked || _ui.telemetry.isEstopActive) {
+      // 持ち上げ・ファーム側の崖・ESTOP 作動時はフェイルクローズで即時停止する
+      if (_ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
         await sendMotor(0, 0);
-        abortReason = '段差または緊急停止';
+        abortReason = _ui.isPickedUp ? '持ち上げ検知' : '段差または緊急停止';
         break;
       }
 
-      final isFinal = wpIdx == path.length - 1;
-      final res = PathPlanner.computeWaypointDriveCommand(
+      // Pure Pursuit 曲線追従：経由点ごとの一時停止を避け滑らかなカーブ走行を実現
+      final remainingPath = path.sublist(wpIdx);
+      final res = PathPlanner.computePurePursuitCommand(
         pose: pose,
-        target: path[wpIdx],
+        path: remainingPath,
         maxSpeedPct: _ui.settings.maxSpeedPercent,
         rearDistanceMm: _effectiveRearDistanceMm,
         frontDistanceMm: _effectiveFrontDistanceMm,
@@ -647,19 +779,18 @@ extension RobotControllerSpatial on RobotController {
             : 0xFFFF,
         leadingSensorHealthy:
             _ui.spatial.isDemoSimulated || _rearSensorHealthy,
-        arrivalToleranceM: isFinal ? 0.12 : 0.18,
+      );
+
+      // 通過済みの中間経由点を線分射影＋到達半径で単調前進させてコーナーでの立ち往生を防ぐ
+      wpIdx = PathPlanner.advancePathIndex(
+        pose: pose,
+        path: path,
+        currentIdx: wpIdx,
       );
 
       if (res.arrived) {
-        wpIdx++;
-        blockedTicks = 0;
-        stallTicks = 0;
-        stallRefPose = pose;
-        if (wpIdx >= path.length) {
-          arrived = true;
-          break;
-        }
-        continue;
+        arrived = true;
+        break;
       }
 
       final firmwareBlocked = _ui.telemetry.isRearBlocked;
@@ -711,11 +842,12 @@ extension RobotControllerSpatial on RobotController {
         }
       } else {
         blockedTicks = 0;
-        await sendMotor(res.command.leftPct, res.command.rightPct);
+        final smoothCmd = _velocityRamper.step(res.command, dtSec: dt);
+        await sendMotor(smoothCmd.leftPct, smoothCmd.rightPct);
 
         if (_ui.spatial.isDemoSimulated && _ref.mounted) {
-          final vNorm = (res.command.leftPct + res.command.rightPct) / 200.0;
-          final wNorm = (res.command.leftPct - res.command.rightPct) / 200.0;
+          final vNorm = (smoothCmd.leftPct + smoothCmd.rightPct) / 200.0;
+          final wNorm = (smoothCmd.leftPct - smoothCmd.rightPct) / 200.0;
           final speedMps = vNorm * 0.72;
           final omegaRadPerSec = wNorm * 2.8;
           final nextFrontYaw = PathPlanner.normalizeAngleRad(

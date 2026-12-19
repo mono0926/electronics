@@ -8,6 +8,66 @@ enum SpatialTrackingState() {
   normal,
 }
 
+/// ARKit ARWorldMap のマッピング進捗状態。
+enum WorldMappingStatus() {
+  notAvailable,
+  limited,
+  extending,
+  mapped;
+
+  static WorldMappingStatus parse(String? raw) {
+    return switch ((raw ?? '').trim().toLowerCase()) {
+      'limited' => WorldMappingStatus.limited,
+      'extending' => WorldMappingStatus.extending,
+      'mapped' => WorldMappingStatus.mapped,
+      _ => WorldMappingStatus.notAvailable,
+    };
+  }
+}
+
+/// LiDAR ARMeshClassification に基づくセマンティック家具・空間分類コード。
+enum SemanticCellType(final int code, final String labelJa) {
+  none(0, '不明'),
+  floor(1, '床'),
+  wall(2, '壁'),
+  table(3, 'テーブル'),
+  seat(4, '椅子・ソファ'),
+  door(5, 'ドア'),
+  other(6, '家具・障害物');
+
+  static SemanticCellType fromCode(int code) {
+    for (final v in values) {
+      if (v.code == code) {
+        return v;
+      }
+    }
+    return SemanticCellType.none;
+  }
+
+  static SemanticCellType parse(String? raw) {
+    return switch ((raw ?? '').trim().toLowerCase()) {
+      'floor' => SemanticCellType.floor,
+      'wall' => SemanticCellType.wall,
+      'table' => SemanticCellType.table,
+      'seat' || 'chair' || 'sofa' => SemanticCellType.seat,
+      'door' => SemanticCellType.door,
+      'other' => SemanticCellType.other,
+      _ => SemanticCellType.none,
+    };
+  }
+}
+
+/// LiDAR 意味分類で検出された家具ランドマーク（重心座標と占有セル数）。
+class const SemanticLandmark({
+  required final SemanticCellType type,
+  required final double x,
+  required final double z,
+  required final int cellCount,
+}) {
+  String get summary =>
+      '${type.labelJa} (${x.toStringAsFixed(1)}m, ${z.toStringAsFixed(1)}m)';
+}
+
 /// ARKit ワールド座標系 (m, XZ平面) におけるロボットの自己位置・姿勢。
 class const SpatialPose({
   final double x = 0.0,
@@ -54,7 +114,7 @@ class const SpatialWaypoint({
   SpatialPoint get point => SpatialPoint(x, z);
 }
 
-/// 2D 占有格子マップ（0: 未知, 1: 通行可能, 2: 障害物）。
+/// 2D 占有格子マップ（0: 未知, 1: 通行可能, 2: 障害物）＋任意の LiDAR 意味分類レイヤ。
 class OccupancyGrid({
   required final int width,
   required final int height,
@@ -62,6 +122,7 @@ class OccupancyGrid({
   required final double originX,
   required final double originZ,
   required final Uint8List cells,
+  final Uint8List? semanticCells,
 }) {
   factory empty({
     int width = 80,
@@ -75,12 +136,14 @@ class OccupancyGrid({
       originX: -(width * cellSizeM) / 2.0,
       originZ: -(height * cellSizeM) / 2.0,
       cells: Uint8List(width * height),
+      semanticCells: Uint8List(width * height),
     );
   }
 
   /// デモモード用の仮想リビング（家具障害物 2 個・外周壁付き 3.6m 四方）を生成する。
   factory demoLivingRoom() {
     final grid = OccupancyGrid.empty();
+    final sem = grid.semanticCells!;
     for (var gz = 0; gz < grid.height; gz++) {
       for (var gx = 0; gx < grid.width; gx++) {
         final p = grid.gridToWorld(gx, gz);
@@ -94,10 +157,18 @@ class OccupancyGrid({
         final inToyBox =
             p.x >= -1.25 && p.x <= -0.65 && p.z >= -0.75 && p.z <= -0.15;
         final idx = gz * grid.width + gx;
-        if (isWall || inTable || inToyBox) {
+        if (isWall) {
           grid.cells[idx] = cellOccupied;
+          sem[idx] = SemanticCellType.wall.code;
+        } else if (inTable) {
+          grid.cells[idx] = cellOccupied;
+          sem[idx] = SemanticCellType.table.code;
+        } else if (inToyBox) {
+          grid.cells[idx] = cellOccupied;
+          sem[idx] = SemanticCellType.seat.code;
         } else if (inRoom) {
           grid.cells[idx] = cellFree;
+          sem[idx] = SemanticCellType.floor.code;
         }
       }
     }
@@ -129,6 +200,58 @@ class OccupancyGrid({
       return cellUnknown;
     }
     return cells[gz * width + gx];
+  }
+
+  SemanticCellType semanticAt(int gx, int gz) {
+    final sem = semanticCells;
+    if (sem == null || !inBounds(gx, gz)) {
+      return SemanticCellType.none;
+    }
+    final idx = gz * width + gx;
+    if (idx < 0 || idx >= sem.length) {
+      return SemanticCellType.none;
+    }
+    return SemanticCellType.fromCode(sem[idx]);
+  }
+
+  /// セマンティック分類セルから家具（テーブル・椅子/ソファ・ドア）の代表重心一覧を抽出する。
+  List<SemanticLandmark> extractLandmarks() {
+    final sem = semanticCells;
+    if (sem == null || sem.length != width * height) {
+      return const [];
+    }
+    const targets = [
+      SemanticCellType.table,
+      SemanticCellType.seat,
+      SemanticCellType.door,
+    ];
+    final results = <SemanticLandmark>[];
+    for (final target in targets) {
+      var sumX = 0.0;
+      var sumZ = 0.0;
+      var count = 0;
+      for (var gz = 0; gz < height; gz++) {
+        for (var gx = 0; gx < width; gx++) {
+          if (sem[gz * width + gx] == target.code) {
+            final pt = gridToWorld(gx, gz);
+            sumX += pt.x;
+            sumZ += pt.z;
+            count++;
+          }
+        }
+      }
+      if (count >= 2) {
+        results.add(
+          SemanticLandmark(
+            type: target,
+            x: sumX / count,
+            z: sumZ / count,
+            cellCount: count,
+          ),
+        );
+      }
+    }
+    return results;
   }
 
   int get freeCellCount {
@@ -312,6 +435,11 @@ class const SpatialNavigationState({
   final bool isSupported = false,
   final bool isDemoSimulated = false,
   final bool lidarMeshActive = false,
+  final bool meshClassificationActive = false,
+  final bool hasSavedWorldMap = false,
+  final bool relocalizedFromSavedMap = false,
+  final WorldMappingStatus worldMappingStatus = WorldMappingStatus.notAvailable,
+  final List<SemanticLandmark> semanticLandmarks = const [],
   final SpatialPose pose = SpatialPose.origin,
   final OccupancyGrid? grid,
   final List<SpatialPoint> plannedPath = const [],
@@ -325,6 +453,11 @@ class const SpatialNavigationState({
     bool? isSupported,
     bool? isDemoSimulated,
     bool? lidarMeshActive,
+    bool? meshClassificationActive,
+    bool? hasSavedWorldMap,
+    bool? relocalizedFromSavedMap,
+    WorldMappingStatus? worldMappingStatus,
+    List<SemanticLandmark>? semanticLandmarks,
     SpatialPose? pose,
     OccupancyGrid? grid,
     List<SpatialPoint>? plannedPath,
@@ -339,6 +472,13 @@ class const SpatialNavigationState({
       isSupported: isSupported ?? this.isSupported,
       isDemoSimulated: isDemoSimulated ?? this.isDemoSimulated,
       lidarMeshActive: lidarMeshActive ?? this.lidarMeshActive,
+      meshClassificationActive:
+          meshClassificationActive ?? this.meshClassificationActive,
+      hasSavedWorldMap: hasSavedWorldMap ?? this.hasSavedWorldMap,
+      relocalizedFromSavedMap:
+          relocalizedFromSavedMap ?? this.relocalizedFromSavedMap,
+      worldMappingStatus: worldMappingStatus ?? this.worldMappingStatus,
+      semanticLandmarks: semanticLandmarks ?? this.semanticLandmarks,
       pose: pose ?? this.pose,
       grid: grid ?? this.grid,
       plannedPath: plannedPath ?? this.plannedPath,

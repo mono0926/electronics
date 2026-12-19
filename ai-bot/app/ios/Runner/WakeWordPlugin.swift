@@ -89,6 +89,12 @@ import UIKit
       binaryMessenger: registrar.messenger()
     )
     eventChannel.setStreamHandler(instance)
+
+    let ambientSoundChannel = FlutterEventChannel(
+      name: "ai_bot/ambient_sound_events",
+      binaryMessenger: registrar.messenger()
+    )
+    ambientSoundChannel.setStreamHandler(AmbientSoundClassifier.shared)
   }
 
   deinit {
@@ -227,6 +233,12 @@ import UIKit
         }
       }
 
+    case "setAmbientSoundEnabled":
+      let args = call.arguments as? [String: Any]
+      let enabled = args?["enabled"] as? Bool ?? true
+      AmbientSoundClassifier.shared.setEnabled(enabled)
+      result(nil)
+
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -273,7 +285,7 @@ import UIKit
   private func startInternal(keywords: [String], localeId: String) -> Bool {
     stopInternal(deactivateSession: false)
 
-    guard AudioSessionCoordinator.shared.acquire(.wakeWord) else {
+    guard AudioSessionCoordinator.shared.currentOwner != .liveAudio else {
       return false
     }
 
@@ -281,7 +293,6 @@ import UIKit
       recognizer.isAvailable,
       recognizer.supportsOnDeviceRecognition
     else {
-      _ = AudioSessionCoordinator.shared.release(.wakeWord)
       return false
     }
 
@@ -301,20 +312,29 @@ import UIKit
   private func beginRecognitionSession() -> Bool {
     guard isListening,
       let recognizer = speechRecognizer,
-      recognizer.isAvailable,
-      AudioSessionCoordinator.shared.acquire(.wakeWord)
+      recognizer.isAvailable
     else {
       return false
     }
 
     cancelRecognitionTaskOnly()
+    AmbientSoundClassifier.shared.reset()
     listeningEpoch &+= 1
     let epoch = listeningEpoch
 
     do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
-      try session.setActive(true, options: [])
+      let acquired = try AudioSessionCoordinator.shared.acquireAndConfigure(.wakeWord) {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(
+          .playAndRecord,
+          mode: .measurement,
+          options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
+        )
+        try session.setActive(true, options: [])
+      }
+      guard acquired else {
+        return false
+      }
       sessionActive = true
 
       let request = SFSpeechAudioBufferRecognitionRequest()
@@ -340,6 +360,7 @@ import UIKit
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: validFormat) {
           buffer, _ in
           request?.append(buffer)
+          AmbientSoundClassifier.shared.analyze(buffer: buffer)
         }
       }
 
@@ -460,13 +481,18 @@ import UIKit
     listeningEpoch &+= 1
     isListening = false
     cancelRecognitionTaskOnly()
-    let released = AudioSessionCoordinator.shared.release(.wakeWord)
-    if deactivateSession && sessionActive && released {
+    AmbientSoundClassifier.shared.reset()
+    let shouldDeactivate = deactivateSession && sessionActive
+    if shouldDeactivate {
       sessionActive = false
-      try? AVAudioSession.sharedInstance().setActive(
-        false,
-        options: [.notifyOthersOnDeactivation]
-      )
+      _ = AudioSessionCoordinator.shared.releaseAndDeactivate(.wakeWord) {
+        try? AVAudioSession.sharedInstance().setActive(
+          false,
+          options: [.notifyOthersOnDeactivation]
+        )
+      }
+    } else {
+      _ = AudioSessionCoordinator.shared.release(.wakeWord)
     }
   }
 

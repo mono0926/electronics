@@ -21,6 +21,12 @@ extension RobotControllerMotion on RobotController {
 
     final target = _targetYawDeg;
     if (target != null && _ui.isTurning) {
+      if (_ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive ||
+          _ui.isPickedUp) {
+        _finishGyroTurn();
+        return;
+      }
       final remaining = target - _integratedYawDeg;
       final cmd = MotionController.computeTurnVelocity(
         remaining,
@@ -38,6 +44,7 @@ extension RobotControllerMotion on RobotController {
     _sequenceEpoch++;
     _actionQueue.clear();
     _isDrainingQueue = false;
+    _velocityRamper.emergencyStop();
     _finishGyroTurn();
     _ui = _ui.copyWith(queuedActionCount: 0);
   }
@@ -70,7 +77,11 @@ extension RobotControllerMotion on RobotController {
     double degrees, {
     bool updateBanner = true,
   }) async {
-    if (epoch != _sequenceEpoch) {
+    if (epoch != _sequenceEpoch ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive ||
+        _ui.isPickedUp ||
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
       return;
     }
     _finishGyroTurn();
@@ -117,8 +128,8 @@ extension RobotControllerMotion on RobotController {
     );
     await sendMotor(initCmd.leftPct, initCmd.rightPct);
 
-    // 目標角度に応じたタイムアウト（90°≈2.0s / 180°≈4.0s / 360°≈6.5s）
-    final timeoutMs = (degrees.abs() * 22).round().clamp(1800, 6500);
+    // 目標角度に応じたタイムアウト（小角度は 600ms 下限 / 90°≈2.0s / 180°≈4.0s / 360°≈6.5s）
+    final timeoutMs = (degrees.abs() * 22).round().clamp(600, 6500);
     _turnTimeoutTimer?.cancel();
     _turnTimeoutTimer = Timer(
       Duration(milliseconds: timeoutMs),
@@ -162,6 +173,14 @@ extension RobotControllerMotion on RobotController {
   }
 
   Future<void> _performHappyDance(int epoch) async {
+    final thermalPause =
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration;
+    if (_ui.isPickedUp ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive ||
+        thermalPause) {
+      return;
+    }
     final profile = _ui.settings.faceStyle.profile;
     final preserveBanner = _ui.hideAndSeek.isActive;
     unawaited(_haptics.play(PetHapticPattern.dance));
@@ -179,7 +198,14 @@ extension RobotControllerMotion on RobotController {
       (0, 0, 50),
     ];
     for (final (l, r, ms) in steps) {
-      if (epoch != _sequenceEpoch || !_ref.mounted) {
+      if (epoch != _sequenceEpoch ||
+          !_ref.mounted ||
+          _ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
+        if (_ref.mounted && epoch == _sequenceEpoch) {
+          await sendMotor(0, 0);
+        }
         return;
       }
       await sendMotor(l, r);
@@ -195,7 +221,11 @@ extension RobotControllerMotion on RobotController {
       return;
     }
     _cancelSpatialNavigation();
-    _actionQueue.addAll(actions);
+    const maxQueuedActions = 24;
+    final capacity = maxQueuedActions - _actionQueue.length;
+    if (capacity > 0) {
+      _actionQueue.addAll(actions.take(capacity));
+    }
     _ui = _ui.copyWith(queuedActionCount: _actionQueue.length);
     if (_isDrainingQueue) {
       return;
@@ -220,6 +250,8 @@ extension RobotControllerMotion on RobotController {
             await Future<void>.delayed(
               Duration(milliseconds: action.durationMs),
             );
+          case _MoodAction():
+            _ui = _ui.copyWith(mood: action.mood);
         }
       }
     } finally {
@@ -240,20 +272,24 @@ extension RobotControllerMotion on RobotController {
     final startZ = _ui.spatial.pose.z;
     final targetDistM = (drive.distanceCm ?? 0) / 100.0;
 
-    var lastLeft = drive.leftPct;
-    var lastRight = drive.rightPct;
-    await sendMotor(lastLeft, lastRight);
     const pollMs = 50;
+    const dtSec = pollMs / 1000.0;
+    var sentAny = false;
+    var lastLeft = 0;
+    var lastRight = 0;
     var elapsedMs = 0;
     var lastRefreshMs = 0;
     while (elapsedMs < drive.durationMs &&
         epoch == _sequenceEpoch &&
         _ref.mounted) {
-      // ファーム側ガード作動（段差・衝突・ESTOP）を検知したら即座に打ち切る
-      if (_ui.telemetry.isCliffBlocked ||
+      // 全安全ガード（熱保護・持ち上げ・段差・ESTOP・衝突・目標距離・障害物距離）を初回モーター送信前に評価する
+      if (_ui.isPickedUp ||
+          ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration ||
+          _ui.telemetry.isCliffBlocked ||
           _ui.telemetry.isEstopActive ||
           (!drive.checkRear && _ui.telemetry.isFrontBlocked) ||
           (drive.checkRear && _ui.telemetry.isRearBlocked)) {
+        _velocityRamper.emergencyStop();
         break;
       }
       if (useSpatialDist &&
@@ -269,37 +305,54 @@ extension RobotControllerMotion on RobotController {
             ? _effectiveRearDistanceMm
             : _effectiveFrontDistanceMm;
         if (!sensorOk || dist <= stopMm) {
+          _velocityRamper.emergencyStop();
           break;
         }
       }
-      var refreshedThisTick = false;
+      var desiredL = drive.leftPct;
+      var desiredR = drive.rightPct;
       if (drive.checkRear && _ui.face.hasRearLidarDepth) {
         final bias = MotionController.computeReactiveRearAvoidanceBias(
           leftMm: _ui.face.rearDepthLeftMm,
           centerMm: _ui.face.rearDepthCenterMm,
           rightMm: _ui.face.rearDepthRightMm,
         );
-        final nextL = (drive.leftPct + bias).clamp(-100, 100);
-        final nextR = (drive.rightPct - bias).clamp(-100, 100);
-        if (nextL != lastLeft || nextR != lastRight) {
-          lastLeft = nextL;
-          lastRight = nextR;
-          await sendMotor(nextL, nextR);
-          lastRefreshMs = elapsedMs;
-          refreshedThisTick = true;
-        }
+        desiredL = (drive.leftPct + bias).clamp(-100, 100);
+        desiredR = (drive.rightPct - bias).clamp(-100, 100);
+      }
+      final remainingMs = drive.durationMs - elapsedMs;
+      // 終了直前 120ms は穏やかに減速してガクッと止まらない生き物らしい停止へ
+      final goalCmd = (drive.durationMs > 240 && remainingMs <= 120)
+          ? MotorCommand((desiredL * 0.4).round(), (desiredR * 0.4).round())
+          : MotorCommand(desiredL, desiredR);
+      final ramped = drive.durationMs <= 160
+          ? goalCmd
+          : _velocityRamper.step(goalCmd, dtSec: dtSec);
+      var refreshedThisTick = false;
+      if (!sentAny ||
+          ramped.leftPct != lastLeft ||
+          ramped.rightPct != lastRight) {
+        sentAny = true;
+        lastLeft = ramped.leftPct;
+        lastRight = ramped.rightPct;
+        await sendMotor(lastLeft, lastRight);
+        lastRefreshMs = elapsedMs;
+        refreshedThisTick = true;
       }
       // BLE 350ms コマンドリース期限を更新するため 100ms 毎に明示送信する
       if (!refreshedThisTick && elapsedMs - lastRefreshMs >= 100) {
         await sendMotor(lastLeft, lastRight);
         lastRefreshMs = elapsedMs;
       }
-      final slice = (drive.durationMs - elapsedMs).clamp(1, pollMs);
+      final slice = remainingMs.clamp(1, pollMs);
       await Future<void>.delayed(Duration(milliseconds: slice));
       elapsedMs += slice;
     }
     if (epoch == _sequenceEpoch && _ref.mounted) {
-      await sendMotor(0, 0);
+      _velocityRamper.emergencyStop();
+      if (sentAny) {
+        await sendMotor(0, 0);
+      }
     }
   }
 

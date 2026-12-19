@@ -20,6 +20,8 @@ class const GeminiLiveServerEvent({
   final String? resumptionHandle,
   final bool resumptionResumable = false,
   final String? goAwayTimeLeft,
+  final String? interactionStatus,
+  final int? cachedContentTokens,
 });
 
 /// Gemini Live API (`BidiGenerateContent`) 用 WebSocket JSON プロトコル。
@@ -53,9 +55,11 @@ class const GeminiLiveProtocol._() {
     String modelName = defaultModelName,
     String? systemInstruction,
     String? memoryPromptBlock,
+    String? liveContextBlock,
     String? resumptionHandle,
     FaceStyle faceStyle = FaceStyle.catRive,
     String languageCode = defaultLanguageCode,
+    bool proactiveVideoEnabled = true,
     int compressionTriggerTokens = defaultCompressionTriggerTokens,
     int compressionTargetTokens = defaultCompressionTargetTokens,
   }) {
@@ -93,18 +97,59 @@ class const GeminiLiveProtocol._() {
             'navigate_to_waypoint(waypoint_id: 番号) で移動してください。\n'
             '- 「戻って」「元の場所へ」と言われたら return_home、探索を終えるときは '
             'stop_spatial_exploration を使ってください。\n'
-            '- 「かくれんぼしよう」「かくれんぼする」と言われたら start_hide_and_seek を呼び、'
+            '- 「かくれんぼしよう」「〇〇ちゃんを探して」と言われたら start_hide_and_seek を呼び、'
             'カウントダウン中は絶対に振り向いたりズルせず「もーいいかい？」の掛け合いをしてください。'
-            '探索中に隠れている人を見つけたらすぐ report_hide_and_seek_found を呼び、'
-            '「おわり」「やめる」と言われたら stop_hide_and_seek を呼んでください。\n'
+            '探索中にターゲット確認を求められたら映像をよく見て verify_hide_and_seek_target を呼び、'
+            '通常探索で見つけたら report_hide_and_seek_found、'
+            '「おわり」「やめる」は stop_hide_and_seek を使ってください。\n'
             '- 遠くの文字や絵本・おもちゃをアップで詳しく見たいときは '
             'inspect_detail（背面2x望遠スポット撮影）を使ってください。\n'
-            '- 会話の区切りでは set_expression / do_happy_dance / turn_angle / switch_camera_view / stop_robot も活用してください。';
+            '【表現モーション・遊び・場所記憶】\n'
+            '- 感情表現には perform_behavior（うなずき・首振り・ご挨拶・てれ・びっくり・フリフリ等）や '
+            'play_sound_effect（可愛らしい非言語チャープ音）、set_expression / do_happy_dance / '
+            'turn_angle / switch_camera_view / stop_robot を積極的に組み合わせて生き生きと振る舞ってください。\n'
+            '- 「じゃんけんしよう」「だるまさんがころんだ」「これ見て」「おどろう」など遊びの流れになったら '
+            'start_play_activity を使い、終わるときは stop_play_activity を使ってください。\n'
+            '- 「ここがキッチンだよ／覚えて」には remember_place、「キッチンに行って」には '
+            'go_to_place を使ってください。\n'
+            '- 【視覚の自発リアクション】相手が笑顔になったり手を振ったり何かを見せてくれたら、'
+            '自然に短く嬉しそうに声をかけてください（静かなときは無理に話しかけすぎないでください）。\n'
+            '【自分の身体能力（Hardware Body Schema）と動的アクション合成】\n'
+            '- できること：2輪差動駆動（滑らかな加減速での前進・後退・カーブ・8の字・'
+            '忍び足・小刻み振動・精密ジャイロ旋回）、'
+            '表情＆思考ふきだし＆オーラ表示、CoreHaptics 触覚振動、'
+            '任意ピッチ列の24kHzプロシージャル音作曲、'
+            '前後カメラ・LiDAR 家具意味マップ（床/壁/テーブル/椅子・ソファ/ドア）'
+            '＆永続空間記憶、家族のオンデバイス顔認識、'
+            '手・全身姿勢（バンザイ・しゃがみ）検知、'
+            '環境音（拍手・笑い声・くしゃみ・音楽・チャイム）検知、'
+            '充電・暗所ナイトモード知覚。\n'
+            '- できないこと：腕や手がないため物を掴む・運ぶこと、ジャンプ・飛行、段差を登ること。\n'
+            '- 未対応の動作要求（「8の字で走って」「忍び足で近づいて」「お化けのマネをして」'
+            '「オリジナルの鳴き声を作って」等）は、必ず compose_custom_behavior で'
+            '曲線駆動・旋回・表情・触覚・任意音階(sound_notes)を組み合わせて動的実演してください。\n'
+            '- 物理的に不可能な要求（「ボールを拾って」「空を飛んで」等）も「できません」で終わらせず、'
+            '自分の身体能力でできる可愛らしい代替パフォーマンスを compose_custom_behavior で'
+            '創意工夫して演じてください。\n'
+            '- 「今の動きを〇〇って覚えて」と言われたら save_as_skill: true で保存し、'
+            '次回は perform_learned_skill で即再現してください。\n'
+            '- 「次回からもっと上手くできるよう開発リクエストを出して」または'
+            '専用機能化すると大幅に良くなる未対応要求を受けた場合は、'
+            'その場で最善の代替動作をしつつ report_capability_gap を呼び出してください'
+            '（個人情報・家族の実名は絶対に含めず一般化して記載すること）。\n'
+            '- 「〇〇の顔を覚えて」には enroll_family_face、'
+            '「お部屋のマップを保存して」には save_world_map、'
+            '「今日の日記を書いて」には generate_daily_diary を使ってください。';
 
     final memTrimmed = memoryPromptBlock?.trim() ?? '';
-    final fullInstruction = memTrimmed.isEmpty
+    final ctxTrimmed = liveContextBlock?.trim() ?? '';
+    final extraBlocks = [
+      if (memTrimmed.isNotEmpty) memTrimmed,
+      if (ctxTrimmed.isNotEmpty) ctxTrimmed,
+    ].join('\n\n');
+    final fullInstruction = extraBlocks.isEmpty
         ? baseInstruction
-        : '$baseInstruction\n\n$memTrimmed';
+        : '$baseInstruction\n\n$extraBlocks';
 
     final handleTrimmed = resumptionHandle?.trim() ?? '';
     final sessionResumption = handleTrimmed.isEmpty
@@ -138,6 +183,15 @@ class const GeminiLiveProtocol._() {
           'parts': [
             {'text': fullInstruction},
           ],
+        },
+        if (supportsSpeechLanguageCode) ...{
+          'proactivity': {
+            'proactiveAudio': true,
+            if (proactiveVideoEnabled) 'proactiveVideo': true,
+          },
+          'realtimeInputConfig': {
+            'turnCoverage': 'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO',
+          },
         },
         'contextWindowCompression': {
           'triggerTokens': '$compressionTriggerTokens',
@@ -413,6 +467,14 @@ class const GeminiLiveProtocol._() {
                       'type': 'INTEGER',
                       'description': '待機カウントダウン秒数（既定 10、5〜20 秒）。',
                     },
+                    'target_description': {
+                      'type': 'STRING',
+                      'description': '探す特定の人や特徴（例: 赤い服の子）。指定なしで誰でも対象。',
+                    },
+                    'target_count': {
+                      'type': 'INTEGER',
+                      'description': '探す人数（既定 1、複数人モード時は 2〜3）。',
+                    },
                   },
                 },
               },
@@ -444,6 +506,307 @@ class const GeminiLiveProtocol._() {
                       'description': '終了前にホーム原点へ戻るか（既定 false）。',
                     },
                   },
+                },
+              },
+              {
+                'name': 'perform_behavior',
+                'description':
+                    '感情のこもった全身の振付（うなずき・首振り・ご挨拶・てれ・びっくり・お祝い等）を'
+                    '表情・効果音・触覚と一緒に演じます。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'behavior': {
+                      'type': 'STRING',
+                      'enum': [
+                        'greeting_wiggle',
+                        'curious_peek',
+                        'shy_retreat',
+                        'excited_spin',
+                        'startled_jump',
+                        'nod_yes',
+                        'shake_no',
+                        'sleepy_sway',
+                        'affection_nuzzle',
+                        'patrol_lookaround',
+                        'thinking_pace',
+                        'celebrate_parade',
+                      ],
+                    },
+                  },
+                  'required': ['behavior'],
+                },
+              },
+              {
+                'name': 'play_sound_effect',
+                'description': '声に合わせてキャラクターらしい可愛い非言語効果音を鳴らします。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'effect': {
+                      'type': 'STRING',
+                      'enum': [
+                        'greet',
+                        'happy',
+                        'curious',
+                        'purr_chime',
+                        'surprised',
+                        'shy',
+                        'sleepy',
+                        'gesture_ack',
+                        'victory',
+                        'tickle',
+                      ],
+                    },
+                  },
+                  'required': ['effect'],
+                },
+              },
+              {
+                'name': 'start_play_activity',
+                'description':
+                    'じゃんけん・だるまさんがころんだ・見せて！クイズ・ダンスパーティーなどの遊びを開始します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'activity': {
+                      'type': 'STRING',
+                      'enum': [
+                        'rock_paper_scissors',
+                        'red_light_green_light',
+                        'show_and_tell',
+                        'dance_party',
+                      ],
+                    },
+                    'prompt': {
+                      'type': 'STRING',
+                      'description': '遊びの補足テーマ（例: 見せてクイズのお題）。',
+                    },
+                  },
+                  'required': ['activity'],
+                },
+              },
+              {
+                'name': 'stop_play_activity',
+                'description': '進行中の遊びモードを終了します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'remember_place',
+                'description': '今いる場所（名前とメモ）をお気に入りスポットとして記憶します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {'type': 'STRING'},
+                    'note': {'type': 'STRING'},
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'go_to_place',
+                'description': '覚えているお気に入りスポットへ自律移動します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {'type': 'STRING'},
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'verify_hide_and_seek_target',
+                'description':
+                    'かくれんぼのターゲット確認時に、カメラに映っている人が探している本人かどうかを確定します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'is_target': {'type': 'BOOLEAN'},
+                    'person_description': {'type': 'STRING'},
+                    'location_note': {'type': 'STRING'},
+                  },
+                  'required': ['is_target'],
+                },
+              },
+              {
+                'name': 'compose_custom_behavior',
+                'description':
+                    'プリセットにない未対応の動作・演出・鳴き声要求に対し、自分の2輪差動駆動・旋回・表情・触覚・'
+                    '任意ピッチ音階(sound_notes)を組み合わせて安全に動的合成・実演します。'
+                    'save_as_skill: true を付けるとオリジナル特技として記憶します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {
+                      'type': 'STRING',
+                      'description': 'アクションまたは特技の短い日本語名（例: 8の字ダッシュ、お化けのマネ）。',
+                    },
+                    'description': {
+                      'type': 'STRING',
+                      'description': 'この動き・創意工夫の短い説明。',
+                    },
+                    'thought_emoji': {'type': 'STRING'},
+                    'thought_text': {'type': 'STRING'},
+                    'mood': {
+                      'type': 'STRING',
+                      'enum': [
+                        'neutral',
+                        'happy',
+                        'curious',
+                        'listening',
+                        'speaking',
+                        'surprised',
+                        'sleepy',
+                      ],
+                    },
+                    'haptic': {
+                      'type': 'STRING',
+                      'enum': [
+                        'purr',
+                        'happy_wag',
+                        'gentle_pulse',
+                        'synth_chirp',
+                        'shiver',
+                        'heartbeat',
+                        'dance',
+                        'smile_chime',
+                      ],
+                    },
+                    'sound_notes': {
+                      'type': 'ARRAY',
+                      'description': '即興作曲する効果音ノート列（最大12音、0Hzで休符）。',
+                      'items': {
+                        'type': 'OBJECT',
+                        'properties': {
+                          'start_hz': {'type': 'NUMBER'},
+                          'end_hz': {'type': 'NUMBER'},
+                          'duration_ms': {'type': 'INTEGER'},
+                          'gain': {'type': 'NUMBER'},
+                        },
+                        'required': ['start_hz', 'duration_ms'],
+                      },
+                    },
+                    'steps': {
+                      'type': 'ARRAY',
+                      'description':
+                          '安全制約付き動作ステップ列（最大16ステップ・合計12秒以内）。',
+                      'items': {
+                        'type': 'OBJECT',
+                        'properties': {
+                          'type': {
+                            'type': 'STRING',
+                            'enum': ['drive_arc', 'turn', 'wait', 'mood'],
+                          },
+                          'left_pct': {'type': 'INTEGER'},
+                          'right_pct': {'type': 'INTEGER'},
+                          'duration_ms': {'type': 'INTEGER'},
+                          'degrees': {'type': 'NUMBER'},
+                          'mood': {'type': 'STRING'},
+                        },
+                        'required': ['type'],
+                      },
+                    },
+                    'save_as_skill': {
+                      'type': 'BOOLEAN',
+                      'description':
+                          '次回から perform_learned_skill で再現できるよう記憶するか。',
+                    },
+                  },
+                  'required': ['name', 'steps'],
+                },
+              },
+              {
+                'name': 'perform_learned_skill',
+                'description': '覚えているオリジナル特技を名前指定で即座に実演します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {'type': 'STRING'},
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'save_world_map',
+                'description':
+                    '現在の ARKit LiDAR 3D マップ（ARWorldMap）と'
+                    '家具セマンティックマップを端末へ永続保存します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'enroll_family_face',
+                'description':
+                    '今フロントカメラに映っている人の顔をオンデバイス（Apple Vision）へ登録し、'
+                    '次回から名前で個人識別できるようにします。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {
+                      'type': 'STRING',
+                      'description': '登録する呼び名（例: パパ、ママ）。',
+                    },
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'generate_daily_diary',
+                'description':
+                    'バックグラウンド熟考脳（Gemini 4 Hydrogen）を使って、'
+                    '今日の会話や遊びを振り返り記憶整理と思い出日記を生成します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'report_capability_gap',
+                'description':
+                    '未対応アクション要求や専用化すべき機能ギャップを記録し、'
+                    'GitHub 連携が設定済みなら自動で Issue を起票します。'
+                    '公開リポジトリ向けのため、個人情報や家族の実名は絶対に含めず'
+                    '一般化して記入すること。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'title': {
+                      'type': 'STRING',
+                      'description': '未対応アクション・機能要望の短い要約タイトル。',
+                    },
+                    'user_request': {
+                      'type': 'STRING',
+                      'description': '個人情報を含まない形に一般化したユーザー要求内容。',
+                    },
+                    'improvised_action': {
+                      'type': 'STRING',
+                      'description': '今回ハードウェア制約の中で代替実演した内容。',
+                    },
+                    'proposed_implementation': {
+                      'type': 'STRING',
+                      'description':
+                          '次回以降より高精度・高効率にこなすための実装改善案。',
+                    },
+                  },
+                  'required': ['title', 'user_request'],
                 },
               },
             ],
@@ -481,6 +844,25 @@ class const GeminiLiveProtocol._() {
     };
   }
 
+  static Map<String, dynamic> buildClientContentMessage({
+    required String text,
+    bool turnComplete = false,
+  }) {
+    return {
+      'clientContent': {
+        'turns': [
+          {
+            'role': 'user',
+            'parts': [
+              {'text': text},
+            ],
+          },
+        ],
+        'turnComplete': turnComplete,
+      },
+    };
+  }
+
   static Map<String, dynamic> buildToolResponseMessage({
     required String id,
     required String name,
@@ -511,11 +893,17 @@ class const GeminiLiveProtocol._() {
     var turnComplete = false;
     String? inputTranscript;
     String? outputTranscript;
+    String? interactionStatus;
+    int? cachedContentTokens;
 
     final serverContent = decoded['serverContent'];
     if (serverContent is Map<String, dynamic>) {
       interrupted = serverContent['interrupted'] == true;
       turnComplete = serverContent['turnComplete'] == true;
+      final rawStatus = serverContent['interactionStatus'];
+      if (rawStatus is String && rawStatus.isNotEmpty) {
+        interactionStatus = rawStatus;
+      }
 
       final inTx = serverContent['inputTranscription'];
       if (inTx is Map<String, dynamic> && inTx['text'] is String) {
@@ -589,6 +977,14 @@ class const GeminiLiveProtocol._() {
       }
     }
 
+    final usageObj = decoded['usageMetadata'];
+    if (usageObj is Map<String, dynamic>) {
+      final cached = usageObj['cachedContentTokenCount'];
+      if (cached is num) {
+        cachedContentTokens = cached.toInt();
+      }
+    }
+
     return GeminiLiveServerEvent(
       setupComplete: setupComplete,
       interrupted: interrupted,
@@ -600,6 +996,8 @@ class const GeminiLiveProtocol._() {
       resumptionHandle: resumptionHandle,
       resumptionResumable: resumptionResumable,
       goAwayTimeLeft: goAwayTimeLeft,
+      interactionStatus: interactionStatus,
+      cachedContentTokens: cachedContentTokens,
     );
   }
 }
