@@ -52,5 +52,15 @@ import UIKit
     ) {
       LocationPlugin.register(with: locationRegistrar)
     }
+    if let notificationRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "NotificationPlugin"
+    ) {
+      NotificationPlugin.register(with: notificationRegistrar)
+    }
+    if let musicRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "MusicPlugin"
+    ) {
+      MusicPlugin.register(with: musicRegistrar)
+    }
   }
 }

@@ -15,10 +15,13 @@ import 'package:ai_bot_app/data/haptics_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
 import 'package:ai_bot_app/data/location_service.dart';
 import 'package:ai_bot_app/data/memory_repository.dart';
+import 'package:ai_bot_app/data/music_service.dart';
+import 'package:ai_bot_app/data/notification_service.dart';
 import 'package:ai_bot_app/data/reflection_brain_service.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/data/thermal_monitor_service.dart';
 import 'package:ai_bot_app/data/wake_word_service.dart';
+import 'package:ai_bot_app/data/weather_service.dart';
 import 'package:ai_bot_app/domain/ambient_senses.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/body_sense.dart';
@@ -78,6 +81,18 @@ final calendarServiceProvider = Provider<CalendarService>(
 
 final locationServiceProvider = Provider<LocationService>(
   (ref) => LocationService(),
+);
+
+final notificationServiceProvider = Provider<NotificationService>(
+  (ref) => NotificationService(),
+);
+
+final weatherServiceProvider = Provider<WeatherService>(
+  (ref) => WeatherService(),
+);
+
+final musicServiceProvider = Provider<MusicService>(
+  (ref) => MusicService(),
 );
 
 final thermalMonitorServiceProvider = Provider<ThermalMonitorService>(
@@ -285,6 +300,9 @@ class RobotController() extends Notifier<RobotUiState> {
   double _lastTargetCenterX = 0.5;
   static const _searchTimeout = Duration(milliseconds: 3500);
 
+  final Map<String, Timer> _activeForegroundTimers = <String, Timer>{};
+  final Set<String> _announcedEventKeys = <String>{};
+  DateTime? _lastUpcomingEventCheckAt;
   Timer? _petResetTimer;
   Timer? _petLiveIdleTimer;
   Timer? _liveIdleTimer;
@@ -424,6 +442,10 @@ class RobotController() extends Notifier<RobotUiState> {
   HapticsService get _haptics => ref.read(hapticsServiceProvider);
   CalendarService get _calendar => ref.read(calendarServiceProvider);
   LocationService get _location => ref.read(locationServiceProvider);
+  NotificationService get _notifications =>
+      ref.read(notificationServiceProvider);
+  WeatherService get _weather => ref.read(weatherServiceProvider);
+  MusicService get _music => ref.read(musicServiceProvider);
   ThermalMonitorService get _thermal => ref.read(thermalMonitorServiceProvider);
   WakeWordService get _wakeWord => ref.read(wakeWordServiceProvider);
   LiveAudioService get _audio => ref.read(liveAudioServiceProvider);
@@ -1327,6 +1349,10 @@ class RobotController() extends Notifier<RobotUiState> {
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();
     _petResetTimer?.cancel();
+    for (final timer in _activeForegroundTimers.values) {
+      timer.cancel();
+    }
+    _activeForegroundTimers.clear();
     _petLiveIdleTimer?.cancel();
     _cancelLiveIdleTimer();
     _turnCompleteGraceTimer?.cancel();

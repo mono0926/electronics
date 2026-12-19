@@ -109,6 +109,55 @@ extension RobotControllerCompanion on RobotController {
     await _enqueueActions(actions);
   }
 
+  Future<void> _maybeAnnounceUpcomingEvent(DateTime now) async {
+    final last = _lastUpcomingEventCheckAt;
+    if (last != null && now.difference(last) < const Duration(minutes: 2)) {
+      return;
+    }
+    _lastUpcomingEventCheckAt = now;
+    if (kIsWeb) {
+      return;
+    }
+    final res = await _calendar.getEvents(
+      start: now,
+      end: now.add(const Duration(minutes: 16)),
+      maxEvents: 5,
+    );
+    if (!res.authorized || !_ref.mounted || _ui.isNightMode) {
+      return;
+    }
+    for (final ev in res.events) {
+      if (ev.isAllDay || ev.startIso.isEmpty) {
+        continue;
+      }
+      final start = DateTime.tryParse(ev.startIso)?.toLocal();
+      if (start == null) {
+        continue;
+      }
+      final diffMin = start.difference(now).inMinutes;
+      if (diffMin < 0 || diffMin > 15) {
+        continue;
+      }
+      final key = '${ev.id.isNotEmpty ? ev.id : ev.title}_${ev.startIso}';
+      if (_announcedEventKeys.contains(key)) {
+        continue;
+      }
+      _announcedEventKeys.add(key);
+      if (_announcedEventKeys.length > 64) {
+        _announcedEventKeys.remove(_announcedEventKeys.first);
+      }
+      final label = diffMin <= 1 ? 'もうすぐ' : 'あと約$diffMin分で';
+      _showThought('📅', '$label「${ev.title}」の時間だよ');
+      if (_live.isConnected) {
+        _live.sendText(
+          '[予定リマインダー] $labelカレンダーの予定「${ev.title}」が始まります。'
+          'やさしく短くひとこと教えてあげてね。',
+        );
+      }
+      break;
+    }
+  }
+
   void _startLifeTimer() {
     _lifeTimer?.cancel();
     _lastLifeTickAt = DateTime.now();
@@ -150,6 +199,8 @@ extension RobotControllerCompanion on RobotController {
         ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
       return;
     }
+
+    unawaited(_maybeAnnounceUpcomingEvent(now));
 
     final canMoveSafely =
         !_ui.telemetry.isCliffBlocked && !_ui.telemetry.isEstopActive;

@@ -144,6 +144,16 @@ class const GeminiLiveProtocol._() {
             '- 「今日の予定は？」「明日の予定」「今週のスケジュール」など'
             'カレンダーの質問には、get_calendar_events ツールを使って読み取り専用で確認し、'
             '親しみやすく答えてください（予定内容は公開Issue等へ絶対に記載しないこと）。\n'
+            '- 「買い物リストに〇〇入れて」「今日やること」「完了にして」には '
+            'get_reminders / add_reminder / complete_reminder を使ってください。\n'
+            '- 「3分測って」「タイマー止めて」「今いくつタイマーある？」には '
+            'set_timer / cancel_timer / list_timers を使ってください。\n'
+            '- 「この文字読んで」「プリントの漢字教えて」「賞味期限見て」には '
+            'read_visible_text（オンデバイス OCR）を使ってください。\n'
+            '- 「今の気温」「降水確率」「明日傘いる？」など天気の数値が必要なときは '
+            'get_weather を優先して使い、必要に応じて Google 検索も併用してください'
+            '（住所・地名・緯度経度・予定・リマインダー内容は公開Issue等へ絶対に記載しないこと）。\n'
+            '- 「音楽かけて」「曲止めて」「次の曲」「前の曲」には control_music を使ってください。\n'
             '- 天気・ニュース・営業時間・周辺スポットなどリアルタイム情報が必要な質問には、'
             '必要に応じて get_current_location で現在地を確認したうえで、'
             'Google 検索を使って調べて答えてください'
@@ -260,6 +270,138 @@ class const GeminiLiveProtocol._() {
                       'description': '取得する日数（1〜14、既定: 2）。',
                     },
                   },
+                },
+              },
+              {
+                'name': 'get_reminders',
+                'description':
+                    'iPhone のリマインダー（買い物リスト・やること等）を取得します。'
+                    '内容は公開 Issue へ転記してはいけません。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'include_completed': {'type': 'BOOLEAN'},
+                    'max_items': {'type': 'INTEGER'},
+                  },
+                },
+              },
+              {
+                'name': 'add_reminder',
+                'description': 'iPhone のリマインダーに項目を新規追加します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'title': {'type': 'STRING'},
+                    'due_iso': {
+                      'type': 'STRING',
+                      'description': '任意。ISO8601 形式の期限日時。',
+                    },
+                    'list_title': {
+                      'type': 'STRING',
+                      'description': '任意。追加先リスト名（例: 買い物）。',
+                    },
+                  },
+                  'required': ['title'],
+                },
+              },
+              {
+                'name': 'complete_reminder',
+                'description': '指定した ID またはタイトルのリマインダーを完了にします。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'id': {'type': 'STRING'},
+                    'title': {'type': 'STRING'},
+                  },
+                },
+              },
+              {
+                'name': 'set_timer',
+                'description': '指定秒数のタイマーを予約します（OSローカル通知＋前面お知らせ）。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'seconds': {
+                      'type': 'INTEGER',
+                      'description': 'タイマーの秒数（1〜604800）。',
+                    },
+                    'label': {
+                      'type': 'STRING',
+                      'description': 'タイマー名（例: ラーメン、お片付け）。',
+                    },
+                  },
+                  'required': ['seconds'],
+                },
+              },
+              {
+                'name': 'cancel_timer',
+                'description': '予約済みタイマーをキャンセルします。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'id': {'type': 'STRING'},
+                    'all': {'type': 'BOOLEAN'},
+                  },
+                },
+              },
+              {
+                'name': 'list_timers',
+                'description': '現在予約中のタイマー一覧を取得します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'read_visible_text',
+                'description':
+                    'カメラに映っている文字（プリント・絵本・賞味期限等）を'
+                    'オンデバイス OCR（無料・高速・日本語対応）で読み取ります。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'source': {
+                      'type': 'STRING',
+                      'enum': ['rear', 'front'],
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'get_weather',
+                'description':
+                    'Open-Meteo から現在と今日・明日の天気・気温・降水確率を取得します。'
+                    '座標未指定なら現在地を自動取得します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'latitude': {'type': 'NUMBER'},
+                    'longitude': {'type': 'NUMBER'},
+                    'area_name': {'type': 'STRING'},
+                  },
+                },
+              },
+              {
+                'name': 'control_music',
+                'description': 'iPhone の音楽再生（再生・一時停止・次曲・前曲・状態確認）を制御します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'action': {
+                      'type': 'STRING',
+                      'enum': ['play', 'pause', 'next', 'previous', 'status'],
+                    },
+                  },
+                  'required': ['action'],
                 },
               },
               {

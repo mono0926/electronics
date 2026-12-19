@@ -2,9 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_bot_app/data/calendar_service.dart';
+import 'package:ai_bot_app/data/dual_camera_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/data/location_service.dart';
+import 'package:ai_bot_app/data/music_service.dart';
+import 'package:ai_bot_app/data/notification_service.dart';
+import 'package:ai_bot_app/data/weather_service.dart';
+import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,7 +38,7 @@ void main() {
 
     test(
       'builds setup message with memory, compression, googleSearch, '
-      'and 34 tools',
+      'and 43 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
@@ -170,7 +175,7 @@ void main() {
             .cast<Map<String, dynamic>>()
             .firstWhere((t) => t.containsKey('functionDeclarations'));
         final decls = fnTool['functionDeclarations'] as List<dynamic>;
-        expect(decls.length, 34);
+        expect(decls.length, 43);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -208,6 +213,15 @@ void main() {
             'get_current_time',
             'get_current_location',
             'get_calendar_events',
+            'get_reminders',
+            'add_reminder',
+            'complete_reminder',
+            'set_timer',
+            'cancel_timer',
+            'list_timers',
+            'read_visible_text',
+            'get_weather',
+            'control_music',
           ]),
         );
       },
@@ -508,6 +522,151 @@ void main() {
       final missing = await svc.getCurrentLocation();
       expect(missing.authorized, isFalse);
       expect(missing.status, 'unavailable');
+    });
+  });
+
+  group('Lifestyle services & memory prompt priority', () {
+    setUp(TestWidgetsFlutterBinding.ensureInitialized);
+
+    test('WeatherService parses Open-Meteo response and WMO codes', () async {
+      final svc = WeatherService(
+        getJson: (uri) async {
+          expect(uri.host, 'api.open-meteo.com');
+          return jsonEncode({
+            'current': {
+              'temperature_2m': 14.5,
+              'apparent_temperature': 13.0,
+              'weather_code': 1,
+              'wind_speed_10m': 8.2,
+            },
+            'daily': {
+              'weather_code': [1, 61],
+              'temperature_2m_max': [17.0, 12.0],
+              'temperature_2m_min': [7.0, 6.0],
+              'precipitation_probability_max': [10, 80],
+            },
+          });
+        },
+      );
+      final res = await svc.fetchWeather(
+        latitude: 35.6812,
+        longitude: 139.7671,
+        areaName: '東京都千代田区',
+      );
+      expect(res['ok'], isTrue);
+      expect(res['current_weather'], '晴れ');
+      expect(res['tomorrow_weather'], '雨');
+      expect(res['tomorrow_precip_prob_pct'], 80);
+    });
+
+    test(
+      'NotificationService, MusicService, OCR & Reminders contracts',
+      () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const notifCh = MethodChannel('ai_bot/notifications');
+      const musicCh = MethodChannel('ai_bot/music');
+      const camCh = MethodChannel('ai_bot/camera');
+      const calCh = MethodChannel('ai_bot/calendar');
+      addTearDown(() {
+        messenger
+          ..setMockMethodCallHandler(notifCh, null)
+          ..setMockMethodCallHandler(musicCh, null)
+          ..setMockMethodCallHandler(camCh, null)
+          ..setMockMethodCallHandler(calCh, null);
+      });
+
+      messenger
+        ..setMockMethodCallHandler(notifCh, (call) async {
+          return switch (call.method) {
+            'scheduleTimer' => {'scheduled': true, 'id': 't1'},
+            'listTimers' => {
+              'timers': [
+                {'id': 't1', 'label': 'ラーメン'},
+              ],
+            },
+            'cancelTimer' => {'cancelled': true, 'count': 1},
+            _ => null,
+          };
+        })
+        ..setMockMethodCallHandler(
+          musicCh,
+          (call) async => {'ok': true, 'authorized': true, 'isPlaying': true},
+        )
+        ..setMockMethodCallHandler(
+          camCh,
+          (call) async => {
+            'ok': true,
+            'source': 'rear',
+            'text': '牛乳 2026-12-25',
+            'lines': ['牛乳 2026-12-25'],
+          },
+        )
+        ..setMockMethodCallHandler(calCh, (call) async {
+          return switch (call.method) {
+            'getReminders' => {
+              'authorized': true,
+              'reminders': [
+                {'id': 'r1', 'title': '牛乳を買う', 'completed': false},
+              ],
+            },
+            'addReminder' => {'authorized': true, 'added': true, 'id': 'r2'},
+            'completeReminder' => {'authorized': true, 'completed': true},
+            _ => null,
+          };
+        });
+
+      final notif = NotificationService();
+      expect(
+        (await notif.scheduleTimer(id: 't1', label: 'ラーメン', seconds: 180))[
+          'scheduled'
+        ],
+        isTrue,
+      );
+      expect(await notif.listTimers(), hasLength(1));
+      expect((await notif.cancelTimer(id: 't1'))['cancelled'], isTrue);
+
+      final music = MusicService();
+      expect((await music.control('play'))['isPlaying'], isTrue);
+
+      final cam = DualCameraService();
+      expect((await cam.recognizeText())['text'], '牛乳 2026-12-25');
+
+      final cal = CalendarService();
+      final rems = await cal.getReminders();
+      expect(rems.authorized, isTrue);
+      expect(rems.reminders.first.title, '牛乳を買う');
+      expect((await cal.addReminder(title: '卵を買う'))['added'], isTrue);
+      expect((await cal.completeReminder(id: 'r1'))['completed'], isTrue);
+    });
+
+    test('buildPromptMemoryBlock prioritizes recent turns and 3 diaries', () {
+      var snap = BotMemorySnapshot.empty;
+      for (var i = 0; i < 4; i++) {
+        snap = snap.addDiaryEntry(
+          DiaryEntry(
+            id: 'd$i',
+            dateKey: '2026-12-1${5 + i}',
+            title: '日記$i',
+            summary: 'まとめ$i',
+            createdAt: DateTime(2026, 12, 15 + i),
+          ),
+        );
+      }
+      for (var i = 0; i < 35; i++) {
+        snap = snap.addFact(
+          category: 'episode',
+          content: 'とても長い記憶テキスト_${i}_${'あ' * 120}',
+        );
+      }
+      snap = snap.appendTurn(role: 'user', text: '直近の会話ターン');
+
+      final block = snap.buildPromptMemoryBlock(assistantName: 'みみ');
+      expect(block, contains('直近の会話ターン'));
+      expect(block, contains('日記3'));
+      expect(block, contains('日記2'));
+      expect(block, contains('日記1'));
+      expect(block, isNot(contains('日記0')));
     });
   });
 }

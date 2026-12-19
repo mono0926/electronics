@@ -426,6 +426,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       let maxWidth = args?["maxWidth"] as? Int ?? 640
       let quality = args?["quality"] as? Double ?? 0.65
       captureJpeg(mode: mode, maxWidth: maxWidth, quality: quality, result: result)
+    case "recognizeText":
+      let args = call.arguments as? [String: Any]
+      let source = (args?["source"] as? String)?.lowercased() ?? "rear"
+      recognizeText(source: source, result: result)
     case "enrollFace":
       let args = call.arguments as? [String: Any]
       let rawName = args?["name"] as? String ?? ""
@@ -1740,6 +1744,64 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
           DispatchQueue.main.async {
             result(["enrolled": false, "sampleCount": 0, "names": names, "error": error.localizedDescription])
           }
+        }
+      }
+    }
+  }
+
+  private func recognizeText(source: String, result: @escaping FlutterResult) {
+    encodeQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async {
+          result(["ok": false, "text": "", "lines": [String](), "error": "disposed"])
+        }
+        return
+      }
+      self.frameLock.lock()
+      let rear = self.latestRearImage
+      let front = self.latestFrontImage
+      self.frameLock.unlock()
+
+      let target: CGImage?
+      let usedSource: String
+      if source == "front" {
+        target = front ?? rear
+        usedSource = front != nil ? "front" : "rear"
+      } else {
+        target = rear ?? front
+        usedSource = rear != nil ? "rear" : "front"
+      }
+      guard let cgImage = target else {
+        DispatchQueue.main.async {
+          result(["ok": false, "text": "", "lines": [String](), "error": "no_camera_frame"])
+        }
+        return
+      }
+
+      let req = VNRecognizeTextRequest()
+      req.recognitionLevel = .accurate
+      req.usesLanguageCorrection = true
+      req.recognitionLanguages = ["ja-JP", "en-US"]
+      let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+      do {
+        try handler.perform([req])
+        let lines = (req.results ?? [])
+          .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .filter { !$0.isEmpty }
+          .prefix(40)
+        let lineArray = Array(lines)
+        let joined = String(lineArray.joined(separator: "\n").prefix(1200))
+        DispatchQueue.main.async {
+          result([
+            "ok": true,
+            "source": usedSource,
+            "text": joined,
+            "lines": lineArray,
+          ])
+        }
+      } catch {
+        DispatchQueue.main.async {
+          result(["ok": false, "text": "", "lines": [String](), "error": "ocr_failed"])
         }
       }
     }

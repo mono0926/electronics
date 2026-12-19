@@ -1247,6 +1247,131 @@ extension RobotControllerLive on RobotController {
           if (!calRes.authorized)
             'message': 'iPhone の「設定」→「プライバシーとセキュリティ」→「カレンダー」で許可してください。',
         };
+      case 'get_reminders':
+        final includeCompleted = call.args['include_completed'] == true;
+        final maxItems = (_asNum(call.args['max_items'])?.round() ?? 20).clamp(
+          1,
+          30,
+        );
+        final remRes = await _calendar.getReminders(
+          includeCompleted: includeCompleted,
+          maxItems: maxItems,
+        );
+        result = {
+          'authorized': remRes.authorized,
+          if (remRes.status != null) 'status': remRes.status,
+          'count': remRes.reminders.length,
+          'reminders': [for (final r in remRes.reminders) r.toToolJson()],
+          if (!remRes.authorized)
+            'message': 'iPhone の「設定」→「プライバシーとセキュリティ」→「リマインダー」で許可してください。',
+        };
+      case 'add_reminder':
+        final title = _asString(call.args['title'])?.trim() ?? '';
+        final dueIso = _asString(call.args['due_iso'])?.trim();
+        final listTitle = _asString(call.args['list_title'])?.trim();
+        final due = (dueIso != null && dueIso.isNotEmpty)
+            ? DateTime.tryParse(dueIso)
+            : null;
+        result = await _calendar.addReminder(
+          title: title,
+          due: due,
+          listTitle: listTitle,
+        );
+      case 'complete_reminder':
+        result = await _calendar.completeReminder(
+          id: _asString(call.args['id']),
+          title: _asString(call.args['title']),
+        );
+      case 'set_timer':
+        final seconds = (_asNum(call.args['seconds'])?.round() ?? 0).clamp(
+          1,
+          604800,
+        );
+        final label = _asString(call.args['label'])?.trim();
+        final effectiveLabel =
+            (label == null || label.isEmpty) ? 'タイマー' : label;
+        final timerId = 't_${DateTime.now().microsecondsSinceEpoch}';
+        final schedRes = await _notifications.scheduleTimer(
+          id: timerId,
+          label: effectiveLabel,
+          seconds: seconds,
+        );
+        if (seconds <= 7200) {
+          _activeForegroundTimers[timerId]?.cancel();
+          _activeForegroundTimers[timerId] = Timer(
+            Duration(seconds: seconds),
+            () {
+              _activeForegroundTimers.remove(timerId);
+              if (!_ref.mounted) {
+                return;
+              }
+              _showThought('⏰', '$effectiveLabel の時間だよ！');
+              if (!_ui.isNightMode) {
+                unawaited(_playEffect(RobotSoundEffect.happy));
+              }
+              if (_live.isConnected) {
+                _live.sendText(
+                  '[タイマー完了] 「$effectiveLabel」の時間になりました！明るく短く教えてあげてね。',
+                );
+              }
+            },
+          );
+        }
+        result = {
+          ...schedRes,
+          'foreground_timer_armed': seconds <= 7200,
+          'id': timerId,
+          'label': effectiveLabel,
+          'seconds': seconds,
+        };
+      case 'cancel_timer':
+        final id = _asString(call.args['id'])?.trim();
+        final cancelAll = call.args['all'] == true;
+        if (cancelAll) {
+          for (final t in _activeForegroundTimers.values) {
+            t.cancel();
+          }
+          _activeForegroundTimers.clear();
+        } else if (id != null && id.isNotEmpty) {
+          _activeForegroundTimers.remove(id)?.cancel();
+        }
+        result = await _notifications.cancelTimer(id: id, all: cancelAll);
+      case 'list_timers':
+        result = {'timers': await _notifications.listTimers()};
+      case 'read_visible_text':
+        final source = _asString(call.args['source'])?.toLowerCase() ?? 'rear';
+        result = await _camera.recognizeText(
+          source: source == 'front' ? 'front' : 'rear',
+        );
+      case 'get_weather':
+        var lat = _asNum(call.args['latitude'])?.toDouble();
+        var lon = _asNum(call.args['longitude'])?.toDouble();
+        var areaName = _asString(call.args['area_name'])?.trim() ?? '';
+        if (lat == null || lon == null) {
+          final loc = await _location.getCurrentLocation();
+          if (!loc.authorized || !loc.hasCoordinates) {
+            result = {
+              'ok': false,
+              ...loc.toToolJson(),
+              'message': '位置情報が取得できなかったため、地域名を教えてもらうか設定で許可してください。',
+            };
+            break;
+          }
+          lat = loc.latitude!;
+          lon = loc.longitude!;
+          if (areaName.isEmpty) {
+            areaName = loc.areaName;
+          }
+        }
+        result = await _weather.fetchWeather(
+          latitude: lat,
+          longitude: lon,
+          areaName: areaName,
+        );
+      case 'control_music':
+        final action =
+            _asString(call.args['action'])?.toLowerCase() ?? 'status';
+        result = await _music.control(action);
       case 'report_capability_gap':
         final title = _asString(call.args['title'])?.trim() ?? '';
         final userReq = _asString(call.args['user_request'])?.trim() ?? '';

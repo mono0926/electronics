@@ -849,6 +849,29 @@ class const BotMemorySnapshot({
         'なでなで${bond.petCount}回・あそび${bond.playCount}回）',
       );
     }
+    // 直近会話・直近3日分の日記を先頭側に優先配置し、長期記憶が多くても文脈が切れないようにする
+    if (recentTurns.isNotEmpty) {
+      if (buf.isNotEmpty) {
+        buf.writeln();
+      }
+      buf.writeln('【前回の会話のあらすじ】');
+      for (final turn in recentTurns) {
+        final speaker = turn.role == 'user' ? 'ユーザー' : assistantName;
+        buf.writeln('- $speaker: ${turn.text}');
+      }
+    }
+    if (diaryEntries.isNotEmpty) {
+      if (buf.isNotEmpty) {
+        buf.writeln();
+      }
+      final recentDiaries = diaryEntries.length > 3
+          ? diaryEntries.sublist(diaryEntries.length - 3)
+          : diaryEntries;
+      buf.writeln('【直近の思い出日記】');
+      for (final entry in recentDiaries) {
+        buf.writeln('- (${entry.dateKey}) ${entry.title}: ${entry.summary}');
+      }
+    }
     if (facts.isNotEmpty) {
       if (buf.isNotEmpty) {
         buf.writeln();
@@ -879,25 +902,6 @@ class const BotMemorySnapshot({
       for (final skill in skills) {
         final desc = skill.description.isEmpty ? '' : '（${skill.description}）';
         buf.writeln('- ${skill.name}$desc');
-      }
-    }
-    if (diaryEntries.isNotEmpty) {
-      if (buf.isNotEmpty) {
-        buf.writeln();
-      }
-      final latest = diaryEntries.last;
-      buf
-        ..writeln('【直近の思い出日記 (${latest.dateKey})】')
-        ..writeln('- ${latest.title}: ${latest.summary}');
-    }
-    if (recentTurns.isNotEmpty) {
-      if (buf.isNotEmpty) {
-        buf.writeln();
-      }
-      buf.writeln('【前回の会話のあらすじ】');
-      for (final turn in recentTurns) {
-        final speaker = turn.role == 'user' ? 'ユーザー' : assistantName;
-        buf.writeln('- $speaker: ${turn.text}');
       }
     }
     final result = buf.toString().trimRight();

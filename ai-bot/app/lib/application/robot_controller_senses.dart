@@ -4,9 +4,17 @@ part of 'robot_controller.dart';
 /// 動的アクション合成（compose_custom_behavior）・特技記憶・熟考日記・GitHub 自動起票。
 extension RobotControllerSenses on RobotController {
   String _buildRichLiveContextBlock() {
-    final dayPhase = DayPhase.fromDateTime(DateTime.now());
+    final now = DateTime.now();
+    const weekdaysJa = ['月', '火', '水', '木', '金', '土', '日'];
+    final dateTimeLabel =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')} '
+        '(${weekdaysJa[now.weekday - 1]}) '
+        '${now.hour.toString().padLeft(2, '0')}:'
+        '${now.minute.toString().padLeft(2, '0')}';
+    final dayPhase = DayPhase.fromDateTime(now);
     final parts = <String>[
-      '【現在のコンテキスト】${_ui.drives.buildPromptSummary(dayPhase)}',
+      '【現在のコンテキスト】現在時刻 $dateTimeLabel / ${_ui.drives.buildPromptSummary(dayPhase)}',
     ];
     final person = _ui.activePersonName;
     if (person != null && person.isNotEmpty) {

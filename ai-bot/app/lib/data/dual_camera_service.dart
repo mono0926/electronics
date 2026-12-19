@@ -250,6 +250,32 @@ class DualCameraService() {
     }
   }
 
+  /// 最新カメラフレームからオンデバイス OCR（日本語・英語）で文字を読み取る。
+  Future<Map<String, dynamic>> recognizeText({String source = 'rear'}) async {
+    try {
+      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'recognizeText',
+        {'source': source},
+      );
+      return res ??
+          {'ok': false, 'text': '', 'lines': const <String>[], 'error': 'none'};
+    } on MissingPluginException {
+      return {
+        'ok': false,
+        'text': '',
+        'lines': const <String>[],
+        'error': 'unavailable',
+      };
+    } on PlatformException {
+      return {
+        'ok': false,
+        'text': '',
+        'lines': const <String>[],
+        'error': 'ocr_failed',
+      };
+    }
+  }
+
   Future<({bool enrolled, int sampleCount, List<String> names, String? error})>
   enrollFace(String name) async {
     final trimmed = name.trim();
