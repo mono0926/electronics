@@ -47,5 +47,10 @@ import UIKit
     ) {
       CalendarPlugin.register(with: calendarRegistrar)
     }
+    if let locationRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "LocationPlugin"
+    ) {
+      LocationPlugin.register(with: locationRegistrar)
+    }
   }
 }

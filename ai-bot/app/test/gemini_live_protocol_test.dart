@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:ai_bot_app/data/calendar_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
+import 'package:ai_bot_app/data/location_service.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,7 +33,7 @@ void main() {
 
     test(
       'builds setup message with memory, compression, googleSearch, '
-      'and 33 tools',
+      'and 34 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
@@ -169,7 +170,7 @@ void main() {
             .cast<Map<String, dynamic>>()
             .firstWhere((t) => t.containsKey('functionDeclarations'));
         final decls = fnTool['functionDeclarations'] as List<dynamic>;
-        expect(decls.length, 33);
+        expect(decls.length, 34);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -205,6 +206,7 @@ void main() {
             'generate_daily_diary',
             'report_capability_gap',
             'get_current_time',
+            'get_current_location',
             'get_calendar_events',
           ]),
         );
@@ -454,6 +456,56 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
       final missing = await svc.getEvents(start: start, end: end);
+      expect(missing.authorized, isFalse);
+      expect(missing.status, 'unavailable');
+    });
+  });
+
+  group('LocationService channel contract', () {
+    const channel = MethodChannel('ai_bot/location');
+
+    setUp(TestWidgetsFlutterBinding.ensureInitialized);
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('parses location response and handles denied / missing', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'getCurrentLocation');
+            expect(call.arguments, {'forceRefresh': true});
+            return {
+              'authorized': true,
+              'latitude': 35.6812,
+              'longitude': 139.7671,
+              'accuracyM': 100.0,
+              'areaName': '東京都千代田区',
+              'country': '日本',
+            };
+          });
+
+      final svc = LocationService();
+      final ok = await svc.getCurrentLocation(forceRefresh: true);
+      expect(ok.authorized, isTrue);
+      expect(ok.hasCoordinates, isTrue);
+      expect(ok.areaName, '東京都千代田区');
+      expect(ok.toToolJson()['area_name'], '東京都千代田区');
+      expect(ok.toToolJson()['accuracy_m'], 100.0);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            channel,
+            (call) async => {'authorized': false, 'status': 'denied'},
+          );
+      final denied = await svc.getCurrentLocation();
+      expect(denied.authorized, isFalse);
+      expect(denied.hasCoordinates, isFalse);
+      expect(denied.status, 'denied');
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      final missing = await svc.getCurrentLocation();
       expect(missing.authorized, isFalse);
       expect(missing.status, 'unavailable');
     });

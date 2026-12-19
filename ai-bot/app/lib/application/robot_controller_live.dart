@@ -1218,6 +1218,12 @@ extension RobotControllerLive on RobotController {
           'time_of_day': timeOfDay,
           'time_zone': now.timeZoneName,
         };
+      case 'get_current_location':
+        final forceRefresh = call.args['force_refresh'] == true;
+        final locRes = await _location.getCurrentLocation(
+          forceRefresh: forceRefresh,
+        );
+        result = locRes.toToolJson();
       case 'get_calendar_events':
         final now = DateTime.now();
         final todayStart = DateTime(now.year, now.month, now.day);

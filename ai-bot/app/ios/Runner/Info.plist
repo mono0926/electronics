@@ -18,6 +18,8 @@
 	<string>今日や明日の予定を読み上げて会話に活かすためにカレンダー（読み取り専用）を使用します。</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>今日や明日の予定を読み上げて会話に活かすためにカレンダー（読み取り専用）を使用します。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>現在地の天気や周辺情報など、場所に応じた会話をするために使用中のみ位置情報を取得します。</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

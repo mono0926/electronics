@@ -144,8 +144,10 @@ class const GeminiLiveProtocol._() {
             '- 「今日の予定は？」「明日の予定」「今週のスケジュール」など'
             'カレンダーの質問には、get_calendar_events ツールを使って読み取り専用で確認し、'
             '親しみやすく答えてください（予定内容は公開Issue等へ絶対に記載しないこと）。\n'
-            '- 天気・ニュース・営業時間・最新情報などリアルタイム情報が必要な質問には、'
-            'Google 検索を使って調べて答えてください（地域が不明な天気の質問は場所を軽く確認すること）。\n'
+            '- 天気・ニュース・営業時間・周辺スポットなどリアルタイム情報が必要な質問には、'
+            '必要に応じて get_current_location で現在地を確認したうえで、'
+            'Google 検索を使って調べて答えてください'
+            '（住所・地名・緯度経度は公開Issue等へ絶対に記載しないこと）。\n'
             '- 「〇〇の顔を覚えて」には enroll_family_face、'
             '「お部屋のマップを保存して」には save_world_map、'
             '「今日の日記を書いて」には generate_daily_diary を使ってください。';
@@ -220,6 +222,23 @@ class const GeminiLiveProtocol._() {
                 'parameters': {
                   'type': 'OBJECT',
                   'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'get_current_location',
+                'description':
+                    'iPhone の現在地（市区町村名・丸め緯度経度・精度）をオンデマンド単発取得します。'
+                    '天気や周辺情報の会話時に使用してください。'
+                    'プライバシー保護のため住所・地名・座標を公開 Issue 等へ転記してはいけません。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'force_refresh': {
+                      'type': 'BOOLEAN',
+                      'description': '5分キャッシュを無視して再取得する場合に true。',
+                    },
+                  },
                 },
               },
               {

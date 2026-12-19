@@ -13,6 +13,7 @@ import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/data/haptics_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
+import 'package:ai_bot_app/data/location_service.dart';
 import 'package:ai_bot_app/data/memory_repository.dart';
 import 'package:ai_bot_app/data/reflection_brain_service.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
@@ -73,6 +74,10 @@ final hapticsServiceProvider = Provider<HapticsService>(
 
 final calendarServiceProvider = Provider<CalendarService>(
   (ref) => CalendarService(),
+);
+
+final locationServiceProvider = Provider<LocationService>(
+  (ref) => LocationService(),
 );
 
 final thermalMonitorServiceProvider = Provider<ThermalMonitorService>(
@@ -418,6 +423,7 @@ class RobotController() extends Notifier<RobotUiState> {
   DualCameraService get _camera => ref.read(dualCameraServiceProvider);
   HapticsService get _haptics => ref.read(hapticsServiceProvider);
   CalendarService get _calendar => ref.read(calendarServiceProvider);
+  LocationService get _location => ref.read(locationServiceProvider);
   ThermalMonitorService get _thermal => ref.read(thermalMonitorServiceProvider);
   WakeWordService get _wakeWord => ref.read(wakeWordServiceProvider);
   LiveAudioService get _audio => ref.read(liveAudioServiceProvider);
