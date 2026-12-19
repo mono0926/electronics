@@ -9,6 +9,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
   static const _keyToken = 'ai_bot_gemini_ephemeral_token';
   static const _keyModel = 'ai_bot_gemini_model';
   static const _keyBlePin = 'ai_bot_ble_pin';
+  static const _keyLastBleDeviceId = 'ai_bot_last_ble_device_id';
   static const _keyMaxSpeed = 'ai_bot_max_speed';
   static const _keyLeftTrim = 'ai_bot_left_trim';
   static const _keyRightTrim = 'ai_bot_right_trim';
@@ -178,5 +179,25 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
       _storage.write(key: _keyFaceStyle, value: settings.faceStyle.name),
     ]);
     _lastLoadFailed = false;
+  }
+
+  /// 最後に認証接続に成功した BLE デバイス ID（OS 自動再接続用）を読み込む。
+  Future<String?> loadLastBleDeviceId() async {
+    try {
+      final raw = (await _storage.read(key: _keyLastBleDeviceId))?.trim();
+      return (raw == null || raw.isEmpty) ? null : raw;
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
+  /// 最後に認証接続に成功した BLE デバイス ID を保存（`null`/空文字で削除）する。
+  Future<void> saveLastBleDeviceId(String? deviceId) async {
+    final trimmed = deviceId?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      await _storage.delete(key: _keyLastBleDeviceId);
+    } else {
+      await _storage.write(key: _keyLastBleDeviceId, value: trimmed);
+    }
   }
 }

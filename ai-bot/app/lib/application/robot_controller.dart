@@ -53,7 +53,11 @@ final arkitSpatialServiceProvider = Provider<ArkitSpatialService>(
 );
 
 final bleServiceProvider = Provider<BleRobotService>((ref) {
-  final svc = BleRobotService();
+  final svc = BleRobotService(
+    onConnectedDeviceId: (id) {
+      unawaited(ref.read(settingsRepositoryProvider).saveLastBleDeviceId(id));
+    },
+  );
   ref.onDispose(() => unawaited(svc.dispose()));
   return svc;
 });
@@ -527,8 +531,10 @@ class RobotController() extends Notifier<RobotUiState> {
     if (pendingPetCue != null && loadedSettings.hasGeminiCredentials) {
       unawaited(_startPetTriggeredLiveSession(pendingPetCue));
     }
+    final lastBleDeviceId = await _settingsRepo.loadLastBleDeviceId();
     _ble
       ..setAuthPin(loadedSettings.blePin)
+      ..setPreferredDeviceId(lastBleDeviceId)
       ..setDemoMode(loadedSettings.demoMode);
 
     _bleStatusSub = _ble.statusStream.listen((status) {

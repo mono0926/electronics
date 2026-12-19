@@ -31,6 +31,8 @@ class BleRobotService({
   final Duration keepAliveInterval = const Duration(milliseconds: 100),
   final DateTime Function()? clock,
   final Future<void> Function(Uint8List payload)? writePayloadFn,
+  final BluetoothDevice Function(String deviceId)? deviceFromIdFn,
+  final void Function(String deviceId)? onConnectedDeviceId,
 }) {
   final _statusController = StreamController<BleConnectionStatus>.broadcast();
   final _telemetryController = StreamController<BotTelemetry>.broadcast();
@@ -48,10 +50,12 @@ class BleRobotService({
   BleConnectionStatus get status => _status;
 
   BluetoothDevice? _connectedDevice;
+  BluetoothDevice? _autoConnectTarget;
   BluetoothCharacteristic? _cmdChar;
   BluetoothCharacteristic? _telemChar;
   BluetoothCharacteristic? _authChar;
   String _authPin = BleProtocol.defaultBlePin;
+  String? _preferredDeviceId;
   StreamSubscription<List<int>>? _telemSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<ScanResult>>? _scanSub;
@@ -66,11 +70,31 @@ class BleRobotService({
   DateTime? _lastCommandAt;
   Future<void> Function(Uint8List payload)? _testWriteFn;
   bool _demoMode = true;
+  bool _autoReconnectSuspended = false;
+  bool _isAutoConnecting = false;
   bool _disposed = false;
   int _demoTicks = 0;
   int _scanEpoch = 0;
+  int _autoConnectEpoch = 0;
 
   DateTime _now() => (clock ?? DateTime.now)();
+
+  /// OS 待ち受け（`autoConnect: true`）対象の既知デバイス ID を設定する。
+  void setPreferredDeviceId(String? deviceId) {
+    final trimmed = deviceId?.trim();
+    _preferredDeviceId = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (_preferredDeviceId != null &&
+        !_demoMode &&
+        !_disposed &&
+        !_autoReconnectSuspended &&
+        _status == BleConnectionStatus.disconnected) {
+      _startAutoReconnectIfEligible();
+    }
+  }
+
+  /// 現在 `autoConnect: true` による OS 待ち受け中か（テスト・診断用）。
+  @visibleForTesting
+  bool get isAutoConnecting => _isAutoConnecting;
 
   void setAuthPin(String pin) {
     final trimmed = pin.trim();
@@ -151,6 +175,8 @@ class BleRobotService({
   void setDemoMode(bool enabled) {
     _demoMode = enabled;
     if (enabled) {
+      _autoReconnectSuspended = true;
+      unawaited(_cancelAutoReconnect());
       final wasScanning = _status == BleConnectionStatus.scanning;
       _scanEpoch++;
       _abortActiveWaits();
@@ -162,9 +188,11 @@ class BleRobotService({
       _updateStatus(BleConnectionStatus.demo);
       _startDemoTelemetry();
     } else {
+      _autoReconnectSuspended = false;
       _demoTimer?.cancel();
       _demoTimer = null;
       _updateStatus(BleConnectionStatus.disconnected);
+      _startAutoReconnectIfEligible();
     }
   }
 
@@ -208,6 +236,7 @@ class BleRobotService({
       _emitError('BLE 接続済みです。再スキャンする前に切断してください');
       return;
     }
+    await _cancelAutoReconnect();
     final epoch = ++_scanEpoch;
     _updateStatus(BleConnectionStatus.scanning);
     if (!_devicesController.isClosed) {
@@ -358,10 +387,94 @@ class BleRobotService({
     }
   }
 
+  void _startAutoReconnectIfEligible() {
+    final targetId = _preferredDeviceId;
+    if (targetId == null ||
+        targetId.isEmpty ||
+        _demoMode ||
+        _disposed ||
+        _autoReconnectSuspended ||
+        _isAutoConnecting ||
+        _status == BleConnectionStatus.connected ||
+        _status == BleConnectionStatus.connecting ||
+        _status == BleConnectionStatus.scanning) {
+      return;
+    }
+
+    final epoch = ++_autoConnectEpoch;
+    _isAutoConnecting = true;
+    final device = (deviceFromIdFn ?? BluetoothDevice.fromId)(targetId);
+    _autoConnectTarget = device;
+    var initializing = false;
+
+    unawaited(_connSub?.cancel());
+    _connSub = device.connectionState.listen((state) {
+      if (_disposed ||
+          _demoMode ||
+          _autoReconnectSuspended ||
+          epoch != _autoConnectEpoch) {
+        return;
+      }
+      if (state == BluetoothConnectionState.connected && !initializing) {
+        initializing = true;
+        _isAutoConnecting = false;
+        _autoConnectTarget = null;
+        _connectedDevice = device;
+        _updateStatus(BleConnectionStatus.connecting);
+        unawaited(
+          _initializeConnectedDevice(device, autoReconnectEpoch: epoch),
+        );
+      } else if (state == BluetoothConnectionState.disconnected &&
+          initializing) {
+        _handleUnexpectedDisconnect();
+      }
+    });
+
+    unawaited(
+      device
+          .connect(mtu: null, autoConnect: true)
+          .catchError((Object _) {
+            if (epoch == _autoConnectEpoch) {
+              _isAutoConnecting = false;
+              _autoConnectTarget = null;
+            }
+          }),
+    );
+  }
+
+  Future<void> _cancelAutoReconnect() async {
+    final target = _autoConnectTarget;
+    _autoConnectEpoch++;
+    _isAutoConnecting = false;
+    _autoConnectTarget = null;
+    if (target != null && target != _connectedDevice) {
+      await _connSub?.cancel();
+      _connSub = null;
+      try {
+        await target.disconnect();
+      } on Object catch (_) {
+        // 待ち受け解除済み・ネイティブ未初期化時は無視
+      }
+    }
+  }
+
+  void _handleUnexpectedDisconnect() {
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+    _cmdChar = null;
+    _telemChar = null;
+    _authChar = null;
+    _resetLatchedCommand();
+    _updateStatus(BleConnectionStatus.disconnected);
+    _startAutoReconnectIfEligible();
+  }
+
   Future<void> connect(BluetoothDevice device) async {
     _demoMode = false;
+    _autoReconnectSuspended = false;
     _resetLatchedCommand();
     _scanEpoch++;
+    await _cancelAutoReconnect();
     _abortActiveWaits();
     _demoTimer?.cancel();
     await _safeStopScan();
@@ -369,22 +482,37 @@ class BleRobotService({
     _scanSub = null;
     _updateStatus(BleConnectionStatus.connecting);
 
+    final epoch = ++_autoConnectEpoch;
     await _connSub?.cancel();
     _connectedDevice = device;
     _connSub = device.connectionState.listen((state) {
-      if (state == BluetoothConnectionState.disconnected && !_demoMode) {
-        _keepAliveTimer?.cancel();
-        _keepAliveTimer = null;
-        _cmdChar = null;
-        _telemChar = null;
-        _authChar = null;
-        _resetLatchedCommand();
-        _updateStatus(BleConnectionStatus.disconnected);
+      if (state == BluetoothConnectionState.disconnected &&
+          !_demoMode &&
+          !_autoReconnectSuspended &&
+          epoch == _autoConnectEpoch) {
+        _handleUnexpectedDisconnect();
       }
     });
 
     try {
       await device.connect(timeout: const Duration(seconds: 10));
+    } on Object catch (e) {
+      _errorController.add('BLE 接続失敗: $e');
+      await _disconnectInternal(suspendAutoReconnect: false);
+      return;
+    }
+
+    await _initializeConnectedDevice(device, autoReconnectEpoch: epoch);
+  }
+
+  Future<void> _initializeConnectedDevice(
+    BluetoothDevice device, {
+    required int autoReconnectEpoch,
+  }) async {
+    try {
+      if (_disposed || _demoMode || autoReconnectEpoch != _autoConnectEpoch) {
+        return;
+      }
       final services = await device.discoverServices();
       for (final service in services) {
         if (service.uuid.toString().toLowerCase() != BleProtocol.serviceUuid) {
@@ -406,7 +534,7 @@ class BleRobotService({
         _errorController.add(
           'BLE 接続失敗: 対象キャラクタリスティックが見つかりません（ファーム更新を確認）',
         );
-        await disconnect();
+        await _disconnectInternal(suspendAutoReconnect: true);
         return;
       }
 
@@ -419,7 +547,7 @@ class BleRobotService({
         _errorController.add(
           'BLE 認証失敗: PIN が一致しません（設定画面の BLE 認証 PIN を確認してください）',
         );
-        await disconnect();
+        await _disconnectInternal(suspendAutoReconnect: true);
         return;
       }
 
@@ -437,13 +565,19 @@ class BleRobotService({
         });
       }
 
+      final deviceId = device.remoteId.str;
+      if (deviceId.isNotEmpty) {
+        _preferredDeviceId = deviceId;
+        onConnectedDeviceId?.call(deviceId);
+      }
+
       // 再接続直後に旧指令が蘇生しないよう必ずゼロへ初期化してから開始
       _resetLatchedCommand();
       _updateStatus(BleConnectionStatus.connected);
       _startKeepAlive();
     } on Object catch (e) {
       _errorController.add('BLE 接続失敗: $e');
-      await disconnect();
+      await _disconnectInternal(suspendAutoReconnect: false);
     }
   }
 
@@ -535,7 +669,15 @@ class BleRobotService({
     }
   }
 
-  Future<void> disconnect() async {
+  Future<void> disconnect() => _disconnectInternal(suspendAutoReconnect: true);
+
+  Future<void> _disconnectInternal({
+    required bool suspendAutoReconnect,
+  }) async {
+    if (suspendAutoReconnect) {
+      _autoReconnectSuspended = true;
+    }
+    await _cancelAutoReconnect();
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
     _resetLatchedCommand();
@@ -555,6 +697,9 @@ class BleRobotService({
     _connectedDevice = null;
     if (!_demoMode) {
       _updateStatus(BleConnectionStatus.disconnected);
+      if (!suspendAutoReconnect) {
+        _startAutoReconnectIfEligible();
+      }
     }
   }
 

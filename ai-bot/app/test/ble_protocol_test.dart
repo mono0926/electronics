@@ -8,6 +8,7 @@ import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
 import 'package:ai_bot_app/data/memory_repository.dart';
+import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
@@ -810,7 +811,98 @@ void main() {
         );
       },
     );
+
+    test('SettingsRepository persists and clears lastBleDeviceId', () async {
+      final repo = SettingsRepository();
+      expect(await repo.loadLastBleDeviceId(), isNull);
+
+      await repo.saveLastBleDeviceId('  AA:BB:CC:DD:EE:FF  ');
+      expect(await repo.loadLastBleDeviceId(), 'AA:BB:CC:DD:EE:FF');
+
+      await repo.saveLastBleDeviceId('   ');
+      expect(await repo.loadLastBleDeviceId(), isNull);
+    });
+
+    test(
+      'BleRobotService enables OS autoConnect for preferred ID and cancels '
+      'on explicit disconnect or demo mode',
+      () async {
+        final fakeDevice = _FakeAutoConnectDevice('AA:BB:CC:DD:EE:FF');
+        final svc = BleRobotService(
+          deviceFromIdFn: (_) => fakeDevice,
+        );
+        addTearDown(() async {
+          await fakeDevice.dispose();
+          await svc.dispose();
+        });
+
+        svc.setPreferredDeviceId('AA:BB:CC:DD:EE:FF');
+        // demoMode 中は自動接続を開始しない
+        expect(svc.isAutoConnecting, isFalse);
+        expect(fakeDevice.connectCalls, isEmpty);
+
+        // 実機モード切替で OS 待ち受け（mtu: null, autoConnect: true）を開始
+        svc.setDemoMode(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(svc.isAutoConnecting, isTrue);
+        expect(fakeDevice.connectCalls, hasLength(1));
+        expect(fakeDevice.connectCalls.first.autoConnect, isTrue);
+        expect(fakeDevice.connectCalls.first.mtu, isNull);
+        expect(svc.status, BleConnectionStatus.disconnected);
+
+        // 明示 disconnect で OS 待ち受けを解除
+        await svc.disconnect();
+        expect(svc.isAutoConnecting, isFalse);
+        expect(fakeDevice.disconnectCount, 1);
+
+        // 再度実機モードへ戻すと再び待ち受け開始
+        svc.setDemoMode(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(svc.isAutoConnecting, isTrue);
+        expect(fakeDevice.connectCalls, hasLength(2));
+
+        // demoMode に戻すと待ち受け解除
+        svc.setDemoMode(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(svc.isAutoConnecting, isFalse);
+        expect(fakeDevice.disconnectCount, greaterThanOrEqualTo(2));
+      },
+    );
   });
+}
+
+class _FakeAutoConnectDevice(final String rawId) extends Fake
+    // ignore: avoid_implementing_value_types
+    implements BluetoothDevice {
+  final _stateCtrl = StreamController<BluetoothConnectionState>.broadcast();
+  final List<({bool autoConnect, int? mtu})> connectCalls = [];
+  int disconnectCount = 0;
+
+  @override
+  DeviceIdentifier get remoteId => DeviceIdentifier(rawId);
+
+  @override
+  Stream<BluetoothConnectionState> get connectionState => _stateCtrl.stream;
+
+  @override
+  Future<void> connect({
+    Duration timeout = const Duration(seconds: 35),
+    int? mtu = 512,
+    bool autoConnect = false,
+  }) async {
+    connectCalls.add((autoConnect: autoConnect, mtu: mtu));
+  }
+
+  @override
+  Future<void> disconnect({
+    int timeout = 35,
+    bool queue = true,
+    int androidDelay = 2000,
+  }) async {
+    disconnectCount++;
+  }
+
+  Future<void> dispose() => _stateCtrl.close();
 }
 
 class _FakeControllerBleService() extends BleRobotService {
