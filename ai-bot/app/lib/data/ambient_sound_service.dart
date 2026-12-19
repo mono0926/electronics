@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/data/pigeon_stream_helper.dart';
 import 'package:ai_bot_app/domain/ambient_senses.dart';
 import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
@@ -11,12 +12,12 @@ class AmbientSoundService({WakeWordHostApi? api}) {
   Stream<AmbientSoundEvent>? _soundStream;
 
   Stream<AmbientSoundEvent> get soundStream {
-    _soundStream ??= _api
-        .ambientSoundEvents()
-        .map(_fromDto)
-        .handleError((Object _) {
-          // 非対応プラットフォーム / テスト環境では無音処理
-        });
+    _soundStream ??= createReusablePigeonBroadcastStream(
+      () => _api.ambientSoundEvents().map(_fromDto),
+      onSourceError: (_, _) {
+        // 非対応プラットフォーム / テスト環境では無音処理
+      },
+    );
     return _soundStream!;
   }
 

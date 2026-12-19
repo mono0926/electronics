@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/data/pigeon_stream_helper.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
 import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
@@ -38,12 +39,12 @@ class ArkitSpatialService({ArkitSpatialHostApi? api}) {
   Uint8List? _cachedSemanticCells;
 
   Stream<ArkitSpatialUpdate> get spatialStream {
-    _spatialStream ??= _api
-        .spatialEvents()
-        .map(_fromDto)
-        .handleError((Object _) {
-          // 非対応プラットフォームでは無音フォールバック
-        });
+    _spatialStream ??= createReusablePigeonBroadcastStream(
+      () => _api.spatialEvents().map(_fromDto),
+      onSourceError: (_, _) {
+        // 非対応プラットフォームでは無音フォールバック
+      },
+    );
     return _spatialStream!;
   }
 

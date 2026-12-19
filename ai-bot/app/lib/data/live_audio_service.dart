@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/data/pigeon_stream_helper.dart';
 import 'package:ai_bot_app/domain/custom_behavior.dart';
 import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
@@ -13,17 +14,22 @@ class LiveAudioService({LiveAudioHostApi? api}) {
   Stream<double>? _outputLevelStream;
 
   Stream<Uint8List> get micStream {
-    _micStream ??= _api.audioInputEvents().where((bytes) => bytes.isNotEmpty);
+    _micStream ??= createReusablePigeonBroadcastStream(
+      () => _api.audioInputEvents().where((bytes) => bytes.isNotEmpty),
+      onSourceError: (_, _) {
+        // 非対応プラットフォーム / テスト環境時は無視
+      },
+    );
     return _micStream!;
   }
 
   Stream<double> get outputLevelStream {
-    _outputLevelStream ??= _api
-        .audioOutputLevelEvents()
-        .map((level) => level.clamp(0.0, 1.0))
-        .handleError((Object _) {
-          // 非対応プラットフォーム / テスト環境時は無視
-        });
+    _outputLevelStream ??= createReusablePigeonBroadcastStream(
+      () => _api.audioOutputLevelEvents().map((level) => level.clamp(0.0, 1.0)),
+      onSourceError: (_, _) {
+        // 非対応プラットフォーム / テスト環境時は無視
+      },
+    );
     return _outputLevelStream!;
   }
 

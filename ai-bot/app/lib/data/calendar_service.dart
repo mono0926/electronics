@@ -75,6 +75,16 @@ class const RemindersResult({
 class CalendarService({CalendarHostApi? api}) {
   final CalendarHostApi _api = api ?? CalendarHostApi();
 
+  Future<bool> isEventsAuthorized() async {
+    try {
+      return await _api.isEventsAuthorized();
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<CalendarEventsResult> getEvents({
     required DateTime start,
     required DateTime end,

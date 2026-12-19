@@ -14,6 +14,15 @@ final class CalendarPlugin: NSObject, FlutterPlugin, CalendarHostApi {
     CalendarHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
+  func isEventsAuthorized() async throws -> Bool {
+    let status = EKEventStore.authorizationStatus(for: .event)
+    if #available(iOS 17.0, *) {
+      return status == .fullAccess
+    } else {
+      return status == .authorized
+    }
+  }
+
   func getEvents(startMs: Int64, endMs: Int64, maxEvents: Int64) async throws -> CalendarEventsResponseDto {
     let clampedMax = max(1, min(Int(maxEvents), 30))
     let startDate = Date(timeIntervalSince1970: Double(startMs) / 1000.0)

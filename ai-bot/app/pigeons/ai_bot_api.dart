@@ -179,6 +179,9 @@ class MusicResponseDto {
 @HostApi()
 abstract class CalendarHostApi {
   @async
+  bool isEventsAuthorized();
+
+  @async
   CalendarEventsResponseDto getEvents(int startMs, int endMs, int maxEvents);
 
   @async

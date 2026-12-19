@@ -118,6 +118,9 @@ extension RobotControllerCompanion on RobotController {
     if (kIsWeb) {
       return;
     }
+    if (!await _calendar.isEventsAuthorized()) {
+      return;
+    }
     final res = await _calendar.getEvents(
       start: now,
       end: now.add(const Duration(minutes: 16)),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/data/pigeon_stream_helper.dart';
 import 'package:ai_bot_app/domain/ja_text_normalizer.dart';
 import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
@@ -83,31 +84,33 @@ class WakeWordService({WakeWordHostApi? api}) {
   Stream<bool> get listeningStateStream => _listeningStateController.stream;
 
   Stream<WakeWordHit> get events {
-    return _events ??= _api
-        .wakeWordEvents()
-        .map((dto) {
-          if (dto.type == 'stopped') {
-            _isListening = false;
-            if (!_listeningStateController.isClosed) {
-              _listeningStateController.add(false);
+    return _events ??= createReusablePigeonBroadcastStream(
+      () => _api
+          .wakeWordEvents()
+          .map((dto) {
+            if (dto.type == 'stopped') {
+              _isListening = false;
+              if (!_listeningStateController.isClosed) {
+                _listeningStateController.add(false);
+              }
+              return null;
             }
-            return null;
-          }
-          final keyword = dto.keyword.trim();
-          if (keyword.isEmpty) {
-            return null;
-          }
-          return WakeWordHit(
-            keyword: keyword,
-            transcript: dto.transcript,
-            trailingText: dto.trailingText.trim(),
-          );
-        })
-        .where((hit) => hit != null)
-        .cast<WakeWordHit>()
-        .handleError((Object _) {
-          // テスト環境・非対応環境では無音処理
-        });
+            final keyword = dto.keyword.trim();
+            if (keyword.isEmpty) {
+              return null;
+            }
+            return WakeWordHit(
+              keyword: keyword,
+              transcript: dto.transcript,
+              trailingText: dto.trailingText.trim(),
+            );
+          })
+          .where((hit) => hit != null)
+          .cast<WakeWordHit>(),
+      onSourceError: (_, _) {
+        // テスト環境・非対応環境では無音処理
+      },
+    );
   }
 
   Future<bool> isSupported() async {

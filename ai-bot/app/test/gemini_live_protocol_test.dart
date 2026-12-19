@@ -672,6 +672,10 @@ class _FakeCalendarHostApi({
   final RemindersResponseDto? remindersResponse,
 }) extends CalendarHostApi {
   @override
+  Future<bool> isEventsAuthorized() async =>
+      eventsResponse?.authorized ?? true;
+
+  @override
   Future<CalendarEventsResponseDto> getEvents(
     int startMs,
     int endMs,

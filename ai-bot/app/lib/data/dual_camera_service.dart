@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/data/pigeon_stream_helper.dart';
 import 'package:ai_bot_app/domain/ambient_senses.dart';
 import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
@@ -13,12 +14,12 @@ class DualCameraService({DualCameraHostApi? api}) {
   Stream<FaceDetectionResult>? _visionStream;
 
   Stream<FaceDetectionResult> get visionStream {
-    _visionStream ??= _api
-        .visionEvents()
-        .map(_fromDto)
-        .handleError((Object _) {
-          // 非対応プラットフォーム / 権限未許可時は無視
-        });
+    _visionStream ??= createReusablePigeonBroadcastStream(
+      () => _api.visionEvents().map(_fromDto),
+      onSourceError: (_, _) {
+        // 非対応プラットフォーム / 権限未許可時は無視
+      },
+    );
     return _visionStream!;
   }
 

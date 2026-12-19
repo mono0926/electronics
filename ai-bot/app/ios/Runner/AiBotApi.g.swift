@@ -2071,6 +2071,7 @@ class AiBotApiPigeonCodec: FlutterStandardMessageCodec, @unchecked Sendable {
 
 /// Generated protocol from Pigeon that represents a handler of messages from Flutter.
 protocol CalendarHostApi {
+  func isEventsAuthorized() async throws -> Bool
   func getEvents(startMs: Int64, endMs: Int64, maxEvents: Int64) async throws -> CalendarEventsResponseDto
   func getReminders(includeCompleted: Bool, maxItems: Int64) async throws -> RemindersResponseDto
   func addReminder(title: String, dueMs: Int64?, listTitle: String?) async throws -> ReminderMutationResponseDto
@@ -2083,6 +2084,21 @@ class CalendarHostApiSetup {
   /// Sets up an instance of `CalendarHostApi` to handle messages through the `binaryMessenger`.
   static func setUp(binaryMessenger: FlutterBinaryMessenger, api: CalendarHostApi?, messageChannelSuffix: String = "") {
     let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    let isEventsAuthorizedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.CalendarHostApi.isEventsAuthorized\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isEventsAuthorizedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isEventsAuthorized()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isEventsAuthorizedChannel.setMessageHandler(nil)
+    }
     let getEventsChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.CalendarHostApi.getEvents\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       getEventsChannel.setMessageHandler { message, reply in

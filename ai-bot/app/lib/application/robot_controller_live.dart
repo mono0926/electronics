@@ -322,9 +322,31 @@ extension RobotControllerLive on RobotController {
       _connectedLivePersona = targetStyle.persona;
 
       await _micSub?.cancel();
-      _micSub = _audio.micStream.listen((pcmBytes) {
-        _live.sendAudioPcm16k(pcmBytes);
-      });
+      _micSub = null;
+      try {
+        _micSub = _audio.micStream.listen(
+          (pcmBytes) {
+            _live.sendAudioPcm16k(pcmBytes);
+          },
+          onError: (Object err, StackTrace _) {
+            debugPrint('[RobotController] Mic stream error: $err');
+          },
+        );
+      } on Object catch (err) {
+        debugPrint('[RobotController] Failed to subscribe mic stream: $err');
+        await _stopLiveMediaStreams();
+        if (_live.isConnected) {
+          await _live.disconnect();
+        }
+        _wantsLiveSession = false;
+        _liveConnectionHadError = true;
+        if (_ref.mounted) {
+          _ui = _ui.copyWith(
+            statusBanner: 'マイク音声ストリームの開始に失敗しました（再試行してください）',
+          );
+        }
+        return false;
+      }
 
       _restartLiveVideoTimer();
       _armLiveIdleTimer();

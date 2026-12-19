@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/data/pigeon_stream_helper.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
 import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
@@ -11,12 +12,12 @@ class ThermalMonitorService({ThermalHostApi? api}) {
   Stream<DeviceThermalLevel>? _stream;
 
   Stream<DeviceThermalLevel> get thermalStream {
-    _stream ??= _api
-        .thermalEvents()
-        .map(ThermalPolicy.parseLevel)
-        .handleError((Object _) {
-          // 非対応プラットフォームでは通常状態を維持
-        });
+    _stream ??= createReusablePigeonBroadcastStream(
+      () => _api.thermalEvents().map(ThermalPolicy.parseLevel),
+      onSourceError: (_, _) {
+        // 非対応プラットフォームでは通常状態を維持
+      },
+    );
     return _stream!;
   }
 
