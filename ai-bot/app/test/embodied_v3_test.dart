@@ -3223,6 +3223,243 @@ void main() {
         expect(failingRepo.saveCalls, 0);
       },
     );
+
+    test(
+      'isPickedUp blocks move_robot honestly and unlocks via recalibrate or '
+      'manualDrive',
+      () async {
+        final localBle = _FakeV3Ble();
+        final localCam = _FakeV3Camera();
+        final localSpatial = _FakeV3Spatial();
+        final localAudio = _FakeV3Audio();
+        final localLive = _FakeV3Live();
+        final localAmbient = _FakeAmbientSound();
+        final localEnv = _FakeDeviceEnv();
+        final localAccel = StreamController<AccelerometerEvent>.broadcast();
+        final localContainer = ProviderContainer(
+          overrides: [
+            bleServiceProvider.overrideWithValue(localBle),
+            dualCameraServiceProvider.overrideWithValue(localCam),
+            arkitSpatialServiceProvider.overrideWithValue(localSpatial),
+            liveAudioServiceProvider.overrideWithValue(localAudio),
+            geminiLiveServiceProvider.overrideWithValue(localLive),
+            ambientSoundServiceProvider.overrideWithValue(localAmbient),
+            deviceEnvServiceProvider.overrideWithValue(localEnv),
+            accelerometerStreamProvider.overrideWithValue(localAccel.stream),
+            bodySenseConfirmDurationProvider.overrideWithValue(Duration.zero),
+            memoryRepositoryProvider.overrideWithValue(
+              MemoryRepository(InMemoryKeyValueStore()),
+            ),
+          ],
+        );
+        addTearDown(() async {
+          localContainer.dispose();
+          await localBle.dispose();
+          await localCam.dispose();
+          await localSpatial.dispose();
+          await localAudio.dispose();
+          await localLive.dispose();
+          await localAmbient.dispose();
+          await localEnv.dispose();
+          await localAccel.close();
+        });
+
+        final ctrl = localContainer.read(robotControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await ctrl.updateSettings(
+          localContainer.read(robotControllerProvider).settings.copyWith(
+            apiKey: 'AIzaDummySecretKey999',
+          ),
+        );
+        expect(await ctrl.startLiveSession(), isTrue);
+
+        localBle.emitTelemetry(
+          const BotTelemetry(
+            frontMm: 900,
+            rearMm: 900,
+            safetyFlags: 0,
+            uptime100ms: 1,
+          ),
+        );
+        final ts = DateTime(2026, 12, 20);
+        localAccel.add(AccelerometerEvent(0, 9.8, 0, ts));
+        for (var i = 0; i < 3; i++) {
+          localAccel.add(AccelerometerEvent(9.8, 0, 0, ts));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(localContainer.read(robotControllerProvider).isPickedUp, isTrue);
+
+        // 抱っこ中は正直に queued: false / error: 'picked_up' を返す
+        localBle.motorLog.clear();
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'mv_picked_1',
+            name: 'move_robot',
+            args: {'direction': 'forward', 'duration_ms': 200},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(localLive.responseFor('mv_picked_1')?['queued'], isFalse);
+        expect(localLive.responseFor('mv_picked_1')?['error'], 'picked_up');
+        expect(
+          localBle.motorLog.where((m) => m.leftPct != 0 || m.rightPct != 0),
+          isEmpty,
+        );
+
+        // recalibrateBodyPosture() で解除後は move_robot が実駆動する
+        ctrl.recalibrateBodyPosture();
+        expect(
+          localContainer.read(robotControllerProvider).isPickedUp,
+          isFalse,
+        );
+        localBle.motorLog.clear();
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'mv_after_recal',
+            name: 'move_robot',
+            args: {'direction': 'forward', 'duration_ms': 200},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(localLive.responseFor('mv_after_recal')?['queued'], isTrue);
+        expect(
+          localBle.motorLog.any((m) => m.leftPct > 0 && m.rightPct > 0),
+          isTrue,
+        );
+
+        // 再度抱っこ状態 -> manualDrive() でも解除され次回の move_robot が動く
+        // reset() 後は最初のサンプルが新基準になるため基準姿勢を先に入れる
+        localAccel.add(AccelerometerEvent(0, 9.8, 0, ts));
+        for (var i = 0; i < 3; i++) {
+          localAccel.add(AccelerometerEvent(9.8, 0, 0, ts));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(localContainer.read(robotControllerProvider).isPickedUp, isTrue);
+        await ctrl.manualDrive(40, 40);
+        expect(
+          localContainer.read(robotControllerProvider).isPickedUp,
+          isFalse,
+        );
+        localBle.motorLog.clear();
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'mv_after_manual',
+            name: 'move_robot',
+            args: {'direction': 'forward', 'duration_ms': 200},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(localLive.responseFor('mv_after_manual')?['queued'], isTrue);
+        expect(
+          localBle.motorLog.any((m) => m.leftPct > 0 && m.rightPct > 0),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'perform_behavior and compose_custom_behavior still drive motors while '
+      'followMode is FollowMode.face',
+      () async {
+        final localBle = _FakeV3Ble();
+        final localCam = _FakeV3Camera();
+        final localSpatial = _FakeV3Spatial();
+        final localAudio = _FakeV3Audio();
+        final localLive = _FakeV3Live();
+        final localAmbient = _FakeAmbientSound();
+        final localEnv = _FakeDeviceEnv();
+        final localContainer = ProviderContainer(
+          overrides: [
+            bleServiceProvider.overrideWithValue(localBle),
+            dualCameraServiceProvider.overrideWithValue(localCam),
+            arkitSpatialServiceProvider.overrideWithValue(localSpatial),
+            liveAudioServiceProvider.overrideWithValue(localAudio),
+            geminiLiveServiceProvider.overrideWithValue(localLive),
+            ambientSoundServiceProvider.overrideWithValue(localAmbient),
+            deviceEnvServiceProvider.overrideWithValue(localEnv),
+            accelerometerStreamProvider.overrideWithValue(const Stream.empty()),
+            memoryRepositoryProvider.overrideWithValue(
+              MemoryRepository(InMemoryKeyValueStore()),
+            ),
+          ],
+        );
+        addTearDown(() async {
+          localContainer.dispose();
+          await localBle.dispose();
+          await localCam.dispose();
+          await localSpatial.dispose();
+          await localAudio.dispose();
+          await localLive.dispose();
+          await localAmbient.dispose();
+          await localEnv.dispose();
+        });
+
+        final ctrl = localContainer.read(robotControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await ctrl.updateSettings(
+          localContainer.read(robotControllerProvider).settings.copyWith(
+            apiKey: 'AIzaDummySecretKey999',
+          ),
+        );
+        expect(await ctrl.startLiveSession(), isTrue);
+        await ctrl.setFollowMode(FollowMode.face);
+        expect(
+          localContainer.read(robotControllerProvider).followMode,
+          FollowMode.face,
+        );
+
+        localBle
+          ..motorLog.clear()
+          ..emitTelemetry(
+            const BotTelemetry(
+              frontMm: 900,
+              rearMm: 900,
+              safetyFlags: 0,
+              uptime100ms: 2,
+            ),
+          );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'pb_follow',
+            name: 'perform_behavior',
+            args: {'behavior': 'greeting_wiggle'},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        expect(localLive.responseFor('pb_follow')?['queued'], isTrue);
+        expect(
+          localBle.motorLog.any((m) => m.leftPct != 0 || m.rightPct != 0),
+          isTrue,
+        );
+
+        localBle.motorLog.clear();
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'cb_follow',
+            name: 'compose_custom_behavior',
+            args: {
+              'name': '追従スピン',
+              'mood': 'happy',
+              'steps': [
+                {
+                  'type': 'drive_arc',
+                  'left_pct': 45,
+                  'right_pct': 25,
+                  'duration_ms': 120,
+                },
+              ],
+            },
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(localLive.responseFor('cb_follow')?['performed'], isTrue);
+        expect(
+          localBle.motorLog.any((m) => m.leftPct != 0 || m.rightPct != 0),
+          isTrue,
+        );
+      },
+    );
   });
 
   group('SettingsScreen V3 widget test (667x375 landscape)', () {

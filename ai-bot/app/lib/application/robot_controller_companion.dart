@@ -52,6 +52,7 @@ extension RobotControllerCompanion on RobotController {
     String? customThought,
     bool allowBodyMotion = true,
     bool fromPlayActivity = false,
+    bool allowDuringFollow = false,
   }) async {
     if (!_ref.mounted) {
       return;
@@ -81,7 +82,7 @@ extension RobotControllerCompanion on RobotController {
         !_ui.telemetry.isEstopActive &&
         !thermalPause;
     final modeFree =
-        _ui.followMode == FollowMode.off &&
+        (allowDuringFollow || _ui.followMode == FollowMode.off) &&
         !_ui.spatial.isActive &&
         !_ui.hideAndSeek.isActive &&
         (fromPlayActivity || !_ui.playActivity.isActive);

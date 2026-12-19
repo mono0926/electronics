@@ -558,10 +558,15 @@ class const _TopStatusBar({required final bool showOverlay})
                         const SizedBox(width: 4),
                       ],
                       if (bar.isPickedUp) ...[
-                        _StatusPill(
-                          icon: Icons.pan_tool_alt,
-                          label: '抱っこ中',
-                          color: Colors.amber.shade800,
+                        GestureDetector(
+                          onTap: () => ref
+                              .read(robotControllerProvider.notifier)
+                              .recalibrateBodyPosture(),
+                          child: _StatusPill(
+                            icon: Icons.pan_tool_alt,
+                            label: '抱っこ中',
+                            color: Colors.amber.shade800,
+                          ),
                         ),
                         const SizedBox(width: 6),
                       ],

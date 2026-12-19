@@ -640,6 +640,43 @@ void main() {
     );
 
     test(
+      'BleRobotService clears ESTOP flag latch after command lease expires',
+      () async {
+        var fakeNow = DateTime(2026, 12, 20, 8);
+        final written = <Uint8List>[];
+        final svc = BleRobotService(
+          clock: () => fakeNow,
+          commandLeaseDuration: const Duration(milliseconds: 200),
+          keepAliveInterval: const Duration(milliseconds: 25),
+        );
+        addTearDown(svc.dispose);
+
+        svc.connectForTest(
+          onWrite: (payload) async {
+            written.add(Uint8List.fromList(payload));
+          },
+        );
+
+        await svc.sendMotor(leftPct: 0, rightPct: 0, emergencyStop: true);
+        expect(written.last[3] & BleProtocol.cmdFlagEstop, isNonZero);
+
+        // リース期限内 (100ms): 短絡ブレーキ保持のため ESTOP ビットを維持
+        fakeNow = fakeNow.add(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 45));
+        expect(written.last[1], 0);
+        expect(written.last[2], 0);
+        expect(written.last[3] & BleProtocol.cmdFlagEstop, isNonZero);
+
+        // リース期限超過 (250ms > 200ms): 停止 (0, 0) 維持のまま ESTOP ラッチ解除
+        fakeNow = fakeNow.add(const Duration(milliseconds: 150));
+        await Future<void>.delayed(const Duration(milliseconds: 45));
+        expect(written.last[1], 0);
+        expect(written.last[2], 0);
+        expect(written.last[3] & BleProtocol.cmdFlagEstop, 0);
+      },
+    );
+
+    test(
       'BotTelemetry decodes degraded/stale flags2 and tracks freshness',
       () {
         final t0 = DateTime(2026, 12, 13, 8);
@@ -868,6 +905,43 @@ void main() {
         expect(fakeDevice.disconnectCount, greaterThanOrEqualTo(2));
       },
     );
+
+    test(
+      'BleRobotService retries autoConnect when adapter transitions unknown '
+      'to on after initial failure',
+      () async {
+        final adapterCtrl = StreamController<BluetoothAdapterState>.broadcast();
+        final fakeDevice = _FakeAutoConnectDevice('AA:BB:CC:DD:EE:02')
+          ..failNextConnect = true;
+        final svc = BleRobotService(
+          adapterStateStream: () => adapterCtrl.stream,
+          deviceFromIdFn: (_) => fakeDevice,
+        );
+        addTearDown(() async {
+          await svc.dispose();
+          await fakeDevice.dispose();
+          await adapterCtrl.close();
+        });
+
+        svc
+          ..setPreferredDeviceId('AA:BB:CC:DD:EE:02')
+          ..setDemoMode(false);
+        await Future<void>.delayed(Duration.zero);
+
+        // 1 回目は unknown 状態のため connect() が例外で失敗し待ち受け中断
+        expect(fakeDevice.connectCalls, hasLength(1));
+        expect(svc.isAutoConnecting, isFalse);
+
+        // Bluetooth が on に遷移すると自動で再試行される
+        adapterCtrl.add(BluetoothAdapterState.on);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(fakeDevice.connectCalls, hasLength(2));
+        expect(fakeDevice.connectCalls.last.autoConnect, isTrue);
+        expect(fakeDevice.connectCalls.last.mtu, isNull);
+        expect(svc.isAutoConnecting, isTrue);
+      },
+    );
   });
 }
 
@@ -877,6 +951,7 @@ class _FakeAutoConnectDevice(final String rawId) extends Fake
   final _stateCtrl = StreamController<BluetoothConnectionState>.broadcast();
   final List<({bool autoConnect, int? mtu})> connectCalls = [];
   int disconnectCount = 0;
+  bool failNextConnect = false;
 
   @override
   DeviceIdentifier get remoteId => DeviceIdentifier(rawId);
@@ -891,6 +966,10 @@ class _FakeAutoConnectDevice(final String rawId) extends Fake
     bool autoConnect = false,
   }) async {
     connectCalls.add((autoConnect: autoConnect, mtu: mtu));
+    if (failNextConnect) {
+      failNextConnect = false;
+      throw StateError('Bluetooth adapter not ready');
+    }
   }
 
   @override

@@ -254,6 +254,78 @@ void main() {
       expect(landscape.isPickedUp, isFalse);
     });
 
+    test(
+      'auto-recalibrates when placed stationary in cradle after flat startup',
+      () {
+        final detector = BodySenseDetector();
+        final t0 = DateTime(2026, 12, 20, 8);
+
+        // 机平置き (0, 0, 9.8) で初期基準を確定
+        expect(
+          detector.updateAccelerometer(x: 0, y: 0, z: 9.8, now: t0),
+          BodyPostureEvent.none,
+        );
+
+        // クレードルへ装着 (0, 9.8, 0) -> pickedUp になる
+        for (var i = 0; i < 3; i++) {
+          final ev = detector.updateAccelerometer(
+            x: 0,
+            y: 9.8,
+            z: 0,
+            now: t0.add(Duration(milliseconds: 50 * (i + 1))),
+          );
+          if (i < 2) {
+            expect(ev, BodyPostureEvent.none);
+          } else {
+            expect(ev, BodyPostureEvent.pickedUp);
+          }
+        }
+        expect(detector.isPickedUp, isTrue);
+
+        // 新姿勢で振動なく 3.5 秒以上静置（6 サンプル以上）すると自動再キャリブレーション
+        final settleStart = t0.add(const Duration(milliseconds: 200));
+        BodyPostureEvent? recalibrated;
+        for (var i = 0; i < 6; i++) {
+          final ev = detector.updateAccelerometer(
+            x: 0,
+            y: 9.8,
+            z: 0,
+            now: settleStart.add(Duration(milliseconds: i * 800)),
+          );
+          if (i < 5) {
+            expect(ev, BodyPostureEvent.none);
+          } else {
+            recalibrated = ev;
+          }
+        }
+        expect(recalibrated, BodyPostureEvent.putDown);
+        expect(detector.isPickedUp, isFalse);
+
+        // 再キャリブレーション後は新基準からの持ち上げを再検知できる
+        for (var i = 0; i < 2; i++) {
+          expect(
+            detector.updateAccelerometer(
+              x: 9.8,
+              y: 0,
+              z: 0,
+              now: settleStart.add(Duration(milliseconds: 5000 + i * 50)),
+            ),
+            BodyPostureEvent.none,
+          );
+        }
+        expect(
+          detector.updateAccelerometer(
+            x: 9.8,
+            y: 0,
+            z: 0,
+            now: settleStart.add(const Duration(milliseconds: 5100)),
+          ),
+          BodyPostureEvent.pickedUp,
+        );
+        expect(detector.isPickedUp, isTrue);
+      },
+    );
+
     test('classifies facial touch zones and hand gesture enums', () {
       expect(
         TouchZoneClassifier.classify(normalizedX: 0.5, normalizedY: 0.2),

@@ -360,6 +360,7 @@ extension RobotControllerSenses on RobotController {
     CustomBehaviorPlan plan, {
     bool allowBodyMotion = true,
     bool awaitMotion = true,
+    bool allowDuringFollow = false,
   }) async {
     if (!_ref.mounted ||
         _ui.hideAndSeek.isAntiCheatBlind ||
@@ -407,7 +408,7 @@ extension RobotControllerSenses on RobotController {
         !_ui.telemetry.isEstopActive &&
         !thermalPause;
     final modeFree =
-        _ui.followMode == FollowMode.off &&
+        (allowDuringFollow || _ui.followMode == FollowMode.off) &&
         !_ui.spatial.isActive &&
         !_ui.hideAndSeek.isActive &&
         !_ui.playActivity.isActive;
@@ -443,6 +444,7 @@ extension RobotControllerSenses on RobotController {
   Future<bool> performLearnedSkill(
     String name, {
     bool awaitMotion = true,
+    bool allowDuringFollow = false,
   }) async {
     final skill = _memorySnapshot.findSkillByName(name);
     if (skill == null) {
@@ -460,7 +462,11 @@ extension RobotControllerSenses on RobotController {
       steps: skill.plan.steps,
       description: skill.plan.description,
     );
-    return await performCustomBehavior(replayPlan, awaitMotion: awaitMotion);
+    return await performCustomBehavior(
+      replayPlan,
+      awaitMotion: awaitMotion,
+      allowDuringFollow: allowDuringFollow,
+    );
   }
 
   Future<void> deleteLearnedSkillById(String id) async {

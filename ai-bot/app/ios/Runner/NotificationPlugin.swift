@@ -5,13 +5,26 @@ import UserNotifications
 /// タイマー・アラーム用のローカル通知を OS に予約・一覧・キャンセルするプラグイン。
 ///
 /// Pigeon (`NotificationHostApi`) で型安全契約を保証する。
-final class NotificationPlugin: NSObject, FlutterPlugin, NotificationHostApi {
+final class NotificationPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDelegate, NotificationHostApi {
   private let center = UNUserNotificationCenter.current()
   private let idPrefix = "ai_bot_timer_"
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = NotificationPlugin()
+    instance.center.delegate = instance
     NotificationHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    if #available(iOS 14.0, *) {
+      completionHandler([.banner, .sound, .list])
+    } else {
+      completionHandler([.alert, .sound])
+    }
   }
 
   func scheduleTimer(
@@ -56,6 +69,7 @@ final class NotificationPlugin: NSObject, FlutterPlugin, NotificationHostApi {
     content.title = "AI Bot タイマー"
     content.body = "\(effectiveLabel) の時間になったよ！"
     content.sound = .default
+    content.userInfo = ["label": effectiveLabel]
     let trigger = UNTimeIntervalNotificationTrigger(
       timeInterval: TimeInterval(clampedSeconds),
       repeats: false
@@ -133,7 +147,8 @@ final class NotificationPlugin: NSObject, FlutterPlugin, NotificationHostApi {
             let fireAt = (req.trigger as? UNTimeIntervalNotificationTrigger)?
               .nextTriggerDate()
               .map { iso.string(from: $0) }
-            return ScheduledTimerDto(id: rawId, label: req.content.body, fireAtIso: fireAt)
+            let label = (req.content.userInfo["label"] as? String) ?? req.content.body
+            return ScheduledTimerDto(id: rawId, label: label, fireAtIso: fireAt)
           }
         continuation.resume(returning: items)
       }

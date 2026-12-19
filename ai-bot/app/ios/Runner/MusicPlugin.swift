@@ -38,7 +38,23 @@ final class MusicPlugin: NSObject, FlutterPlugin, MusicHostApi {
     return await MainActor.run {
       switch normalized {
       case "play":
-        self.player.play()
+        if self.player.nowPlayingItem == nil {
+          let query = MPMediaQuery.songs()
+          if let items = query.items, !items.isEmpty {
+            self.player.setQueue(with: query)
+            self.player.play()
+          } else {
+            return MusicResponseDto(
+              ok: false,
+              authorized: true,
+              isPlaying: false,
+              playbackState: "stopped",
+              error: "empty_library"
+            )
+          }
+        } else {
+          self.player.play()
+        }
       case "pause", "stop":
         self.player.pause()
       case "next":

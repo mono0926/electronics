@@ -73,6 +73,10 @@ class BodySenseDetector({
   final double settleTiltDeg = 20.0,
   final int requiredConfirmSamples = 3,
   final Duration minConfirmDuration = Duration.zero,
+  final Duration stationaryRecalibrateDuration = const Duration(
+    milliseconds: 3500,
+  ),
+  final double stationaryMaxDriftDeg = 4.0,
   final double shakeDeltaThresholdMs2 = 6.5,
   final Duration shakeWindow = const Duration(milliseconds: 900),
   final Duration shakeCooldown = const Duration(seconds: 4),
@@ -82,6 +86,11 @@ class BodySenseDetector({
   int _tiltDownStreak = 0;
   DateTime? _tiltUpSince;
   DateTime? _tiltDownSince;
+  DateTime? _stationarySince;
+  double _stationaryRefX = 0;
+  double _stationaryRefY = 1;
+  double _stationaryRefZ = 0;
+  int _stationarySamples = 0;
   bool _baseCalibrated = false;
   double _baseX = 0;
   double _baseY = 1;
@@ -97,6 +106,11 @@ class BodySenseDetector({
     _tiltDownStreak = 0;
     _tiltUpSince = null;
     _tiltDownSince = null;
+    _stationarySince = null;
+    _stationaryRefX = 0;
+    _stationaryRefY = 1;
+    _stationaryRefZ = 0;
+    _stationarySamples = 0;
     _baseCalibrated = false;
     _baseX = 0;
     _baseY = 1;
@@ -177,6 +191,8 @@ class BodySenseDetector({
     }
 
     if (tiltDeg <= settleTiltDeg) {
+      _stationarySince = null;
+      _stationarySamples = 0;
       _tiltDownStreak++;
       _tiltDownSince ??= ts;
       final durOk = ts.difference(_tiltDownSince!) >= minConfirmDuration;
@@ -191,6 +207,51 @@ class BodySenseDetector({
     } else {
       _tiltDownStreak = 0;
       _tiltDownSince = null;
+      // 机平置き起動→クレードル装着など、新姿勢で振動なく一定時間静置された場合は
+      // 基準重力ベクトルを自動再キャリブレーションして「抱っこ中」張り付きを解消する
+      if ((mag - 9.80665).abs() <= 0.6) {
+        if (_stationarySince == null) {
+          _stationaryRefX = gx;
+          _stationaryRefY = gy;
+          _stationaryRefZ = gz;
+          _stationarySince = ts;
+          _stationarySamples = 1;
+        } else {
+          final driftDot =
+              (gx * _stationaryRefX +
+                      gy * _stationaryRefY +
+                      gz * _stationaryRefZ)
+                  .clamp(-1.0, 1.0);
+          final driftDeg = math.acos(driftDot) * 180.0 / math.pi;
+          if (driftDeg <= stationaryMaxDriftDeg) {
+            _stationarySamples++;
+            if (_stationarySamples >= 6 &&
+                ts.difference(_stationarySince!) >=
+                    stationaryRecalibrateDuration) {
+              _baseX = gx;
+              _baseY = gy;
+              _baseZ = gz;
+              _isPickedUp = false;
+              _tiltDownStreak = 0;
+              _tiltUpStreak = 0;
+              _tiltDownSince = null;
+              _tiltUpSince = null;
+              _stationarySince = null;
+              _stationarySamples = 0;
+              return BodyPostureEvent.putDown;
+            }
+          } else {
+            _stationaryRefX = gx;
+            _stationaryRefY = gy;
+            _stationaryRefZ = gz;
+            _stationarySince = ts;
+            _stationarySamples = 1;
+          }
+        }
+      } else {
+        _stationarySince = null;
+        _stationarySamples = 0;
+      }
     }
     return BodyPostureEvent.none;
   }

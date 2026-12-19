@@ -59,6 +59,8 @@ class BleRobotService({
   StreamSubscription<List<int>>? _telemSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<ScanResult>>? _scanSub;
+  StreamSubscription<BluetoothAdapterState>? _adapterSub;
+  BluetoothAdapterState? _latestAdapterState;
   final Set<void Function()> _activeWaitCancels = <void Function()>{};
 
   Timer? _keepAliveTimer;
@@ -206,6 +208,12 @@ class BleRobotService({
       final wave = (math.sin(_demoTicks * 0.15) * 140).round();
       final frontMm = (620 + wave).clamp(220, 1200);
       final rearMm = (780 - wave).clamp(240, 1400);
+      final lastAt = _lastCommandAt;
+      if (_lastEstop &&
+          (lastAt == null ||
+              _now().difference(lastAt) > commandLeaseDuration)) {
+        _lastEstop = false;
+      }
       _telemetryController.add(
         BotTelemetry(
           frontMm: frontMm,
@@ -387,6 +395,31 @@ class BleRobotService({
     }
   }
 
+  void _ensureAdapterStateListener() {
+    if (_disposed || _adapterSub != null) {
+      return;
+    }
+    // テストで deviceFromIdFn のみ差し替えられている場合は静的チャネルに触れない。
+    if (adapterStateStream == null && deviceFromIdFn != null) {
+      return;
+    }
+    final stream = adapterStateStream?.call() ?? FlutterBluePlus.adapterState;
+    _adapterSub = stream.listen(
+      (state) {
+        _latestAdapterState = state;
+        if (state == BluetoothAdapterState.on &&
+            !_disposed &&
+            !_demoMode &&
+            !_autoReconnectSuspended &&
+            !_isAutoConnecting &&
+            _status == BleConnectionStatus.disconnected) {
+          _startAutoReconnectIfEligible();
+        }
+      },
+      onError: (Object _) {},
+    );
+  }
+
   void _startAutoReconnectIfEligible() {
     final targetId = _preferredDeviceId;
     if (targetId == null ||
@@ -398,6 +431,13 @@ class BleRobotService({
         _status == BleConnectionStatus.connected ||
         _status == BleConnectionStatus.connecting ||
         _status == BleConnectionStatus.scanning) {
+      return;
+    }
+
+    _ensureAdapterStateListener();
+    if ((adapterStateStream != null || deviceFromIdFn == null) &&
+        _latestAdapterState != null &&
+        _latestAdapterState != BluetoothAdapterState.on) {
       return;
     }
 
@@ -592,13 +632,16 @@ class BleRobotService({
           lastAt != null && _now().difference(lastAt) <= commandLeaseDuration;
       if (!isFresh) {
         // 鮮度期限切れ: 明示更新がないまま再送を続けるとファーム側ウォッチドッグを
-        // 無効化してしまうため、安全側 (0, 0) へ自動フォールバックする
+        // 無効化してしまうため、安全側 (0, 0) へ自動フォールバックする。
+        // 150ms 短絡ブレーキ完了後（350ms リース超過）は ESTOP ラッチも解除し、
+        // 次回の会話コマンドが isEstopActive ガードで永久デッドロックしないようにする。
         _lastLeftPct = 0;
         _lastRightPct = 0;
+        _lastEstop = false;
         _lastBypassTofGuard = false;
         _lastCommandAt = null;
         unawaited(
-          _writeRaw(leftPct: 0, rightPct: 0, emergencyStop: _lastEstop),
+          _writeRaw(leftPct: 0, rightPct: 0),
         );
         return;
       }
@@ -794,6 +837,8 @@ class BleRobotService({
       await _safeStopScan();
     }
     await _scanSub?.cancel();
+    await _adapterSub?.cancel();
+    _adapterSub = null;
     await disconnect();
     await _statusController.close();
     await _telemetryController.close();

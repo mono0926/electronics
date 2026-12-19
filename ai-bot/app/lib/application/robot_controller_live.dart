@@ -726,6 +726,41 @@ extension RobotControllerLive on RobotController {
   static num? _asNum(Object? v) => v is num ? v : null;
   static bool? _asBool(Object? v) => v is bool ? v : null;
 
+  ({String code, String message})? _checkMotionSafetyBlock({bool? checkRear}) {
+    if (_ui.isPickedUp) {
+      return (
+        code: 'picked_up',
+        message: '抱っこ中（持ち上げ検知中）のためタイヤ停止中です。'
+            '床に置いた状態なら上部「抱っこ中」バッジをタップすると解除できます。',
+      );
+    }
+    if (_ui.telemetry.isEstopActive) {
+      return (
+        code: 'estop_active',
+        message: '緊急停止状態のためタイヤ停止中です。',
+      );
+    }
+    if (_ui.telemetry.isCliffBlocked) {
+      return (
+        code: 'cliff_detected',
+        message: '底面の段差センサーが反応しているためタイヤ停止中です。',
+      );
+    }
+    if (checkRear == false && _ui.telemetry.isFrontBlocked) {
+      return (
+        code: 'front_obstacle',
+        message: '前方に障害物があるため前進できません。',
+      );
+    }
+    if (checkRear == true && _ui.telemetry.isRearBlocked) {
+      return (
+        code: 'rear_obstacle',
+        message: '後方に障害物があるため後退できません。',
+      );
+    }
+    return null;
+  }
+
   Future<void> _executeToolCall(GeminiToolCall call) async {
     var result = <String, dynamic>{'status': 'ok'};
     switch (call.name) {
@@ -748,6 +783,17 @@ extension RobotControllerLive on RobotController {
           result = {
             'queued': false,
             'error': 'invalid direction: ${call.args['direction']}',
+          };
+          break;
+        }
+        final moveBlock = _checkMotionSafetyBlock(
+          checkRear: rawDir == 'backward',
+        );
+        if (moveBlock != null) {
+          result = {
+            'queued': false,
+            'error': moveBlock.code,
+            'message': moveBlock.message,
           };
           break;
         }
@@ -789,6 +835,15 @@ extension RobotControllerLive on RobotController {
           result = {'queued': false, 'error': 'thermal_rest'};
           break;
         }
+        final turnBlock = _checkMotionSafetyBlock();
+        if (turnBlock != null) {
+          result = {
+            'queued': false,
+            'error': turnBlock.code,
+            'message': turnBlock.message,
+          };
+          break;
+        }
         final rawDeg = _asNum(call.args['degrees'])?.toDouble();
         if (rawDeg == null || !rawDeg.isFinite) {
           result = {
@@ -812,6 +867,15 @@ extension RobotControllerLive on RobotController {
         }
         if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
           result = {'queued_steps': 0, 'error': 'thermal_rest'};
+          break;
+        }
+        final seqBlock = _checkMotionSafetyBlock();
+        if (seqBlock != null) {
+          result = {
+            'queued_steps': 0,
+            'error': seqBlock.code,
+            'message': seqBlock.message,
+          };
           break;
         }
         final rawSteps = call.args['steps'];
@@ -934,6 +998,15 @@ extension RobotControllerLive on RobotController {
         }
         if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
           result = {'queued': false, 'error': 'thermal_rest'};
+          break;
+        }
+        final danceBlock = _checkMotionSafetyBlock();
+        if (danceBlock != null) {
+          result = {
+            'queued': false,
+            'error': danceBlock.code,
+            'message': danceBlock.message,
+          };
           break;
         }
         unawaited(_enqueueActions([const _DanceAction()]));
@@ -1079,8 +1152,22 @@ extension RobotControllerLive on RobotController {
           };
           break;
         }
-        unawaited(performBehavior(behavior));
-        result = {'queued': true, 'behavior': behavior.wireName};
+        unawaited(performBehavior(behavior, allowDuringFollow: true));
+        final behaviorBlock = _checkMotionSafetyBlock();
+        final behaviorModeBlock =
+            behaviorBlock == null &&
+            (_ui.spatial.isActive || _ui.hideAndSeek.isActive);
+        result = {
+          'queued': true,
+          'behavior': behavior.wireName,
+          if (behaviorBlock != null) ...{
+            'motion_blocked_reason': behaviorBlock.code,
+            'motion_blocked_message': behaviorBlock.message,
+          } else if (behaviorModeBlock) ...{
+            'motion_blocked_reason': 'mode_active',
+            'motion_blocked_message': '空間探索またはかくれんぼ実行中のためタイヤ動作をスキップしました。',
+          },
+        };
       case 'play_sound_effect':
         final rawEffect = _asString(call.args['effect']);
         final fx = RobotSoundEffect.parse(rawEffect);
@@ -1158,13 +1245,28 @@ extension RobotControllerLive on RobotController {
           break;
         }
         final plan = CustomBehaviorPlan.fromMap(call.args);
-        final ok = await performCustomBehavior(plan, awaitMotion: false);
+        final ok = await performCustomBehavior(
+          plan,
+          awaitMotion: false,
+          allowDuringFollow: true,
+        );
+        final customBlock = _checkMotionSafetyBlock();
+        final customModeBlock =
+            customBlock == null &&
+            (_ui.spatial.isActive || _ui.hideAndSeek.isActive);
         result = {
           'performed': ok,
           'name': plan.name,
           'step_count': plan.steps.length,
           'note_count': plan.soundNotes.length,
           'saved_as_skill': plan.saveAsSkill,
+          if (customBlock != null) ...{
+            'motion_blocked_reason': customBlock.code,
+            'motion_blocked_message': customBlock.message,
+          } else if (customModeBlock) ...{
+            'motion_blocked_reason': 'mode_active',
+            'motion_blocked_message': '空間探索またはかくれんぼ実行中のためタイヤ動作をスキップしました。',
+          },
         };
       case 'perform_learned_skill':
         if (_ui.hideAndSeek.isAntiCheatBlind || _ui.playActivity.isActive) {
@@ -1181,11 +1283,26 @@ extension RobotControllerLive on RobotController {
           result = {'performed': false, 'error': 'missing skill name'};
           break;
         }
-        final ok = await performLearnedSkill(name, awaitMotion: false);
+        final ok = await performLearnedSkill(
+          name,
+          awaitMotion: false,
+          allowDuringFollow: true,
+        );
+        final skillBlock = _checkMotionSafetyBlock();
+        final skillModeBlock =
+            skillBlock == null &&
+            (_ui.spatial.isActive || _ui.hideAndSeek.isActive);
         result = {
           'performed': ok,
           'name': name,
           'available_skills': [for (final s in _ui.learnedSkills) s.name],
+          if (skillBlock != null) ...{
+            'motion_blocked_reason': skillBlock.code,
+            'motion_blocked_message': skillBlock.message,
+          } else if (skillModeBlock) ...{
+            'motion_blocked_reason': 'mode_active',
+            'motion_blocked_message': '空間探索またはかくれんぼ実行中のためタイヤ動作をスキップしました。',
+          },
         };
       case 'save_world_map':
         final savedRes = await saveCurrentWorldMap();

@@ -1078,6 +1078,18 @@ class RobotController() extends Notifier<RobotUiState> {
     );
   }
 
+  /// 現在の設置姿勢を新しい重力基準として再キャリブレーションし、「抱っこ中」張り付きを解除する。
+  void recalibrateBodyPosture() {
+    _bodySense.reset();
+    if (state.isPickedUp) {
+      state = state.copyWith(
+        isPickedUp: false,
+        mood: _restingMood(),
+        statusBanner: '設置姿勢を再キャリブレーションしました',
+      );
+    }
+  }
+
   /// 手動操作ボタン用：追従・AI連続動作キュー・かくれんぼを中断して即座に手動駆動する。
   Future<void> manualDrive(int leftPct, int rightPct) async {
     if (state.hideAndSeek.isActive) {
@@ -1089,6 +1101,10 @@ class RobotController() extends Notifier<RobotUiState> {
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     _clearFollowState();
+    if ((leftPct != 0 || rightPct != 0) && state.isPickedUp) {
+      _bodySense.reset();
+      state = state.copyWith(isPickedUp: false);
+    }
     await sendMotor(leftPct, rightPct);
   }
 
