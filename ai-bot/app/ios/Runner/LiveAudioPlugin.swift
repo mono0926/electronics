@@ -154,9 +154,9 @@ private final class TapLevelMonitor {
   }
 }
 
-private final class OutputLevelStreamHandler: NSObject, FlutterStreamHandler {
+private final class OutputLevelStreamHandler: NSObject {
   private let lock = NSLock()
-  private var sink: FlutterEventSink?
+  private let broadcaster = LockedStreamBroadcaster<Double>()
   private var epoch: UInt64 = 0
 
   func currentEpoch() -> UInt64 {
@@ -176,32 +176,16 @@ private final class OutputLevelStreamHandler: NSObject, FlutterStreamHandler {
     return nextEpoch
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    lock.lock()
-    sink = events
-    lock.unlock()
-    return nil
-  }
-
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    lock.lock()
-    sink = nil
-    lock.unlock()
-    return nil
+  func makeStream() -> AsyncThrowingStream<Double, Error> {
+    broadcaster.makeStream()
   }
 
   func send(_ level: Double, epoch expectedEpoch: UInt64) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self = self else { return }
-      self.lock.lock()
-      let matches = self.epoch == expectedEpoch
-      let currentSink = self.sink
-      self.lock.unlock()
-      if matches {
-        currentSink?(level)
-      }
+    lock.lock()
+    let matches = epoch == expectedEpoch
+    lock.unlock()
+    if matches {
+      broadcaster.send(level)
     }
   }
 }
@@ -384,7 +368,7 @@ private enum RobotSoundSynthesizer {
   }
 }
 
-final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
+final class LiveAudioPlugin: NSObject, FlutterPlugin, LiveAudioHostApi {
   private let audioQueue = DispatchQueue(label: "ai_bot.audio.engine")
   private let audioQueueKey = DispatchSpecificKey<UInt8>()
   private var audioEngine: AVAudioEngine?
@@ -426,7 +410,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
-  private let eventSink = LockedEventSink()
+  private let audioInputBroadcaster = LockedStreamBroadcaster<FlutterStandardTypedData>()
 
   override init() {
     super.init()
@@ -524,63 +508,70 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = LiveAudioPlugin()
-    let methodChannel = FlutterMethodChannel(
-      name: "ai_bot/audio",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: methodChannel)
-
-    let eventChannel = FlutterEventChannel(
-      name: "ai_bot/audio_input",
-      binaryMessenger: registrar.messenger()
-    )
-    eventChannel.setStreamHandler(instance)
-
-    let outputLevelChannel = FlutterEventChannel(
-      name: "ai_bot/audio_output_level",
-      binaryMessenger: registrar.messenger()
-    )
-    outputLevelChannel.setStreamHandler(instance.outputLevelHandler)
+    LiveAudioHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    eventSink.set(events)
-    return nil
+  func audioInputEvents() -> AsyncThrowingStream<FlutterStandardTypedData, Error> {
+    audioInputBroadcaster.makeStream()
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink.clear()
-    return nil
+  func audioOutputLevelEvents() -> AsyncThrowingStream<Double, Error> {
+    outputLevelHandler.makeStream()
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "startCapture":
-      startCapture(result: result)
-    case "stopCapture":
-      stopCapture(result: result)
-    case "playPcm24k":
-      guard let typed = call.arguments as? FlutterStandardTypedData else {
-        result(nil)
-        return
+  func startCapture() async throws -> Bool {
+    await withCheckedContinuation { continuation in
+      startCapture { value in
+        continuation.resume(returning: (value as? Bool) ?? false)
       }
-      playPcm24k(data: typed.data, result: result)
-    case "clearPlayback":
-      clearPlayback(result: result)
-    case "playSoundEffect":
-      let args = call.arguments as? [String: Any]
-      let effect = args?["effect"] as? String ?? "happy"
-      let persona = args?["persona"] as? String ?? "cat"
-      playSoundEffect(effect: effect, persona: persona, result: result)
-    case "playCustomMelody":
-      let args = call.arguments as? [String: Any]
-      let rawNotes = args?["notes"] as? [[String: Any]] ?? []
-      let persona = args?["persona"] as? String ?? "cat"
-      playCustomMelody(rawNotes: rawNotes, persona: persona, result: result)
-    default:
-      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  func stopCapture() async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      stopCapture { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func playPcm24k(pcmBytes: FlutterStandardTypedData) async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      playPcm24k(data: pcmBytes.data) { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func clearPlayback() async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      clearPlayback { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func playSoundEffect(effect: String, persona: String) async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      playSoundEffect(effect: effect, persona: persona) { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func playCustomMelody(notes: [CustomToneNoteDto], persona: String) async throws {
+    let rawNotes: [[String: Any]] = notes.map { n in
+      [
+        "startHz": n.startHz,
+        "endHz": n.endHz,
+        "durationSec": n.durationSec,
+        "gain": n.gain,
+      ]
+    }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      playCustomMelody(rawNotes: rawNotes, persona: persona) { _ in
+        continuation.resume()
+      }
     }
   }
 
@@ -774,7 +765,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           guard let self = self, self.isCapturing else { return }
           AmbientSoundClassifier.shared.analyze(buffer: buffer)
           guard let pcmData = tapConverter.convertToPcm16k(buffer) else { return }
-          self.eventSink.sendOnMain(FlutterStandardTypedData(bytes: pcmData))
+          self.audioInputBroadcaster.send(FlutterStandardTypedData(bytes: pcmData))
         }
       }
       tapInstalled = true

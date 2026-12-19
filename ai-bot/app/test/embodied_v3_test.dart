@@ -23,6 +23,7 @@ import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/path_planner.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +31,219 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+
+class _FakeV3WakeWordHostApi() extends WakeWordHostApi {
+  final List<bool> ambientEnabledCalls = [];
+
+  @override
+  Future<void> setAmbientSoundEnabled(bool enabled) async {
+    ambientEnabledCalls.add(enabled);
+  }
+
+  @override
+  Stream<AmbientSoundEventDto> ambientSoundEvents() => Stream.value(
+    AmbientSoundEventDto(
+      identifier: 'finger_snapping',
+      category: '',
+      confidence: 0.88,
+    ),
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeV3ThermalHostApi() extends ThermalHostApi {
+  @override
+  Future<DeviceEnvironmentDto> getDeviceEnvironment() async =>
+      DeviceEnvironmentDto(
+        batteryLevel: 0.72,
+        batteryState: 'charging',
+        screenBrightness: 0.4,
+      );
+
+  @override
+  Stream<DeviceEnvironmentDto> deviceEnvEvents() => Stream.value(
+    DeviceEnvironmentDto(
+      batteryLevel: 0.15,
+      batteryState: 'unplugged',
+      screenBrightness: 0.2,
+    ),
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeV3SpatialHostApi() extends ArkitSpatialHostApi {
+  final List<String> calls = [];
+
+  @override
+  Future<SaveWorldMapResponseDto> saveWorldMap() async {
+    calls.add('saveWorldMap');
+    return SaveWorldMapResponseDto(saved: true);
+  }
+
+  @override
+  Future<bool> hasSavedWorldMap() async {
+    calls.add('hasSavedWorldMap');
+    return true;
+  }
+
+  @override
+  Future<void> clearSavedWorldMap() async {
+    calls.add('clearSavedWorldMap');
+  }
+
+  @override
+  Stream<SpatialEventDto> spatialEvents() => Stream.fromIterable([
+    SpatialEventDto(
+      trackingState: 'normal',
+      lidarMeshActive: true,
+      x: 0,
+      y: 0,
+      z: 0,
+      frontYawRad: 0,
+      rearYawRad: 0,
+      floorY: -0.11,
+      meshAnchorCount: 0,
+      personDetected: false,
+      faceDetected: false,
+      targetCx: 0.5,
+      targetCy: 0.5,
+      targetWidth: 0.99,
+      targetHeight: 0.88,
+      faceWidth: 0.18,
+      faceHeight: 0.22,
+      personWidth: 0.42,
+      personHeight: 0.78,
+      meshClassificationActive: false,
+      worldMappingStatus: 'mapped',
+      relocalizedFromSavedMap: true,
+      hasSavedWorldMap: true,
+      recognizedPersonName: 'タロウ',
+      gridWidth: 2,
+      gridHeight: 2,
+      cellSizeM: 0.1,
+      originX: -0.1,
+      originZ: -0.1,
+      gridBytes: Uint8List.fromList([1, 2, 1, 2]),
+      semanticGridBytes: Uint8List.fromList([1, 3, 1, 4]),
+    ),
+    SpatialEventDto(
+      trackingState: 'normal',
+      lidarMeshActive: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      frontYawRad: 0,
+      rearYawRad: 0,
+      floorY: -0.11,
+      meshAnchorCount: 0,
+      personDetected: false,
+      faceDetected: false,
+      targetCx: 0.5,
+      targetCy: 0.5,
+      targetWidth: 0,
+      targetHeight: 0,
+      meshClassificationActive: false,
+      worldMappingStatus: 'extending',
+      relocalizedFromSavedMap: false,
+      hasSavedWorldMap: false,
+      recognizedPersonName: '',
+    ),
+  ]);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeV3CameraHostApi() extends DualCameraHostApi {
+  final List<String> calls = [];
+
+  @override
+  Future<FaceEnrollResponseDto> enrollFace(String name) async {
+    calls.add('enrollFace');
+    return FaceEnrollResponseDto(
+      enrolled: true,
+      sampleCount: 2,
+      names: const ['タロウ'],
+    );
+  }
+
+  @override
+  Future<List<String>> listEnrolledFaces() async {
+    calls.add('listEnrolledFaces');
+    return const ['タロウ'];
+  }
+
+  @override
+  Future<List<String>> deleteEnrolledFace(String name) async {
+    calls.add('deleteEnrolledFace');
+    return const <String>[];
+  }
+
+  @override
+  Future<void> clearEnrolledFaces() async {
+    calls.add('clearEnrolledFaces');
+  }
+
+  @override
+  Stream<VisionEventDto> visionEvents() => Stream.value(
+    VisionEventDto(
+      detected: true,
+      cx: 0.4,
+      cy: 0.5,
+      width: 0.25,
+      height: 0.3,
+      personDetected: false,
+      personCx: 0.5,
+      personCy: 0.5,
+      personWidth: 0,
+      personHeight: 0,
+      dualActive: false,
+      lidarActive: false,
+      rearDepthMinMm: 0xFFFF,
+      rearDepthLeftMm: 0xFFFF,
+      rearDepthCenterMm: 0xFFFF,
+      rearDepthRightMm: 0xFFFF,
+      frontTrueDepthActive: false,
+      frontDepthMm: 0xFFFF,
+      smileScore: 0,
+      isLookingAtRobot: false,
+      handGesture: 'none',
+      handCx: 0.5,
+      handCy: 0.5,
+      handConfidence: 0,
+      bodyPose: 'arms_raised',
+      ambientBrightness: 0.12,
+      recognizedPersonName: 'タロウ',
+      recognizedPersonConfidence: 0.91,
+      activeCamera: 'front',
+      sourceIsFront: true,
+    ),
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeV3LiveAudioHostApi() extends LiveAudioHostApi {
+  List<CustomToneNoteDto>? capturedNotes;
+  String? capturedPersona;
+
+  @override
+  Future<void> playCustomMelody(
+    List<CustomToneNoteDto> notes,
+    String persona,
+  ) async {
+    capturedNotes = notes;
+    capturedPersona = persona;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -991,81 +1205,25 @@ void main() {
     test(
       'AmbientSoundService setEnabled & soundStream event parsing',
       () async {
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        const methodCh = MethodChannel('ai_bot/wake_word');
-        const eventCh = EventChannel('ai_bot/ambient_sound_events');
-        final calls = <MethodCall>[];
-        messenger
-          ..setMockMethodCallHandler(methodCh, (call) async {
-            calls.add(call);
-            return null;
-          })
-          ..setMockStreamHandler(
-            eventCh,
-            MockStreamHandler.inline(
-              onListen: (args, events) {
-                events.success({
-                  'identifier': 'finger_snapping',
-                  'category': '',
-                  'confidence': 0.88,
-                });
-              },
-            ),
-          );
-      addTearDown(() {
-        messenger
-          ..setMockMethodCallHandler(methodCh, null)
-          ..setMockStreamHandler(eventCh, null);
-      });
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fakeApi = _FakeV3WakeWordHostApi();
+        final svc = AmbientSoundService(api: fakeApi);
 
-      final svc = AmbientSoundService();
-      await svc.setEnabled(enabled: true);
-      expect(calls.length, 1);
-      expect(calls.first.method, 'setAmbientSoundEnabled');
-      expect(calls.first.arguments, {'enabled': true});
+        await svc.setEnabled(enabled: true);
+        expect(fakeApi.ambientEnabledCalls, [true]);
 
-      final ev = await svc.soundStream.first;
-      expect(ev.category, AmbientSoundCategory.snap);
-      expect(ev.rawIdentifier, 'finger_snapping');
-      expect(ev.confidence, closeTo(0.88, 0.001));
-    });
+        final ev = await svc.soundStream.first;
+        expect(ev.category, AmbientSoundCategory.snap);
+        expect(ev.rawIdentifier, 'finger_snapping');
+        expect(ev.confidence, closeTo(0.88, 0.001));
+      },
+    );
 
     test('DeviceEnvService currentEnvironment & envStream parsing', () async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const methodCh = MethodChannel('ai_bot/thermal');
-      const eventCh = EventChannel('ai_bot/device_env_events');
-      messenger
-        ..setMockMethodCallHandler(methodCh, (call) async {
-          if (call.method == 'getDeviceEnvironment') {
-            return {
-              'batteryLevel': 0.72,
-              'batteryState': 'charging',
-              'screenBrightness': 0.4,
-            };
-          }
-          return null;
-        })
-        ..setMockStreamHandler(
-          eventCh,
-          MockStreamHandler.inline(
-            onListen: (args, events) {
-              events.success({
-                'batteryLevel': 0.15,
-                'batteryState': 'unplugged',
-                'screenBrightness': 0.2,
-              });
-            },
-          ),
-        );
-      addTearDown(() {
-        messenger
-          ..setMockMethodCallHandler(methodCh, null)
-          ..setMockStreamHandler(eventCh, null);
-      });
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final fakeApi = _FakeV3ThermalHostApi();
+      final svc = DeviceEnvService(api: fakeApi);
 
-      final svc = DeviceEnvService();
       final cur = await svc.currentEnvironment();
       expect(cur.batteryPercent, 72);
       expect(cur.isCharging, isTrue);
@@ -1081,60 +1239,10 @@ void main() {
       'ArkitSpatialService parses semanticGridBytes, worldMappingStatus, '
       'gridUpdated, recognizedPersonName, and worldMap methods',
       () async {
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        const methodCh = MethodChannel('ai_bot/spatial');
-        const eventCh = EventChannel('ai_bot/spatial_events');
-        final calls = <MethodCall>[];
-        messenger
-          ..setMockMethodCallHandler(methodCh, (call) async {
-            calls.add(call);
-            return switch (call.method) {
-              'saveWorldMap' => {'saved': true, 'reason': null},
-              'hasSavedWorldMap' => true,
-              _ => null,
-            };
-          })
-          ..setMockStreamHandler(
-            eventCh,
-            MockStreamHandler.inline(
-              onListen: (args, events) {
-                events
-                  ..success({
-                    'trackingState': 'normal',
-                    'lidarMeshActive': true,
-                    'gridWidth': 2,
-                    'gridHeight': 2,
-                    'cellSizeM': 0.1,
-                    'originX': -0.1,
-                    'originZ': -0.1,
-                    'gridBytes': Uint8List.fromList([1, 2, 1, 2]),
-                    'semanticGridBytes': Uint8List.fromList([1, 3, 1, 4]),
-                    'worldMappingStatus': 'mapped',
-                    'relocalizedFromSavedMap': true,
-                    'hasSavedWorldMap': true,
-                    'recognizedPersonName': 'タロウ',
-                    'targetWidth': 0.99,
-                    'targetHeight': 0.88,
-                    'faceWidth': 0.18,
-                    'faceHeight': 0.22,
-                    'personWidth': 0.42,
-                    'personHeight': 0.78,
-                  })
-                  ..success({
-                    'trackingState': 'normal',
-                    'worldMappingStatus': 'extending',
-                  });
-              },
-            ),
-          );
-        addTearDown(() {
-          messenger
-            ..setMockMethodCallHandler(methodCh, null)
-            ..setMockStreamHandler(eventCh, null);
-        });
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fakeApi = _FakeV3SpatialHostApi();
+        final svc = ArkitSpatialService(api: fakeApi);
 
-        final svc = ArkitSpatialService();
         final updates = await svc.spatialStream.take(2).toList();
         expect(updates[0].gridUpdated, isTrue);
         expect(updates[0].grid?.semanticAt(1, 0), SemanticCellType.table);
@@ -1156,7 +1264,7 @@ void main() {
         expect(await svc.hasSavedWorldMap(), isTrue);
         await svc.clearSavedWorldMap();
         expect(
-          calls.map((c) => c.method),
+          fakeApi.calls,
           containsAll([
             'saveWorldMap',
             'hasSavedWorldMap',
@@ -1170,50 +1278,10 @@ void main() {
       'DualCameraService V3 parses visionStream fields and face enrollment '
       'methods',
       () async {
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        const methodCh = MethodChannel('ai_bot/camera');
-        const eventCh = EventChannel('ai_bot/vision_events');
-        final calls = <MethodCall>[];
-        messenger
-          ..setMockMethodCallHandler(methodCh, (call) async {
-            calls.add(call);
-            return switch (call.method) {
-              'enrollFace' => {
-                'enrolled': true,
-                'sampleCount': 2,
-                'names': ['タロウ'],
-              },
-              'listEnrolledFaces' => ['タロウ'],
-              'deleteEnrolledFace' => <String>[],
-              _ => null,
-            };
-          })
-          ..setMockStreamHandler(
-            eventCh,
-            MockStreamHandler.inline(
-              onListen: (args, events) {
-                events.success({
-                  'detected': true,
-                  'cx': 0.4,
-                  'cy': 0.5,
-                  'width': 0.25,
-                  'height': 0.3,
-                  'ambientBrightness': 0.12,
-                  'bodyPose': 'arms_raised',
-                  'recognizedPersonName': 'タロウ',
-                  'recognizedPersonConfidence': 0.91,
-                });
-              },
-            ),
-          );
-        addTearDown(() {
-          messenger
-            ..setMockMethodCallHandler(methodCh, null)
-            ..setMockStreamHandler(eventCh, null);
-        });
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fakeApi = _FakeV3CameraHostApi();
+        final svc = DualCameraService(api: fakeApi);
 
-        final svc = DualCameraService();
         final face = await svc.visionStream.first;
         expect(face.ambientBrightness, closeTo(0.12, 0.001));
         expect(face.bodyPose, BodyPoseAction.armsRaised);
@@ -1228,7 +1296,7 @@ void main() {
         expect(await svc.deleteEnrolledFace('タロウ'), isEmpty);
         await svc.clearEnrolledFaces();
         expect(
-          calls.map((c) => c.method),
+          fakeApi.calls,
           containsAll([
             'enrollFace',
             'listEnrolledFaces',
@@ -1240,33 +1308,24 @@ void main() {
     );
 
     test('LiveAudioService.playCustomMelody sends notes and persona', () async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const methodCh = MethodChannel('ai_bot/audio');
-      MethodCall? captured;
-      messenger.setMockMethodCallHandler(methodCh, (call) async {
-        captured = call;
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(methodCh, null));
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final fakeApi = _FakeV3LiveAudioHostApi();
+      final svc = LiveAudioService(api: fakeApi);
 
-      final svc = LiveAudioService();
       await svc.playCustomMelody(
         notes: const [
           CustomToneNote(startHz: 440, endHz: 660, durationMs: 250, gain: 0.7),
         ],
         persona: 'cat',
       );
-      expect(captured?.method, 'playCustomMelody');
-      final args = captured?.arguments as Map<Object?, Object?>;
-      expect(args['persona'], 'cat');
-      final notes = args['notes']! as List<Object?>;
+      expect(fakeApi.capturedPersona, 'cat');
+      final notes = fakeApi.capturedNotes!;
       expect(notes.length, 1);
-      final note = notes.first! as Map<Object?, Object?>;
-      expect(note['startHz'], 440.0);
-      expect(note['endHz'], 660.0);
-      expect(note['durationSec'], closeTo(0.25, 0.001));
-      expect(note['gain'], closeTo(0.7, 0.001));
+      final note = notes.first;
+      expect(note.startHz, 440.0);
+      expect(note.endHz, 660.0);
+      expect(note.durationSec, closeTo(0.25, 0.001));
+      expect(note.gain, closeTo(0.7, 0.001));
     });
 
     test(

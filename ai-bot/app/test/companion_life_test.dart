@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_bot_app/data/dual_camera_service.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/domain/body_sense.dart';
@@ -6,7 +8,7 @@ import 'package:ai_bot_app/domain/choreography.dart';
 import 'package:ai_bot_app/domain/companion_life.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/visual_change_gate.dart';
-import 'package:flutter/services.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -603,27 +605,45 @@ void main() {
     });
 
     test('parses handGesture fields from DualCameraService stream', () async {
-      final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      const eventChannelName = 'ai_bot/vision_events';
-      final svc = DualCameraService();
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final fakeApi = _FakeVisionHostApi();
+      addTearDown(fakeApi.dispose);
+      final svc = DualCameraService(api: fakeApi);
 
       final futureFirst = svc.visionStream.first;
-      await binding.defaultBinaryMessenger.handlePlatformMessage(
-        eventChannelName,
-        const StandardMethodCodec().encodeSuccessEnvelope(<String, dynamic>{
-          'detected': true,
-          'cx': 0.5,
-          'cy': 0.5,
-          'width': 0.2,
-          'height': 0.2,
-          'dualActive': true,
-          'activeCamera': 'front',
-          'handGesture': 'peace',
-          'handCx': 0.35,
-          'handCy': 0.45,
-          'handConfidence': 0.92,
-        }),
-        (_) {},
+      fakeApi.emit(
+        VisionEventDto(
+          detected: true,
+          cx: 0.5,
+          cy: 0.5,
+          width: 0.2,
+          height: 0.2,
+          personDetected: false,
+          personCx: 0.5,
+          personCy: 0.5,
+          personWidth: 0,
+          personHeight: 0,
+          dualActive: true,
+          lidarActive: false,
+          rearDepthMinMm: 0xFFFF,
+          rearDepthLeftMm: 0xFFFF,
+          rearDepthCenterMm: 0xFFFF,
+          rearDepthRightMm: 0xFFFF,
+          frontTrueDepthActive: false,
+          frontDepthMm: 0xFFFF,
+          smileScore: 0,
+          isLookingAtRobot: false,
+          handGesture: 'peace',
+          handCx: 0.35,
+          handCy: 0.45,
+          handConfidence: 0.92,
+          bodyPose: 'none',
+          ambientBrightness: 0.5,
+          recognizedPersonName: '',
+          recognizedPersonConfidence: 0,
+          activeCamera: 'front',
+          sourceIsFront: true,
+        ),
       );
       final parsed = await futureFirst;
       expect(parsed.handGesture, HandGesture.peace);
@@ -632,4 +652,18 @@ void main() {
       expect(parsed.handConfidence, 0.92);
     });
   });
+}
+
+class _FakeVisionHostApi() extends DualCameraHostApi {
+  final _ctrl = StreamController<VisionEventDto>.broadcast();
+
+  void emit(VisionEventDto dto) => _ctrl.add(dto);
+
+  @override
+  Stream<VisionEventDto> visionEvents() => _ctrl.stream;
+
+  Future<void> dispose() => _ctrl.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

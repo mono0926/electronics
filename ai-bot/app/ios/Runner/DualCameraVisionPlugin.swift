@@ -5,7 +5,7 @@ import Flutter
 import UIKit
 import Vision
 
-final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandler,
+final class DualCameraVisionPlugin: NSObject, FlutterPlugin, DualCameraHostApi,
   AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDepthDataOutputDelegate
 {
   private let sessionQueue = DispatchQueue(label: "ai_bot.camera.session")
@@ -162,7 +162,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private var heatmapEnabled = false
   private var latestDepthHeatmapGrid: [UInt8] = []
 
-  private let eventSink = LockedEventSink()
+  private let visionBroadcaster = LockedStreamBroadcaster<VisionEventDto>()
   private var interruptionObservers: [NSObjectProtocol] = []
 
   // visionQueue 専用（単一シリアルキュー上でのみ参照し毎フレーム再生成を抑制）
@@ -308,156 +308,211 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     recognizedPersonConfidence: Double = 0.0,
     sourceIsFront: Bool = true,
     interrupted: Bool? = nil
-  ) -> [String: Any] {
+  ) -> VisionEventDto {
     let depth = snapshotDepthState()
-    var payload: [String: Any] = [
-      "detected": detected,
-      "cx": cx,
-      "cy": cy,
-      "width": width,
-      "height": height,
-      "personDetected": personDetected,
-      "personCx": personCx,
-      "personCy": personCy,
-      "personWidth": personWidth,
-      "personHeight": personHeight,
-      "dualActive": isDualActive,
-      "lidarActive": isLiDARActive,
-      "rearDepthMinMm": depth.minMm,
-      "rearDepthLeftMm": depth.leftMm,
-      "rearDepthCenterMm": depth.centerMm,
-      "rearDepthRightMm": depth.rightMm,
-      "frontTrueDepthActive": isFrontTrueDepthActive,
-      "frontDepthMm": depth.frontMm,
-      "smileScore": smileScore,
-      "isLookingAtRobot": isLookingAtRobot,
-      "handGesture": handGesture,
-      "handCx": handCx,
-      "handCy": handCy,
-      "handConfidence": handConfidence,
-      "bodyPose": bodyPose,
-      "ambientBrightness": ambientBrightness,
-      "recognizedPersonName": recognizedPersonName,
-      "recognizedPersonConfidence": recognizedPersonConfidence,
-      "activeCamera": preferredCamera,
-      "sourceIsFront": sourceIsFront,
-    ]
-    if let interrupted {
-      payload["interrupted"] = interrupted
-    }
-    return payload
+    return VisionEventDto(
+      detected: detected,
+      cx: cx,
+      cy: cy,
+      width: width,
+      height: height,
+      personDetected: personDetected,
+      personCx: personCx,
+      personCy: personCy,
+      personWidth: personWidth,
+      personHeight: personHeight,
+      dualActive: isDualActive,
+      lidarActive: isLiDARActive,
+      rearDepthMinMm: Int64(depth.minMm),
+      rearDepthLeftMm: Int64(depth.leftMm),
+      rearDepthCenterMm: Int64(depth.centerMm),
+      rearDepthRightMm: Int64(depth.rightMm),
+      frontTrueDepthActive: isFrontTrueDepthActive,
+      frontDepthMm: Int64(depth.frontMm),
+      smileScore: smileScore,
+      isLookingAtRobot: isLookingAtRobot,
+      handGesture: handGesture,
+      handCx: handCx,
+      handCy: handCy,
+      handConfidence: handConfidence,
+      bodyPose: bodyPose,
+      ambientBrightness: ambientBrightness,
+      recognizedPersonName: recognizedPersonName,
+      recognizedPersonConfidence: recognizedPersonConfidence,
+      activeCamera: preferredCamera,
+      sourceIsFront: sourceIsFront,
+      interrupted: interrupted
+    )
   }
 
   private func emitSessionInterruption(interrupted: Bool) {
-    eventSink.sendOnMain(buildVisionPayload(interrupted: interrupted))
+    visionBroadcaster.send(buildVisionPayload(interrupted: interrupted))
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = DualCameraVisionPlugin()
-    let methodChannel = FlutterMethodChannel(
-      name: "ai_bot/camera",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: methodChannel)
-
-    let eventChannel = FlutterEventChannel(
-      name: "ai_bot/vision_events",
-      binaryMessenger: registrar.messenger()
-    )
-    eventChannel.setStreamHandler(instance)
+    DualCameraHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    eventSink.set(events)
-    return nil
+  func visionEvents() -> AsyncThrowingStream<VisionEventDto, Error> {
+    visionBroadcaster.makeStream()
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink.clear()
-    return nil
+  func isMultiCamSupported() async throws -> Bool {
+    checkDualCamHardwareSupport()
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "isMultiCamSupported":
-      result(checkDualCamHardwareSupport())
-    case "isLiDARSupported":
-      result(checkLiDARHardwareSupport())
-    case "isTelephotoSupported":
-      result(AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) != nil)
-    case "start":
-      let args = call.arguments as? [String: Any]
-      let dual = args?["dualCamera"] as? Bool ?? true
-      let preferred = args?["preferredCamera"] as? String ?? "front"
-      startSession(dualCamera: dual, preferred: preferred, result: result)
-    case "stop":
-      stopSession(result: result)
-    case "switchCamera":
-      let args = call.arguments as? [String: Any]
-      let cam = args?["camera"] as? String ?? "front"
-      switchCamera(to: cam, result: result)
-    case "setVisionThrottle":
-      let args = call.arguments as? [String: Any]
-      let interval = max(0.05, min(1.0, args?["minIntervalSec"] as? Double ?? 0.066))
-      visionMinIntervalSec = interval
-      result(nil)
-    case "setDepthHeatmapEnabled":
-      let args = call.arguments as? [String: Any]
-      let enabled = args?["enabled"] as? Bool ?? false
-      depthLock.lock()
-      heatmapEnabled = enabled
-      if !enabled {
-        latestDepthHeatmapGrid = []
+  func isLiDARSupported() async throws -> Bool {
+    checkLiDARHardwareSupport()
+  }
+
+  func isTelephotoSupported() async throws -> Bool {
+    AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) != nil
+  }
+
+  func start(dualCamera: Bool, preferredCamera: String) async throws -> DualCameraStartResponseDto {
+    await withCheckedContinuation { continuation in
+      startSession(dualCamera: dualCamera, preferred: preferredCamera) { value in
+        let dict = value as? [String: Any]
+        continuation.resume(
+          returning: DualCameraStartResponseDto(
+            dualActive: dict?["dualActive"] as? Bool ?? false,
+            activeCamera: dict?["activeCamera"] as? String ?? preferredCamera,
+            lidarActive: dict?["lidarActive"] as? Bool ?? false
+          )
+        )
       }
-      depthLock.unlock()
-      result(nil)
-    case "captureDepthHeatmapJpeg":
-      captureDepthHeatmapJpeg(result: result)
-    case "captureTelephotoJpeg":
-      let args = call.arguments as? [String: Any]
-      let maxWidth = args?["maxWidth"] as? Int ?? 1024
-      let quality = args?["quality"] as? Double ?? 0.80
-      captureTelephotoJpeg(maxWidth: maxWidth, quality: quality, result: result)
-    case "captureJpeg":
-      let args = call.arguments as? [String: Any]
-      let mode = args?["mode"] as? String ?? "composite"
-      let maxWidth = args?["maxWidth"] as? Int ?? 640
-      let quality = args?["quality"] as? Double ?? 0.65
-      captureJpeg(mode: mode, maxWidth: maxWidth, quality: quality, result: result)
-    case "recognizeText":
-      let args = call.arguments as? [String: Any]
-      let source = (args?["source"] as? String)?.lowercased() ?? "rear"
-      recognizeText(source: source, result: result)
-    case "enrollFace":
-      let args = call.arguments as? [String: Any]
-      let rawName = args?["name"] as? String ?? ""
-      enrollCurrentFace(name: rawName, result: result)
-    case "listEnrolledFaces":
+    }
+  }
+
+  func stop() async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      stopSession { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func switchCamera(camera: String) async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      switchCamera(to: camera) { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func setVisionThrottle(minIntervalSec: Double) async throws {
+    visionMinIntervalSec = max(0.05, min(1.0, minIntervalSec))
+  }
+
+  func setDepthHeatmapEnabled(enabled: Bool) async throws {
+    depthLock.lock()
+    heatmapEnabled = enabled
+    if !enabled {
+      latestDepthHeatmapGrid = []
+    }
+    depthLock.unlock()
+  }
+
+  func captureDepthHeatmapJpeg() async throws -> FlutterStandardTypedData? {
+    await withCheckedContinuation { continuation in
+      captureDepthHeatmapJpeg { value in
+        continuation.resume(returning: value as? FlutterStandardTypedData)
+      }
+    }
+  }
+
+  func captureTelephotoJpeg(
+    maxWidth: Int64,
+    quality: Double
+  ) async throws -> TelephotoCaptureResponseDto? {
+    await withCheckedContinuation { continuation in
+      captureTelephotoJpeg(maxWidth: Int(maxWidth), quality: quality) { value in
+        guard let dict = value as? [String: Any],
+          let jpeg = dict["jpeg"] as? FlutterStandardTypedData
+        else {
+          continuation.resume(returning: nil)
+          return
+        }
+        continuation.resume(
+          returning: TelephotoCaptureResponseDto(
+            jpeg: jpeg,
+            opticalTelephoto: dict["opticalTelephoto"] as? Bool ?? false
+          )
+        )
+      }
+    }
+  }
+
+  func captureJpeg(
+    mode: String,
+    maxWidth: Int64,
+    quality: Double
+  ) async throws -> FlutterStandardTypedData? {
+    await withCheckedContinuation { continuation in
+      captureJpeg(mode: mode, maxWidth: Int(maxWidth), quality: quality) { value in
+        continuation.resume(returning: value as? FlutterStandardTypedData)
+      }
+    }
+  }
+
+  func recognizeText(source: String) async throws -> OcrResultDto {
+    await withCheckedContinuation { continuation in
+      recognizeText(source: source.lowercased()) { value in
+        let dict = value as? [String: Any]
+        continuation.resume(
+          returning: OcrResultDto(
+            ok: dict?["ok"] as? Bool ?? false,
+            source: dict?["source"] as? String,
+            text: dict?["text"] as? String ?? "",
+            lines: dict?["lines"] as? [String] ?? [],
+            error: dict?["error"] as? String
+          )
+        )
+      }
+    }
+  }
+
+  func enrollFace(name: String) async throws -> FaceEnrollResponseDto {
+    await withCheckedContinuation { continuation in
+      enrollCurrentFace(name: name) { value in
+        let dict = value as? [String: Any]
+        continuation.resume(
+          returning: FaceEnrollResponseDto(
+            enrolled: dict?["enrolled"] as? Bool ?? false,
+            sampleCount: Int64((dict?["sampleCount"] as? Int) ?? 0),
+            names: dict?["names"] as? [String] ?? [],
+            error: dict?["error"] as? String
+          )
+        )
+      }
+    }
+  }
+
+  func listEnrolledFaces() async throws -> [String] {
+    await withCheckedContinuation { continuation in
       FaceIdentityStore.shared.enrolledNames { names in
-        DispatchQueue.main.async {
-          result(names)
-        }
+        continuation.resume(returning: names)
       }
-    case "deleteEnrolledFace":
-      let args = call.arguments as? [String: Any]
-      let name = (args?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      clearRecognizedPerson(bumpEpoch: true)
-      FaceIdentityStore.shared.deletePerson(name: name) { remaining in
-        DispatchQueue.main.async {
-          result(remaining)
-        }
+    }
+  }
+
+  func deleteEnrolledFace(name: String) async throws -> [String] {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    clearRecognizedPerson(bumpEpoch: true)
+    return await withCheckedContinuation { continuation in
+      FaceIdentityStore.shared.deletePerson(name: trimmed) { remaining in
+        continuation.resume(returning: remaining)
       }
-    case "clearEnrolledFaces":
-      clearRecognizedPerson(bumpEpoch: true)
+    }
+  }
+
+  func clearEnrolledFaces() async throws {
+    clearRecognizedPerson(bumpEpoch: true)
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       FaceIdentityStore.shared.clearAll {
-        DispatchQueue.main.async {
-          result(nil)
-        }
+        continuation.resume()
       }
-    default:
-      result(FlutterMethodNotImplemented)
     }
   }
 
@@ -1450,7 +1505,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         recognizedPersonConfidence: recognized.confidence,
         sourceIsFront: isFront
       )
-      eventSink.sendOnMain(payload)
+      visionBroadcaster.send(payload)
     } catch {
       // 1フレーム失敗時はスキップ
     }

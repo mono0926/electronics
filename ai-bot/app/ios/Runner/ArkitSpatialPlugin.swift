@@ -5,7 +5,7 @@ import UIKit
 import Vision
 import simd
 
-final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, ARSessionDelegate {
+final class ArkitSpatialPlugin: NSObject, FlutterPlugin, ArkitSpatialHostApi, ARSessionDelegate {
   private static let worldBundleMagic: [UInt8] = [0x41, 0x49, 0x42, 0x57] // "AIBW"
   private static let worldBundleVersion: UInt8 = 1
   private static let worldBundleHeaderSize = 13 // 4B magic + 1B version + 4B gridLen + 4B semLen
@@ -20,7 +20,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
   private var session: ARSession?
-  private var eventSink: FlutterEventSink?
+  private let spatialBroadcaster = LockedStreamBroadcaster<SpatialEventDto>()
   private var streamEpoch: UInt64 = 0
 
   private var isRunningSession = false
@@ -165,84 +165,113 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = ArkitSpatialPlugin()
-    let methodChannel = FlutterMethodChannel(
-      name: "ai_bot/spatial",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: methodChannel)
-
-    let eventChannel = FlutterEventChannel(
-      name: "ai_bot/spatial_events",
-      binaryMessenger: registrar.messenger()
-    )
-    eventChannel.setStreamHandler(instance)
+    ArkitSpatialHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    stateLock.lock()
-    eventSink = events
-    stateLock.unlock()
-    return nil
+  func spatialEvents() -> AsyncThrowingStream<SpatialEventDto, Error> {
+    spatialBroadcaster.makeStream()
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    stateLock.lock()
-    eventSink = nil
-    streamEpoch &+= 1
-    stateLock.unlock()
-    return nil
+  func isSupported() async throws -> Bool {
+    ARWorldTrackingConfiguration.isSupported
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "isSupported":
-      result(ARWorldTrackingConfiguration.isSupported)
-    case "isLiDARMeshSupported":
-      result(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh))
-    case "start":
-      let args = call.arguments as? [String: Any]
-      let loadSavedMap = args?["loadSavedMap"] as? Bool ?? true
-      startSession(loadSavedMap: loadSavedMap, result: result)
-    case "stop":
-      stopSession(result: result)
-    case "resetMap":
-      resetMap(result: result)
-    case "saveWorldMap":
-      saveWorldMap(result: result)
-    case "hasSavedWorldMap":
-      result(getHasSavedWorldMapCache())
-    case "clearSavedWorldMap":
-      clearSavedWorldMap(result: result)
-    case "captureAnnotatedJpeg":
-      let args = call.arguments as? [String: Any]
-      let waypoints = args?["waypoints"] as? [[String: Any]] ?? []
-      let quality = args?["quality"] as? Double ?? 0.65
-      captureAnnotatedJpeg(waypoints: waypoints, quality: quality, result: result)
-    case "setThrottle":
-      let args = call.arguments as? [String: Any]
-      let eventSec = max(0.08, min(1.0, args?["eventIntervalSec"] as? Double ?? 0.12))
-      let gridSec = max(0.30, min(3.0, args?["gridIntervalSec"] as? Double ?? 0.45))
+  func isLiDARMeshSupported() async throws -> Bool {
+    ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
+  }
+
+  func start(loadSavedMap: Bool) async throws -> SpatialStartResponseDto {
+    await withCheckedContinuation { continuation in
+      startSession(loadSavedMap: loadSavedMap) { value in
+        let dict = value as? [String: Any]
+        continuation.resume(
+          returning: SpatialStartResponseDto(
+            started: dict?["started"] as? Bool ?? false,
+            lidarMeshActive: dict?["lidarMeshActive"] as? Bool ?? false,
+            meshClassificationActive: dict?["meshClassificationActive"] as? Bool ?? false,
+            loadedSavedMap: dict?["loadedSavedMap"] as? Bool ?? false
+          )
+        )
+      }
+    }
+  }
+
+  func stop() async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      stopSession { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func resetMap() async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      resetMap { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func saveWorldMap() async throws -> SaveWorldMapResponseDto {
+    await withCheckedContinuation { continuation in
+      saveWorldMap { value in
+        let dict = value as? [String: Any]
+        continuation.resume(
+          returning: SaveWorldMapResponseDto(
+            saved: dict?["saved"] as? Bool ?? false,
+            reason: dict?["reason"] as? String
+          )
+        )
+      }
+    }
+  }
+
+  func hasSavedWorldMap() async throws -> Bool {
+    getHasSavedWorldMapCache()
+  }
+
+  func clearSavedWorldMap() async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      clearSavedWorldMap { _ in
+        continuation.resume()
+      }
+    }
+  }
+
+  func captureAnnotatedJpeg(
+    waypoints: [SpatialWaypointDto],
+    quality: Double
+  ) async throws -> FlutterStandardTypedData? {
+    let wpDicts: [[String: Any]] = waypoints.map { w in
+      ["id": Int(w.id), "x": w.x, "z": w.z]
+    }
+    return await withCheckedContinuation { continuation in
+      captureAnnotatedJpeg(waypoints: wpDicts, quality: quality) { value in
+        continuation.resume(returning: value as? FlutterStandardTypedData)
+      }
+    }
+  }
+
+  func setThrottle(eventIntervalSec: Double, gridIntervalSec: Double) async throws {
+    let eventSec = max(0.08, min(1.0, eventIntervalSec))
+    let gridSec = max(0.30, min(3.0, gridIntervalSec))
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       spatialQueue.async { [weak self] in
         self?.eventMinIntervalSec = eventSec
         self?.gridMinIntervalSec = gridSec
-        DispatchQueue.main.async { result(nil) }
+        continuation.resume()
       }
-    case "setPersonDetectionEnabled":
-      let args = call.arguments as? [String: Any]
-      let enabled = args?["enabled"] as? Bool ?? false
-      stateLock.lock()
-      personDetectionEnabled = enabled
-      if !enabled {
-        visionEpoch &+= 1
-        clearCachedVisionLocked()
-      }
-      stateLock.unlock()
-      result(nil)
-    default:
-      result(FlutterMethodNotImplemented)
     }
+  }
+
+  func setPersonDetectionEnabled(enabled: Bool) async throws {
+    stateLock.lock()
+    personDetectionEnabled = enabled
+    if !enabled {
+      visionEpoch &+= 1
+      clearCachedVisionLocked()
+    }
+    stateLock.unlock()
   }
 
   private func getHasSavedWorldMapCache() -> Bool {
@@ -277,16 +306,12 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     return streamEpoch
   }
 
-  private func emitPayload(_ payload: [String: Any], epoch expectedEpoch: UInt64) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self = self else { return }
-      self.stateLock.lock()
-      let ok = (self.streamEpoch == expectedEpoch)
-      let sink = self.eventSink
-      self.stateLock.unlock()
-      if ok {
-        sink?(payload)
-      }
+  private func emitPayload(_ payload: SpatialEventDto, epoch expectedEpoch: UInt64) {
+    stateLock.lock()
+    let ok = (streamEpoch == expectedEpoch)
+    stateLock.unlock()
+    if ok {
+      spatialBroadcaster.send(payload)
     }
   }
 
@@ -823,21 +848,25 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       latestWorldMappingStatus = "limited"
     }
 
-    var payload = buildSpatialPayload(
+    var gridBytes: FlutterStandardTypedData?
+    var semanticGridBytes: FlutterStandardTypedData?
+    if gridDirty && (now - lastGridEmitTime >= gridMinIntervalSec) {
+      lastGridEmitTime = now
+      gridDirty = false
+      gridBytes = FlutterStandardTypedData(bytes: Data(grid))
+      semanticGridBytes = FlutterStandardTypedData(bytes: Data(semanticGrid))
+    }
+
+    let payload = buildSpatialPayload(
       x: Double(camX),
       y: Double(camY),
       z: Double(camZ),
       frontYawRad: frontYawRad,
       rearYawRad: rearYawRad,
-      trackingState: trackingStr
+      trackingState: trackingStr,
+      gridBytes: gridBytes,
+      semanticGridBytes: semanticGridBytes
     )
-
-    if gridDirty && (now - lastGridEmitTime >= gridMinIntervalSec) {
-      lastGridEmitTime = now
-      gridDirty = false
-      payload["gridBytes"] = FlutterStandardTypedData(bytes: Data(grid))
-      payload["semanticGridBytes"] = FlutterStandardTypedData(bytes: Data(semanticGrid))
-    }
 
     emitPayload(payload, epoch: currentEpoch())
   }
@@ -1101,8 +1130,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     z: Double,
     frontYawRad: Double,
     rearYawRad: Double,
-    trackingState: String
-  ) -> [String: Any] {
+    trackingState: String,
+    gridBytes: FlutterStandardTypedData? = nil,
+    semanticGridBytes: FlutterStandardTypedData? = nil
+  ) -> SpatialEventDto {
     stateLock.lock()
     let personDetected = personDetectionEnabled && latestPersonDetected
     let faceDetected = personDetectionEnabled && latestFaceDetected
@@ -1118,37 +1149,39 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     let hasSavedMap = hasSavedWorldMapCache
     stateLock.unlock()
 
-    return [
-      "x": x,
-      "y": y,
-      "z": z,
-      "frontYawRad": frontYawRad,
-      "rearYawRad": rearYawRad,
-      "floorY": Double(estimatedFloorY),
-      "trackingState": trackingState,
-      "lidarMeshActive": lidarMeshActive,
-      "meshClassificationActive": meshClassificationActive,
-      "worldMappingStatus": latestWorldMappingStatus,
-      "relocalizedFromSavedMap": relocalizedFromSavedMap,
-      "hasSavedWorldMap": hasSavedMap,
-      "meshAnchorCount": meshAnchorIds.count,
-      "gridWidth": gridWidth,
-      "gridHeight": gridHeight,
-      "cellSizeM": Double(cellSizeM),
-      "originX": Double(originX),
-      "originZ": Double(originZ),
-      "personDetected": personDetected,
-      "faceDetected": faceDetected,
-      "targetCx": targetCx,
-      "targetCy": targetCy,
-      "targetWidth": targetWidth,
-      "targetHeight": targetHeight,
-      "faceWidth": faceWidth,
-      "faceHeight": faceHeight,
-      "personWidth": personWidth,
-      "personHeight": personHeight,
-      "recognizedPersonName": recognizedPersonName,
-    ]
+    return SpatialEventDto(
+      trackingState: trackingState,
+      lidarMeshActive: lidarMeshActive,
+      x: x,
+      y: y,
+      z: z,
+      frontYawRad: frontYawRad,
+      rearYawRad: rearYawRad,
+      floorY: Double(estimatedFloorY),
+      meshAnchorCount: Int64(meshAnchorIds.count),
+      personDetected: personDetected,
+      faceDetected: faceDetected,
+      targetCx: targetCx,
+      targetCy: targetCy,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight,
+      faceWidth: faceWidth,
+      faceHeight: faceHeight,
+      personWidth: personWidth,
+      personHeight: personHeight,
+      meshClassificationActive: meshClassificationActive,
+      worldMappingStatus: latestWorldMappingStatus,
+      relocalizedFromSavedMap: relocalizedFromSavedMap,
+      hasSavedWorldMap: hasSavedMap,
+      recognizedPersonName: recognizedPersonName,
+      gridBytes: gridBytes,
+      semanticGridBytes: semanticGridBytes,
+      gridWidth: Int64(gridWidth),
+      gridHeight: Int64(gridHeight),
+      cellSizeM: Double(cellSizeM),
+      originX: Double(originX),
+      originZ: Double(originZ)
+    )
   }
 
   func session(_ session: ARSession, didFailWithError error: Error) {

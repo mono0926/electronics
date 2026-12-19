@@ -3,92 +3,72 @@ import 'dart:async';
 import 'package:ai_bot_app/domain/ambient_senses.dart';
 import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 
-/// iOS ネイティブ (`DualCameraVisionPlugin.swift`) と連携し、
-/// 前面カメラ + 背面超広角カメラの同時利用 (AVCaptureMultiCamSession) と
-/// Apple Vision 顔検出ストリームを扱うサービス。
-class DualCameraService() {
-  static const _methodChannel = MethodChannel('ai_bot/camera');
-  static const _visionChannel = EventChannel('ai_bot/vision_events');
-
+/// iOS ネイティブ (`DualCameraVisionPlugin.swift` / Pigeon `DualCameraHostApi`) と連携し、
+/// 前面カメラ + 背面超広角カメラの同時利用と Apple Vision 顔検出ストリームを扱うサービス。
+class DualCameraService({DualCameraHostApi? api}) {
+  final DualCameraHostApi _api = api ?? DualCameraHostApi();
   Stream<FaceDetectionResult>? _visionStream;
 
   Stream<FaceDetectionResult> get visionStream {
-    _visionStream ??= _visionChannel
-        .receiveBroadcastStream()
-        .map((event) {
-          if (event is Map) {
-            return _parseFace(event);
-          }
-          return FaceDetectionResult.none;
-        })
+    _visionStream ??= _api
+        .visionEvents()
+        .map(_fromDto)
         .handleError((Object _) {
           // 非対応プラットフォーム / 権限未許可時は無視
         });
     return _visionStream!;
   }
 
-  static FaceDetectionResult _parseFace(Map<Object?, Object?> event) {
-    final rawRecognizedName =
-        (event['recognizedPersonName'] as String? ?? '').trim();
+  static FaceDetectionResult _fromDto(VisionEventDto dto) {
+    final rawRecognizedName = dto.recognizedPersonName.trim();
     return FaceDetectionResult(
-      detected: event['detected'] == true,
-      centerX: (event['cx'] as num?)?.toDouble() ?? 0.5,
-      centerY: (event['cy'] as num?)?.toDouble() ?? 0.5,
-      width: (event['width'] as num?)?.toDouble() ?? 0.0,
-      height: (event['height'] as num?)?.toDouble() ?? 0.0,
-      dualCameraActive: event['dualActive'] == true,
-      activeCamera: event['activeCamera'] as String? ?? 'front',
-      personDetected: event['personDetected'] == true,
-      personCenterX: (event['personCx'] as num?)?.toDouble() ?? 0.5,
-      personCenterY: (event['personCy'] as num?)?.toDouble() ?? 0.5,
-      personWidth: (event['personWidth'] as num?)?.toDouble() ?? 0.0,
-      personHeight: (event['personHeight'] as num?)?.toDouble() ?? 0.0,
-      sourceIsFront: event['sourceIsFront'] as bool? ?? true,
-      sessionInterrupted: event['interrupted'] == true,
-      lidarActive: event['lidarActive'] == true,
-      rearDepthMinMm: (event['rearDepthMinMm'] as num?)?.toInt() ?? 0xFFFF,
-      rearDepthLeftMm: (event['rearDepthLeftMm'] as num?)?.toInt() ?? 0xFFFF,
-      rearDepthCenterMm:
-          (event['rearDepthCenterMm'] as num?)?.toInt() ?? 0xFFFF,
-      rearDepthRightMm: (event['rearDepthRightMm'] as num?)?.toInt() ?? 0xFFFF,
-      frontTrueDepthActive: event['frontTrueDepthActive'] == true,
-      frontDepthMm: (event['frontDepthMm'] as num?)?.toInt() ?? 0xFFFF,
-      smileScore: (event['smileScore'] as num?)?.toDouble() ?? 0.0,
-      isLookingAtRobot: event['isLookingAtRobot'] == true,
-      handGesture: HandGesture.parse(event['handGesture'] as String?),
-      handCenterX: (event['handCx'] as num?)?.toDouble() ?? 0.5,
-      handCenterY: (event['handCy'] as num?)?.toDouble() ?? 0.5,
-      handConfidence: (event['handConfidence'] as num?)?.toDouble() ?? 0.0,
-      bodyPose: BodyPoseAction.parse(event['bodyPose'] as String?),
-      ambientBrightness:
-          (event['ambientBrightness'] as num?)?.toDouble() ?? 0.5,
+      detected: dto.detected,
+      centerX: dto.cx,
+      centerY: dto.cy,
+      width: dto.width,
+      height: dto.height,
+      dualCameraActive: dto.dualActive,
+      activeCamera: dto.activeCamera,
+      personDetected: dto.personDetected,
+      personCenterX: dto.personCx,
+      personCenterY: dto.personCy,
+      personWidth: dto.personWidth,
+      personHeight: dto.personHeight,
+      sourceIsFront: dto.sourceIsFront,
+      sessionInterrupted: dto.interrupted ?? false,
+      lidarActive: dto.lidarActive,
+      rearDepthMinMm: dto.rearDepthMinMm,
+      rearDepthLeftMm: dto.rearDepthLeftMm,
+      rearDepthCenterMm: dto.rearDepthCenterMm,
+      rearDepthRightMm: dto.rearDepthRightMm,
+      frontTrueDepthActive: dto.frontTrueDepthActive,
+      frontDepthMm: dto.frontDepthMm,
+      smileScore: dto.smileScore,
+      isLookingAtRobot: dto.isLookingAtRobot,
+      handGesture: HandGesture.parse(dto.handGesture),
+      handCenterX: dto.handCx,
+      handCenterY: dto.handCy,
+      handConfidence: dto.handConfidence,
+      bodyPose: BodyPoseAction.parse(dto.bodyPose),
+      ambientBrightness: dto.ambientBrightness,
       recognizedPersonName: rawRecognizedName.isEmpty
           ? null
           : rawRecognizedName,
-      recognizedPersonConfidence:
-          (event['recognizedPersonConfidence'] as num?)?.toDouble() ?? 0.0,
+      recognizedPersonConfidence: dto.recognizedPersonConfidence,
     );
   }
 
-  static List<String> _extractNames(dynamic raw) {
-    final list = raw is Map ? raw['names'] : raw;
-    if (list is! List) {
-      return const [];
-    }
-    return [
-      for (final item in list)
-        if (item is String && item.trim().isNotEmpty) item.trim(),
-    ];
-  }
+  static List<String> _cleanNames(List<String> raw) => [
+    for (final item in raw)
+      if (item.trim().isNotEmpty) item.trim(),
+  ];
 
   Future<bool> isMultiCamSupported() async {
     try {
-      final supported = await _methodChannel.invokeMethod<bool>(
-        'isMultiCamSupported',
-      );
-      return supported ?? false;
+      return await _api.isMultiCamSupported();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -98,10 +78,7 @@ class DualCameraService() {
 
   Future<bool> isLiDARSupported() async {
     try {
-      final supported = await _methodChannel.invokeMethod<bool>(
-        'isLiDARSupported',
-      );
-      return supported ?? false;
+      return await _api.isLiDARSupported();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -114,17 +91,11 @@ class DualCameraService() {
     String preferredCamera = 'front',
   }) async {
     try {
-      final result = await _methodChannel.invokeMapMethod<String, dynamic>(
-        'start',
-        {
-          'dualCamera': dualCamera,
-          'preferredCamera': preferredCamera,
-        },
-      );
+      final result = await _api.start(dualCamera, preferredCamera);
       return (
-        dualActive: result?['dualActive'] == true,
-        activeCamera: result?['activeCamera'] as String? ?? preferredCamera,
-        lidarActive: result?['lidarActive'] == true,
+        dualActive: result.dualActive,
+        activeCamera: result.activeCamera,
+        lidarActive: result.lidarActive,
       );
     } on MissingPluginException {
       return (
@@ -143,10 +114,7 @@ class DualCameraService() {
 
   Future<void> switchCamera(String camera) async {
     try {
-      await _methodChannel.invokeMethod<void>(
-        'switchCamera',
-        {'camera': camera},
-      );
+      await _api.switchCamera(camera);
     } on MissingPluginException {
       // デスクトップ/テスト環境
     } on PlatformException {
@@ -165,11 +133,7 @@ class DualCameraService() {
       CameraCaptureMode.rearUltraWide => 'rear',
     };
     try {
-      return await _methodChannel.invokeMethod<Uint8List>('captureJpeg', {
-        'mode': modeArg,
-        'maxWidth': maxWidth,
-        'quality': quality,
-      });
+      return await _api.captureJpeg(modeArg, maxWidth, quality);
     } on MissingPluginException {
       return null;
     } on PlatformException {
@@ -179,9 +143,7 @@ class DualCameraService() {
 
   Future<void> setVisionThrottle({required double minIntervalSec}) async {
     try {
-      await _methodChannel.invokeMethod<void>('setVisionThrottle', {
-        'minIntervalSec': minIntervalSec,
-      });
+      await _api.setVisionThrottle(minIntervalSec);
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -191,10 +153,7 @@ class DualCameraService() {
 
   Future<bool> isTelephotoSupported() async {
     try {
-      final supported = await _methodChannel.invokeMethod<bool>(
-        'isTelephotoSupported',
-      );
-      return supported ?? false;
+      return await _api.isTelephotoSupported();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -207,17 +166,13 @@ class DualCameraService() {
     double quality = 0.80,
   }) async {
     try {
-      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
-        'captureTelephotoJpeg',
-        {'maxWidth': maxWidth, 'quality': quality},
-      );
-      final bytes = res?['jpeg'];
-      if (bytes is! Uint8List) {
+      final res = await _api.captureTelephotoJpeg(maxWidth, quality);
+      if (res == null) {
         return null;
       }
       return (
-        jpeg: bytes,
-        opticalTelephoto: res?['opticalTelephoto'] == true,
+        jpeg: res.jpeg,
+        opticalTelephoto: res.opticalTelephoto,
       );
     } on MissingPluginException {
       return null;
@@ -228,9 +183,7 @@ class DualCameraService() {
 
   Future<void> setDepthHeatmapEnabled({required bool enabled}) async {
     try {
-      await _methodChannel.invokeMethod<void>('setDepthHeatmapEnabled', {
-        'enabled': enabled,
-      });
+      await _api.setDepthHeatmapEnabled(enabled);
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -240,9 +193,7 @@ class DualCameraService() {
 
   Future<Uint8List?> captureDepthHeatmapJpeg() async {
     try {
-      return await _methodChannel.invokeMethod<Uint8List>(
-        'captureDepthHeatmapJpeg',
-      );
+      return await _api.captureDepthHeatmapJpeg();
     } on MissingPluginException {
       return null;
     } on PlatformException {
@@ -253,12 +204,14 @@ class DualCameraService() {
   /// 最新カメラフレームからオンデバイス OCR（日本語・英語）で文字を読み取る。
   Future<Map<String, dynamic>> recognizeText({String source = 'rear'}) async {
     try {
-      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
-        'recognizeText',
-        {'source': source},
-      );
-      return res ??
-          {'ok': false, 'text': '', 'lines': const <String>[], 'error': 'none'};
+      final res = await _api.recognizeText(source);
+      return {
+        'ok': res.ok,
+        if (res.source != null) 'source': res.source,
+        'text': res.text,
+        'lines': res.lines,
+        if (res.error != null) 'error': res.error,
+      };
     } on MissingPluginException {
       return {
         'ok': false,
@@ -266,12 +219,12 @@ class DualCameraService() {
         'lines': const <String>[],
         'error': 'unavailable',
       };
-    } on PlatformException {
+    } on PlatformException catch (e) {
       return {
         'ok': false,
         'text': '',
         'lines': const <String>[],
-        'error': 'ocr_failed',
+        'error': e.code == 'channel-error' ? 'unavailable' : 'ocr_failed',
       };
     }
   }
@@ -288,15 +241,12 @@ class DualCameraService() {
       );
     }
     try {
-      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
-        'enrollFace',
-        {'name': trimmed},
-      );
+      final res = await _api.enrollFace(trimmed);
       return (
-        enrolled: res?['enrolled'] == true,
-        sampleCount: (res?['sampleCount'] as num?)?.toInt() ?? 0,
-        names: _extractNames(res?['names']),
-        error: res?['error'] as String?,
+        enrolled: res.enrolled,
+        sampleCount: res.sampleCount,
+        names: _cleanNames(res.names),
+        error: res.error,
       );
     } on MissingPluginException {
       return (
@@ -317,10 +267,7 @@ class DualCameraService() {
 
   Future<List<String>> listEnrolledFaces() async {
     try {
-      final res = await _methodChannel.invokeMethod<dynamic>(
-        'listEnrolledFaces',
-      );
-      return _extractNames(res);
+      return _cleanNames(await _api.listEnrolledFaces());
     } on MissingPluginException {
       return const [];
     } on PlatformException {
@@ -330,11 +277,7 @@ class DualCameraService() {
 
   Future<List<String>> deleteEnrolledFace(String name) async {
     try {
-      final res = await _methodChannel.invokeMethod<dynamic>(
-        'deleteEnrolledFace',
-        {'name': name.trim()},
-      );
-      return _extractNames(res);
+      return _cleanNames(await _api.deleteEnrolledFace(name.trim()));
     } on MissingPluginException {
       return const [];
     } on PlatformException {
@@ -344,7 +287,7 @@ class DualCameraService() {
 
   Future<void> clearEnrolledFaces() async {
     try {
-      await _methodChannel.invokeMethod<void>('clearEnrolledFaces');
+      await _api.clearEnrolledFaces();
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -354,7 +297,7 @@ class DualCameraService() {
 
   Future<void> stop() async {
     try {
-      await _methodChannel.invokeMethod<void>('stop');
+      await _api.stop();
     } on MissingPluginException {
       // noop
     } on PlatformException {

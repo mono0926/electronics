@@ -27,8 +27,12 @@ final class LocationPlugin: NSObject, FlutterPlugin, CLLocationManagerDelegate, 
   }
 
   func getCurrentLocation(forceRefresh: Bool) async throws -> LocationResponseDto {
-    await MainActor.run { () async -> LocationResponseDto in
-      await withCheckedContinuation { continuation in
+    await withCheckedContinuation { continuation in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else {
+          continuation.resume(returning: LocationResponseDto(authorized: false, status: "unavailable"))
+          return
+        }
         self.handleGetLocation(forceRefresh: forceRefresh, continuation: continuation)
       }
     }

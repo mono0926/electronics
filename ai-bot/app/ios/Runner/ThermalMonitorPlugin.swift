@@ -2,59 +2,14 @@ import Flutter
 import Foundation
 import UIKit
 
-private final class DeviceEnvStreamHandler: NSObject, FlutterStreamHandler {
-  private let sink = LockedEventSink()
-  private let snapshotProvider: () -> [String: Any]
-
-  init(snapshotProvider: @escaping () -> [String: Any]) {
-    self.snapshotProvider = snapshotProvider
-    super.init()
-  }
-
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    sink.set(events)
-    sink.sendOnMain(snapshotProvider())
-    return nil
-  }
-
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    sink.clear()
-    return nil
-  }
-
-  func emit() {
-    sink.sendOnMain(snapshotProvider())
-  }
-}
-
-final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
-  private let eventSink = LockedEventSink()
+final class ThermalMonitorPlugin: NSObject, FlutterPlugin, ThermalHostApi {
+  private let thermalBroadcaster = LockedStreamBroadcaster<String>()
+  private let envBroadcaster = LockedStreamBroadcaster<DeviceEnvironmentDto>()
   private var observers: [NSObjectProtocol] = []
-  private lazy var deviceEnvHandler = DeviceEnvStreamHandler { [weak self] in
-    self?.currentDeviceEnvSnapshot() ?? [:]
-  }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = ThermalMonitorPlugin()
-    let methodChannel = FlutterMethodChannel(
-      name: "ai_bot/thermal",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: methodChannel)
-
-    let eventChannel = FlutterEventChannel(
-      name: "ai_bot/thermal_events",
-      binaryMessenger: registrar.messenger()
-    )
-    eventChannel.setStreamHandler(instance)
-
-    let envChannel = FlutterEventChannel(
-      name: "ai_bot/device_env_events",
-      binaryMessenger: registrar.messenger()
-    )
-    envChannel.setStreamHandler(instance.deviceEnvHandler)
+    ThermalHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
   override init() {
@@ -80,7 +35,7 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
         object: nil,
         queue: .main
       ) { [weak self] _ in
-        self?.deviceEnvHandler.emit()
+        self?.emitCurrentEnv()
       }
     )
     observers.append(
@@ -89,7 +44,7 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
         object: nil,
         queue: .main
       ) { [weak self] _ in
-        self?.deviceEnvHandler.emit()
+        self?.emitCurrentEnv()
       }
     )
   }
@@ -102,37 +57,41 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
     observers.removeAll()
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    eventSink.set(events)
-    emitCurrentState()
-    return nil
+  func getThermalState() async throws -> String {
+    Self.stateString(for: ProcessInfo.processInfo.thermalState)
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink.clear()
-    return nil
+  func getDeviceEnvironment() async throws -> DeviceEnvironmentDto {
+    await MainActor.run {
+      self.currentDeviceEnvSnapshot()
+    }
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "getThermalState":
-      result(Self.stateString(for: ProcessInfo.processInfo.thermalState))
-    case "getDeviceEnvironment":
-      result(currentDeviceEnvSnapshot())
-    default:
-      result(FlutterMethodNotImplemented)
+  func thermalEvents() -> AsyncThrowingStream<String, Error> {
+    thermalBroadcaster.makeStream { [weak self] in
+      self?.emitCurrentState()
+    }
+  }
+
+  func deviceEnvEvents() -> AsyncThrowingStream<DeviceEnvironmentDto, Error> {
+    envBroadcaster.makeStream { [weak self] in
+      DispatchQueue.main.async {
+        self?.emitCurrentEnv()
+      }
     }
   }
 
   private func emitCurrentState() {
     let state = ProcessInfo.processInfo.thermalState
     AmbientSoundClassifier.shared.setThermalPaused(state == .serious || state == .critical)
-    eventSink.sendOnMain(Self.stateString(for: state))
+    thermalBroadcaster.send(Self.stateString(for: state))
   }
 
-  private func currentDeviceEnvSnapshot() -> [String: Any] {
+  private func emitCurrentEnv() {
+    envBroadcaster.send(currentDeviceEnvSnapshot())
+  }
+
+  private func currentDeviceEnvSnapshot() -> DeviceEnvironmentDto {
     let dev = UIDevice.current
     let level = Double(dev.batteryLevel)
     let stateStr: String
@@ -149,11 +108,11 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
       stateStr = "unknown"
     }
     let brightness = Double(UIScreen.main.brightness)
-    return [
-      "batteryLevel": level,
-      "batteryState": stateStr,
-      "screenBrightness": brightness,
-    ]
+    return DeviceEnvironmentDto(
+      batteryLevel: level,
+      batteryState: stateStr,
+      screenBrightness: brightness
+    )
   }
 
   private static func stateString(for state: ProcessInfo.ThermalState) -> String {

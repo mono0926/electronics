@@ -34,6 +34,211 @@ Object? _extractReplyValueOrThrow(
   return replyList.firstOrNull;
 }
 
+
+class _PigeonStreamSubscriptionHandler {
+  _PigeonStreamSubscriptionHandler({
+    required this.onData,
+    required this.onError,
+    required this.onDone,
+  });
+
+  final void Function(Object? event) onData;
+  final void Function(String code, String? message, Object? details) onError;
+  final void Function() onDone;
+}
+
+class _PigeonChannelStreamRouter {
+  _PigeonChannelStreamRouter(this.channel);
+
+  static const int _dataFrameKind = 0;
+  static const int _errorFrameKind = 1;
+  static const int _doneFrameKind = 2;
+
+  static int _nextSubscriptionId = 0;
+  static final Map<(BinaryMessenger, String), _PigeonChannelStreamRouter> _routers =
+      <(BinaryMessenger, String), _PigeonChannelStreamRouter>{};
+
+  final BasicMessageChannel<Object?> channel;
+  final Map<int, _PigeonStreamSubscriptionHandler> _subscriptions =
+      <int, _PigeonStreamSubscriptionHandler>{};
+
+  static int register({
+    required String eventsChannelName,
+    required MessageCodec<Object?> codec,
+    required BinaryMessenger binaryMessenger,
+    required _PigeonStreamSubscriptionHandler handler,
+  }) {
+    final (BinaryMessenger, String) key = (binaryMessenger, eventsChannelName);
+    final _PigeonChannelStreamRouter router = _routers.putIfAbsent(key, () {
+      final _PigeonChannelStreamRouter created = _PigeonChannelStreamRouter(
+        BasicMessageChannel<Object?>(
+          eventsChannelName,
+          codec,
+          binaryMessenger: binaryMessenger,
+        ),
+      );
+      created._attach(key);
+      return created;
+    });
+    final int subscriptionId = _nextSubscriptionId++;
+    router._subscriptions[subscriptionId] = handler;
+    return subscriptionId;
+  }
+
+  static bool unregister({
+    required String eventsChannelName,
+    required BinaryMessenger binaryMessenger,
+    required int subscriptionId,
+  }) {
+    final (BinaryMessenger, String) key = (binaryMessenger, eventsChannelName);
+    final _PigeonChannelStreamRouter? router = _routers[key];
+    return router?._removeSubscription(key, subscriptionId) != null;
+  }
+
+  _PigeonStreamSubscriptionHandler? _removeSubscription(
+    (BinaryMessenger, String) key,
+    int subscriptionId,
+  ) {
+    final _PigeonStreamSubscriptionHandler? handler = _subscriptions.remove(subscriptionId);
+    if (_subscriptions.isEmpty) {
+      _routers.remove(key);
+      channel.setMessageHandler(null);
+    }
+    return handler;
+  }
+
+  void _attach((BinaryMessenger, String) key) {
+    channel.setMessageHandler((Object? message) async {
+      final List<Object?> frame = message! as List<Object?>;
+      final int subscriptionId = frame[0]! as int;
+      final int kind = frame[1]! as int;
+      switch (kind) {
+        case _dataFrameKind:
+          final _PigeonStreamSubscriptionHandler? handler = _subscriptions[subscriptionId];
+          handler?.onData(frame[2]);
+        case _errorFrameKind:
+          final _PigeonStreamSubscriptionHandler? handler = _removeSubscription(
+            key,
+            subscriptionId,
+          );
+          handler?.onError(
+            frame[2]! as String,
+            frame[3] as String?,
+            frame[4],
+          );
+        case _doneFrameKind:
+          final _PigeonStreamSubscriptionHandler? handler = _removeSubscription(
+            key,
+            subscriptionId,
+          );
+          handler?.onDone();
+      }
+      return null;
+    });
+  }
+}
+
+Stream<T> _pigeonChannelStream<T>({
+  required String controlChannelName,
+  required MessageCodec<Object?> codec,
+  required BinaryMessenger? binaryMessenger,
+  required List<Object?> arguments,
+  required T Function(Object? event) decodeEvent,
+}) {
+  final String eventsChannelName = '$controlChannelName.events';
+  final BasicMessageChannel<Object?> controlChannel = BasicMessageChannel<Object?>(
+    controlChannelName,
+    codec,
+    binaryMessenger: binaryMessenger,
+  );
+  late final StreamController<T> controller;
+  int? subscriptionId;
+  bool terminatedFromHost = false;
+  controller = StreamController<T>(
+    onListen: () async {
+      int? id;
+      try {
+        final int registeredId = _PigeonChannelStreamRouter.register(
+          eventsChannelName: eventsChannelName,
+          codec: codec,
+          binaryMessenger: controlChannel.binaryMessenger,
+          handler: _PigeonStreamSubscriptionHandler(
+            onData: (Object? event) {
+              if (controller.isClosed) {
+                return;
+              }
+              try {
+                controller.add(decodeEvent(event));
+              } catch (e, st) {
+                controller.addError(e, st);
+              }
+            },
+            onError: (String code, String? message, Object? details) {
+              terminatedFromHost = true;
+              if (!controller.isClosed) {
+                controller.addError(
+                  PlatformException(code: code, message: message, details: details),
+                );
+                unawaited(controller.close());
+              }
+            },
+            onDone: () {
+              terminatedFromHost = true;
+              if (!controller.isClosed) {
+                unawaited(controller.close());
+              }
+            },
+          ),
+        );
+        id = registeredId;
+        subscriptionId = registeredId;
+        final List<Object?>? replyList =
+            await controlChannel.send(<Object?>['listen', registeredId, ...arguments])
+                as List<Object?>?;
+        _extractReplyValueOrThrow(
+          replyList,
+          controlChannelName,
+          isNullValid: true,
+        );
+      } catch (e, st) {
+        final bool wasActive = id == null ||
+            _PigeonChannelStreamRouter.unregister(
+              eventsChannelName: eventsChannelName,
+              binaryMessenger: controlChannel.binaryMessenger,
+              subscriptionId: id,
+            );
+        if (wasActive && !controller.isClosed) {
+          terminatedFromHost = true;
+          controller.addError(e, st);
+          unawaited(controller.close());
+        }
+      }
+    },
+    onCancel: () async {
+      final int? id = subscriptionId;
+      subscriptionId = null;
+      if (id == null || terminatedFromHost) {
+        return;
+      }
+      _PigeonChannelStreamRouter.unregister(
+        eventsChannelName: eventsChannelName,
+        binaryMessenger: controlChannel.binaryMessenger,
+        subscriptionId: id,
+      );
+      final List<Object?>? replyList =
+          await controlChannel.send(<Object?>['cancel', id]) as List<Object?>?;
+      if (replyList != null && replyList.length > 1) {
+        throw PlatformException(
+          code: replyList[0]! as String,
+          message: replyList[1] as String?,
+          details: replyList[2],
+        );
+      }
+    },
+  );
+  return controller.stream;
+}
+
 bool _deepEquals(Object? a, Object? b) {
   if (identical(a, b)) {
     return true;
@@ -757,6 +962,1021 @@ class MusicResponseDto {
   }
 }
 
+class DeviceEnvironmentDto {
+  DeviceEnvironmentDto({
+    required this.batteryLevel,
+    required this.batteryState,
+    required this.screenBrightness,
+  });
+
+  double batteryLevel;
+
+  String batteryState;
+
+  double screenBrightness;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      batteryLevel,
+      batteryState,
+      screenBrightness,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static DeviceEnvironmentDto decode(Object result) {
+    result as List<Object?>;
+    return DeviceEnvironmentDto(
+      batteryLevel: result[0]! as double,
+      batteryState: result[1]! as String,
+      screenBrightness: result[2]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! DeviceEnvironmentDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(batteryLevel, other.batteryLevel) && _deepEquals(batteryState, other.batteryState) && _deepEquals(screenBrightness, other.screenBrightness);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'DeviceEnvironmentDto(batteryLevel: $batteryLevel, batteryState: $batteryState, screenBrightness: $screenBrightness)';
+  }
+}
+
+class WakeWordEventDto {
+  WakeWordEventDto({
+    required this.type,
+    required this.keyword,
+    required this.transcript,
+    required this.trailingText,
+  });
+
+  String type;
+
+  String keyword;
+
+  String transcript;
+
+  String trailingText;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      type,
+      keyword,
+      transcript,
+      trailingText,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static WakeWordEventDto decode(Object result) {
+    result as List<Object?>;
+    return WakeWordEventDto(
+      type: result[0]! as String,
+      keyword: result[1]! as String,
+      transcript: result[2]! as String,
+      trailingText: result[3]! as String,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! WakeWordEventDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(type, other.type) && _deepEquals(keyword, other.keyword) && _deepEquals(transcript, other.transcript) && _deepEquals(trailingText, other.trailingText);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'WakeWordEventDto(type: $type, keyword: $keyword, transcript: $transcript, trailingText: $trailingText)';
+  }
+}
+
+class AmbientSoundEventDto {
+  AmbientSoundEventDto({
+    required this.identifier,
+    required this.category,
+    required this.confidence,
+  });
+
+  String identifier;
+
+  String category;
+
+  double confidence;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      identifier,
+      category,
+      confidence,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static AmbientSoundEventDto decode(Object result) {
+    result as List<Object?>;
+    return AmbientSoundEventDto(
+      identifier: result[0]! as String,
+      category: result[1]! as String,
+      confidence: result[2]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! AmbientSoundEventDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(identifier, other.identifier) && _deepEquals(category, other.category) && _deepEquals(confidence, other.confidence);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'AmbientSoundEventDto(identifier: $identifier, category: $category, confidence: $confidence)';
+  }
+}
+
+class CustomToneNoteDto {
+  CustomToneNoteDto({
+    required this.startHz,
+    required this.endHz,
+    required this.durationSec,
+    required this.gain,
+  });
+
+  double startHz;
+
+  double endHz;
+
+  double durationSec;
+
+  double gain;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      startHz,
+      endHz,
+      durationSec,
+      gain,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static CustomToneNoteDto decode(Object result) {
+    result as List<Object?>;
+    return CustomToneNoteDto(
+      startHz: result[0]! as double,
+      endHz: result[1]! as double,
+      durationSec: result[2]! as double,
+      gain: result[3]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CustomToneNoteDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(startHz, other.startHz) && _deepEquals(endHz, other.endHz) && _deepEquals(durationSec, other.durationSec) && _deepEquals(gain, other.gain);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'CustomToneNoteDto(startHz: $startHz, endHz: $endHz, durationSec: $durationSec, gain: $gain)';
+  }
+}
+
+class DualCameraStartResponseDto {
+  DualCameraStartResponseDto({
+    required this.dualActive,
+    required this.activeCamera,
+    required this.lidarActive,
+  });
+
+  bool dualActive;
+
+  String activeCamera;
+
+  bool lidarActive;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      dualActive,
+      activeCamera,
+      lidarActive,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static DualCameraStartResponseDto decode(Object result) {
+    result as List<Object?>;
+    return DualCameraStartResponseDto(
+      dualActive: result[0]! as bool,
+      activeCamera: result[1]! as String,
+      lidarActive: result[2]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! DualCameraStartResponseDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(dualActive, other.dualActive) && _deepEquals(activeCamera, other.activeCamera) && _deepEquals(lidarActive, other.lidarActive);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'DualCameraStartResponseDto(dualActive: $dualActive, activeCamera: $activeCamera, lidarActive: $lidarActive)';
+  }
+}
+
+class TelephotoCaptureResponseDto {
+  TelephotoCaptureResponseDto({
+    required this.jpeg,
+    required this.opticalTelephoto,
+  });
+
+  Uint8List jpeg;
+
+  bool opticalTelephoto;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      jpeg,
+      opticalTelephoto,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static TelephotoCaptureResponseDto decode(Object result) {
+    result as List<Object?>;
+    return TelephotoCaptureResponseDto(
+      jpeg: result[0]! as Uint8List,
+      opticalTelephoto: result[1]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! TelephotoCaptureResponseDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(jpeg, other.jpeg) && _deepEquals(opticalTelephoto, other.opticalTelephoto);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'TelephotoCaptureResponseDto(jpeg: $jpeg, opticalTelephoto: $opticalTelephoto)';
+  }
+}
+
+class OcrResultDto {
+  OcrResultDto({
+    required this.ok,
+    this.source,
+    required this.text,
+    required this.lines,
+    this.error,
+  });
+
+  bool ok;
+
+  String? source;
+
+  String text;
+
+  List<String> lines;
+
+  String? error;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      ok,
+      source,
+      text,
+      lines,
+      error,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static OcrResultDto decode(Object result) {
+    result as List<Object?>;
+    return OcrResultDto(
+      ok: result[0]! as bool,
+      source: result[1] as String?,
+      text: result[2]! as String,
+      lines: (result[3]! as List<Object?>).cast<String>(),
+      error: result[4] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! OcrResultDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(ok, other.ok) && _deepEquals(source, other.source) && _deepEquals(text, other.text) && _deepEquals(lines, other.lines) && _deepEquals(error, other.error);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'OcrResultDto(ok: $ok, source: $source, text: $text, lines: $lines, error: $error)';
+  }
+}
+
+class FaceEnrollResponseDto {
+  FaceEnrollResponseDto({
+    required this.enrolled,
+    required this.sampleCount,
+    required this.names,
+    this.error,
+  });
+
+  bool enrolled;
+
+  int sampleCount;
+
+  List<String> names;
+
+  String? error;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      enrolled,
+      sampleCount,
+      names,
+      error,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static FaceEnrollResponseDto decode(Object result) {
+    result as List<Object?>;
+    return FaceEnrollResponseDto(
+      enrolled: result[0]! as bool,
+      sampleCount: result[1]! as int,
+      names: (result[2]! as List<Object?>).cast<String>(),
+      error: result[3] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! FaceEnrollResponseDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(enrolled, other.enrolled) && _deepEquals(sampleCount, other.sampleCount) && _deepEquals(names, other.names) && _deepEquals(error, other.error);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'FaceEnrollResponseDto(enrolled: $enrolled, sampleCount: $sampleCount, names: $names, error: $error)';
+  }
+}
+
+class VisionEventDto {
+  VisionEventDto({
+    required this.detected,
+    required this.cx,
+    required this.cy,
+    required this.width,
+    required this.height,
+    required this.personDetected,
+    required this.personCx,
+    required this.personCy,
+    required this.personWidth,
+    required this.personHeight,
+    required this.dualActive,
+    required this.lidarActive,
+    required this.rearDepthMinMm,
+    required this.rearDepthLeftMm,
+    required this.rearDepthCenterMm,
+    required this.rearDepthRightMm,
+    required this.frontTrueDepthActive,
+    required this.frontDepthMm,
+    required this.smileScore,
+    required this.isLookingAtRobot,
+    required this.handGesture,
+    required this.handCx,
+    required this.handCy,
+    required this.handConfidence,
+    required this.bodyPose,
+    required this.ambientBrightness,
+    required this.recognizedPersonName,
+    required this.recognizedPersonConfidence,
+    required this.activeCamera,
+    required this.sourceIsFront,
+    this.interrupted,
+  });
+
+  bool detected;
+
+  double cx;
+
+  double cy;
+
+  double width;
+
+  double height;
+
+  bool personDetected;
+
+  double personCx;
+
+  double personCy;
+
+  double personWidth;
+
+  double personHeight;
+
+  bool dualActive;
+
+  bool lidarActive;
+
+  int rearDepthMinMm;
+
+  int rearDepthLeftMm;
+
+  int rearDepthCenterMm;
+
+  int rearDepthRightMm;
+
+  bool frontTrueDepthActive;
+
+  int frontDepthMm;
+
+  double smileScore;
+
+  bool isLookingAtRobot;
+
+  String handGesture;
+
+  double handCx;
+
+  double handCy;
+
+  double handConfidence;
+
+  String bodyPose;
+
+  double ambientBrightness;
+
+  String recognizedPersonName;
+
+  double recognizedPersonConfidence;
+
+  String activeCamera;
+
+  bool sourceIsFront;
+
+  bool? interrupted;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      detected,
+      cx,
+      cy,
+      width,
+      height,
+      personDetected,
+      personCx,
+      personCy,
+      personWidth,
+      personHeight,
+      dualActive,
+      lidarActive,
+      rearDepthMinMm,
+      rearDepthLeftMm,
+      rearDepthCenterMm,
+      rearDepthRightMm,
+      frontTrueDepthActive,
+      frontDepthMm,
+      smileScore,
+      isLookingAtRobot,
+      handGesture,
+      handCx,
+      handCy,
+      handConfidence,
+      bodyPose,
+      ambientBrightness,
+      recognizedPersonName,
+      recognizedPersonConfidence,
+      activeCamera,
+      sourceIsFront,
+      interrupted,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static VisionEventDto decode(Object result) {
+    result as List<Object?>;
+    return VisionEventDto(
+      detected: result[0]! as bool,
+      cx: result[1]! as double,
+      cy: result[2]! as double,
+      width: result[3]! as double,
+      height: result[4]! as double,
+      personDetected: result[5]! as bool,
+      personCx: result[6]! as double,
+      personCy: result[7]! as double,
+      personWidth: result[8]! as double,
+      personHeight: result[9]! as double,
+      dualActive: result[10]! as bool,
+      lidarActive: result[11]! as bool,
+      rearDepthMinMm: result[12]! as int,
+      rearDepthLeftMm: result[13]! as int,
+      rearDepthCenterMm: result[14]! as int,
+      rearDepthRightMm: result[15]! as int,
+      frontTrueDepthActive: result[16]! as bool,
+      frontDepthMm: result[17]! as int,
+      smileScore: result[18]! as double,
+      isLookingAtRobot: result[19]! as bool,
+      handGesture: result[20]! as String,
+      handCx: result[21]! as double,
+      handCy: result[22]! as double,
+      handConfidence: result[23]! as double,
+      bodyPose: result[24]! as String,
+      ambientBrightness: result[25]! as double,
+      recognizedPersonName: result[26]! as String,
+      recognizedPersonConfidence: result[27]! as double,
+      activeCamera: result[28]! as String,
+      sourceIsFront: result[29]! as bool,
+      interrupted: result[30] as bool?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! VisionEventDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(detected, other.detected) && _deepEquals(cx, other.cx) && _deepEquals(cy, other.cy) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(personDetected, other.personDetected) && _deepEquals(personCx, other.personCx) && _deepEquals(personCy, other.personCy) && _deepEquals(personWidth, other.personWidth) && _deepEquals(personHeight, other.personHeight) && _deepEquals(dualActive, other.dualActive) && _deepEquals(lidarActive, other.lidarActive) && _deepEquals(rearDepthMinMm, other.rearDepthMinMm) && _deepEquals(rearDepthLeftMm, other.rearDepthLeftMm) && _deepEquals(rearDepthCenterMm, other.rearDepthCenterMm) && _deepEquals(rearDepthRightMm, other.rearDepthRightMm) && _deepEquals(frontTrueDepthActive, other.frontTrueDepthActive) && _deepEquals(frontDepthMm, other.frontDepthMm) && _deepEquals(smileScore, other.smileScore) && _deepEquals(isLookingAtRobot, other.isLookingAtRobot) && _deepEquals(handGesture, other.handGesture) && _deepEquals(handCx, other.handCx) && _deepEquals(handCy, other.handCy) && _deepEquals(handConfidence, other.handConfidence) && _deepEquals(bodyPose, other.bodyPose) && _deepEquals(ambientBrightness, other.ambientBrightness) && _deepEquals(recognizedPersonName, other.recognizedPersonName) && _deepEquals(recognizedPersonConfidence, other.recognizedPersonConfidence) && _deepEquals(activeCamera, other.activeCamera) && _deepEquals(sourceIsFront, other.sourceIsFront) && _deepEquals(interrupted, other.interrupted);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'VisionEventDto(detected: $detected, cx: $cx, cy: $cy, width: $width, height: $height, personDetected: $personDetected, personCx: $personCx, personCy: $personCy, personWidth: $personWidth, personHeight: $personHeight, dualActive: $dualActive, lidarActive: $lidarActive, rearDepthMinMm: $rearDepthMinMm, rearDepthLeftMm: $rearDepthLeftMm, rearDepthCenterMm: $rearDepthCenterMm, rearDepthRightMm: $rearDepthRightMm, frontTrueDepthActive: $frontTrueDepthActive, frontDepthMm: $frontDepthMm, smileScore: $smileScore, isLookingAtRobot: $isLookingAtRobot, handGesture: $handGesture, handCx: $handCx, handCy: $handCy, handConfidence: $handConfidence, bodyPose: $bodyPose, ambientBrightness: $ambientBrightness, recognizedPersonName: $recognizedPersonName, recognizedPersonConfidence: $recognizedPersonConfidence, activeCamera: $activeCamera, sourceIsFront: $sourceIsFront, interrupted: $interrupted)';
+  }
+}
+
+class SpatialStartResponseDto {
+  SpatialStartResponseDto({
+    required this.started,
+    required this.lidarMeshActive,
+    required this.meshClassificationActive,
+    required this.loadedSavedMap,
+  });
+
+  bool started;
+
+  bool lidarMeshActive;
+
+  bool meshClassificationActive;
+
+  bool loadedSavedMap;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      started,
+      lidarMeshActive,
+      meshClassificationActive,
+      loadedSavedMap,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SpatialStartResponseDto decode(Object result) {
+    result as List<Object?>;
+    return SpatialStartResponseDto(
+      started: result[0]! as bool,
+      lidarMeshActive: result[1]! as bool,
+      meshClassificationActive: result[2]! as bool,
+      loadedSavedMap: result[3]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SpatialStartResponseDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(started, other.started) && _deepEquals(lidarMeshActive, other.lidarMeshActive) && _deepEquals(meshClassificationActive, other.meshClassificationActive) && _deepEquals(loadedSavedMap, other.loadedSavedMap);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'SpatialStartResponseDto(started: $started, lidarMeshActive: $lidarMeshActive, meshClassificationActive: $meshClassificationActive, loadedSavedMap: $loadedSavedMap)';
+  }
+}
+
+class SaveWorldMapResponseDto {
+  SaveWorldMapResponseDto({
+    required this.saved,
+    this.reason,
+  });
+
+  bool saved;
+
+  String? reason;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      saved,
+      reason,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SaveWorldMapResponseDto decode(Object result) {
+    result as List<Object?>;
+    return SaveWorldMapResponseDto(
+      saved: result[0]! as bool,
+      reason: result[1] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SaveWorldMapResponseDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(saved, other.saved) && _deepEquals(reason, other.reason);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'SaveWorldMapResponseDto(saved: $saved, reason: $reason)';
+  }
+}
+
+class SpatialWaypointDto {
+  SpatialWaypointDto({
+    required this.id,
+    required this.x,
+    required this.z,
+  });
+
+  int id;
+
+  double x;
+
+  double z;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      x,
+      z,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SpatialWaypointDto decode(Object result) {
+    result as List<Object?>;
+    return SpatialWaypointDto(
+      id: result[0]! as int,
+      x: result[1]! as double,
+      z: result[2]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SpatialWaypointDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(x, other.x) && _deepEquals(z, other.z);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'SpatialWaypointDto(id: $id, x: $x, z: $z)';
+  }
+}
+
+class SpatialEventDto {
+  SpatialEventDto({
+    required this.trackingState,
+    required this.lidarMeshActive,
+    required this.x,
+    required this.y,
+    required this.z,
+    required this.frontYawRad,
+    required this.rearYawRad,
+    required this.floorY,
+    required this.meshAnchorCount,
+    required this.personDetected,
+    required this.faceDetected,
+    required this.targetCx,
+    required this.targetCy,
+    required this.targetWidth,
+    required this.targetHeight,
+    this.faceWidth,
+    this.faceHeight,
+    this.personWidth,
+    this.personHeight,
+    required this.meshClassificationActive,
+    required this.worldMappingStatus,
+    required this.relocalizedFromSavedMap,
+    required this.hasSavedWorldMap,
+    required this.recognizedPersonName,
+    this.gridBytes,
+    this.semanticGridBytes,
+    this.gridWidth,
+    this.gridHeight,
+    this.cellSizeM,
+    this.originX,
+    this.originZ,
+  });
+
+  String trackingState;
+
+  bool lidarMeshActive;
+
+  double x;
+
+  double y;
+
+  double z;
+
+  double frontYawRad;
+
+  double rearYawRad;
+
+  double floorY;
+
+  int meshAnchorCount;
+
+  bool personDetected;
+
+  bool faceDetected;
+
+  double targetCx;
+
+  double targetCy;
+
+  double targetWidth;
+
+  double targetHeight;
+
+  double? faceWidth;
+
+  double? faceHeight;
+
+  double? personWidth;
+
+  double? personHeight;
+
+  bool meshClassificationActive;
+
+  String worldMappingStatus;
+
+  bool relocalizedFromSavedMap;
+
+  bool hasSavedWorldMap;
+
+  String recognizedPersonName;
+
+  Uint8List? gridBytes;
+
+  Uint8List? semanticGridBytes;
+
+  int? gridWidth;
+
+  int? gridHeight;
+
+  double? cellSizeM;
+
+  double? originX;
+
+  double? originZ;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      trackingState,
+      lidarMeshActive,
+      x,
+      y,
+      z,
+      frontYawRad,
+      rearYawRad,
+      floorY,
+      meshAnchorCount,
+      personDetected,
+      faceDetected,
+      targetCx,
+      targetCy,
+      targetWidth,
+      targetHeight,
+      faceWidth,
+      faceHeight,
+      personWidth,
+      personHeight,
+      meshClassificationActive,
+      worldMappingStatus,
+      relocalizedFromSavedMap,
+      hasSavedWorldMap,
+      recognizedPersonName,
+      gridBytes,
+      semanticGridBytes,
+      gridWidth,
+      gridHeight,
+      cellSizeM,
+      originX,
+      originZ,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SpatialEventDto decode(Object result) {
+    result as List<Object?>;
+    return SpatialEventDto(
+      trackingState: result[0]! as String,
+      lidarMeshActive: result[1]! as bool,
+      x: result[2]! as double,
+      y: result[3]! as double,
+      z: result[4]! as double,
+      frontYawRad: result[5]! as double,
+      rearYawRad: result[6]! as double,
+      floorY: result[7]! as double,
+      meshAnchorCount: result[8]! as int,
+      personDetected: result[9]! as bool,
+      faceDetected: result[10]! as bool,
+      targetCx: result[11]! as double,
+      targetCy: result[12]! as double,
+      targetWidth: result[13]! as double,
+      targetHeight: result[14]! as double,
+      faceWidth: result[15] as double?,
+      faceHeight: result[16] as double?,
+      personWidth: result[17] as double?,
+      personHeight: result[18] as double?,
+      meshClassificationActive: result[19]! as bool,
+      worldMappingStatus: result[20]! as String,
+      relocalizedFromSavedMap: result[21]! as bool,
+      hasSavedWorldMap: result[22]! as bool,
+      recognizedPersonName: result[23]! as String,
+      gridBytes: result[24] as Uint8List?,
+      semanticGridBytes: result[25] as Uint8List?,
+      gridWidth: result[26] as int?,
+      gridHeight: result[27] as int?,
+      cellSizeM: result[28] as double?,
+      originX: result[29] as double?,
+      originZ: result[30] as double?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SpatialEventDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(trackingState, other.trackingState) && _deepEquals(lidarMeshActive, other.lidarMeshActive) && _deepEquals(x, other.x) && _deepEquals(y, other.y) && _deepEquals(z, other.z) && _deepEquals(frontYawRad, other.frontYawRad) && _deepEquals(rearYawRad, other.rearYawRad) && _deepEquals(floorY, other.floorY) && _deepEquals(meshAnchorCount, other.meshAnchorCount) && _deepEquals(personDetected, other.personDetected) && _deepEquals(faceDetected, other.faceDetected) && _deepEquals(targetCx, other.targetCx) && _deepEquals(targetCy, other.targetCy) && _deepEquals(targetWidth, other.targetWidth) && _deepEquals(targetHeight, other.targetHeight) && _deepEquals(faceWidth, other.faceWidth) && _deepEquals(faceHeight, other.faceHeight) && _deepEquals(personWidth, other.personWidth) && _deepEquals(personHeight, other.personHeight) && _deepEquals(meshClassificationActive, other.meshClassificationActive) && _deepEquals(worldMappingStatus, other.worldMappingStatus) && _deepEquals(relocalizedFromSavedMap, other.relocalizedFromSavedMap) && _deepEquals(hasSavedWorldMap, other.hasSavedWorldMap) && _deepEquals(recognizedPersonName, other.recognizedPersonName) && _deepEquals(gridBytes, other.gridBytes) && _deepEquals(semanticGridBytes, other.semanticGridBytes) && _deepEquals(gridWidth, other.gridWidth) && _deepEquals(gridHeight, other.gridHeight) && _deepEquals(cellSizeM, other.cellSizeM) && _deepEquals(originX, other.originX) && _deepEquals(originZ, other.originZ);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'SpatialEventDto(trackingState: $trackingState, lidarMeshActive: $lidarMeshActive, x: $x, y: $y, z: $z, frontYawRad: $frontYawRad, rearYawRad: $rearYawRad, floorY: $floorY, meshAnchorCount: $meshAnchorCount, personDetected: $personDetected, faceDetected: $faceDetected, targetCx: $targetCx, targetCy: $targetCy, targetWidth: $targetWidth, targetHeight: $targetHeight, faceWidth: $faceWidth, faceHeight: $faceHeight, personWidth: $personWidth, personHeight: $personHeight, meshClassificationActive: $meshClassificationActive, worldMappingStatus: $worldMappingStatus, relocalizedFromSavedMap: $relocalizedFromSavedMap, hasSavedWorldMap: $hasSavedWorldMap, recognizedPersonName: $recognizedPersonName, gridBytes: $gridBytes, semanticGridBytes: $semanticGridBytes, gridWidth: $gridWidth, gridHeight: $gridHeight, cellSizeM: $cellSizeM, originX: $originX, originZ: $originZ)';
+  }
+}
+
 
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
@@ -795,6 +2015,45 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is MusicResponseDto) {
       buffer.putUint8(138);
       writeValue(buffer, value.encode());
+    }    else if (value is DeviceEnvironmentDto) {
+      buffer.putUint8(139);
+      writeValue(buffer, value.encode());
+    }    else if (value is WakeWordEventDto) {
+      buffer.putUint8(140);
+      writeValue(buffer, value.encode());
+    }    else if (value is AmbientSoundEventDto) {
+      buffer.putUint8(141);
+      writeValue(buffer, value.encode());
+    }    else if (value is CustomToneNoteDto) {
+      buffer.putUint8(142);
+      writeValue(buffer, value.encode());
+    }    else if (value is DualCameraStartResponseDto) {
+      buffer.putUint8(143);
+      writeValue(buffer, value.encode());
+    }    else if (value is TelephotoCaptureResponseDto) {
+      buffer.putUint8(144);
+      writeValue(buffer, value.encode());
+    }    else if (value is OcrResultDto) {
+      buffer.putUint8(145);
+      writeValue(buffer, value.encode());
+    }    else if (value is FaceEnrollResponseDto) {
+      buffer.putUint8(146);
+      writeValue(buffer, value.encode());
+    }    else if (value is VisionEventDto) {
+      buffer.putUint8(147);
+      writeValue(buffer, value.encode());
+    }    else if (value is SpatialStartResponseDto) {
+      buffer.putUint8(148);
+      writeValue(buffer, value.encode());
+    }    else if (value is SaveWorldMapResponseDto) {
+      buffer.putUint8(149);
+      writeValue(buffer, value.encode());
+    }    else if (value is SpatialWaypointDto) {
+      buffer.putUint8(150);
+      writeValue(buffer, value.encode());
+    }    else if (value is SpatialEventDto) {
+      buffer.putUint8(151);
+      writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
     }
@@ -823,6 +2082,32 @@ class _PigeonCodec extends StandardMessageCodec {
         return ScheduledTimerDto.decode(readValue(buffer)!);
       case 138:
         return MusicResponseDto.decode(readValue(buffer)!);
+      case 139:
+        return DeviceEnvironmentDto.decode(readValue(buffer)!);
+      case 140:
+        return WakeWordEventDto.decode(readValue(buffer)!);
+      case 141:
+        return AmbientSoundEventDto.decode(readValue(buffer)!);
+      case 142:
+        return CustomToneNoteDto.decode(readValue(buffer)!);
+      case 143:
+        return DualCameraStartResponseDto.decode(readValue(buffer)!);
+      case 144:
+        return TelephotoCaptureResponseDto.decode(readValue(buffer)!);
+      case 145:
+        return OcrResultDto.decode(readValue(buffer)!);
+      case 146:
+        return FaceEnrollResponseDto.decode(readValue(buffer)!);
+      case 147:
+        return VisionEventDto.decode(readValue(buffer)!);
+      case 148:
+        return SpatialStartResponseDto.decode(readValue(buffer)!);
+      case 149:
+        return SaveWorldMapResponseDto.decode(readValue(buffer)!);
+      case 150:
+        return SpatialWaypointDto.decode(readValue(buffer)!);
+      case 151:
+        return SpatialEventDto.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -1060,5 +2345,939 @@ class MusicHostApi {
     )
     ;
     return pigeonVar_replyValue! as MusicResponseDto;
+  }
+}
+
+class HapticsHostApi {
+  /// Constructor for [HapticsHostApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  HapticsHostApi({
+      BinaryMessenger? binaryMessenger, 
+      String messageChannelSuffix = '', 
+      })
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+
+  Future<bool> isSupported() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.HapticsHostApi.isSupported$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<bool> playPattern(String pattern) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.HapticsHostApi.playPattern$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[pattern]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<void> stop() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.HapticsHostApi.stop$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+}
+
+class ThermalHostApi {
+  /// Constructor for [ThermalHostApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  ThermalHostApi({
+      BinaryMessenger? binaryMessenger, 
+      String messageChannelSuffix = '', 
+      })
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+
+  Future<String> getThermalState() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ThermalHostApi.getThermalState$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as String;
+  }
+
+  Future<DeviceEnvironmentDto> getDeviceEnvironment() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ThermalHostApi.getDeviceEnvironment$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as DeviceEnvironmentDto;
+  }
+
+  Stream<String> thermalEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ThermalHostApi.thermalEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<String>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as String,
+    );
+  }
+
+  Stream<DeviceEnvironmentDto> deviceEnvEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ThermalHostApi.deviceEnvEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<DeviceEnvironmentDto>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as DeviceEnvironmentDto,
+    );
+  }
+}
+
+class WakeWordHostApi {
+  /// Constructor for [WakeWordHostApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  WakeWordHostApi({
+      BinaryMessenger? binaryMessenger, 
+      String messageChannelSuffix = '', 
+      })
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+
+  Future<bool> isSupported() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.isSupported$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<bool> startListening(List<String> keywords, String locale) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.startListening$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[keywords, locale]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<void> stopListening(bool deactivateSession) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.stopListening$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[deactivateSession]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> setAmbientSoundEnabled(bool enabled) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.setAmbientSoundEnabled$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[enabled]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Stream<WakeWordEventDto> wakeWordEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.wakeWordEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<WakeWordEventDto>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as WakeWordEventDto,
+    );
+  }
+
+  Stream<AmbientSoundEventDto> ambientSoundEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.ambientSoundEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<AmbientSoundEventDto>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as AmbientSoundEventDto,
+    );
+  }
+}
+
+class LiveAudioHostApi {
+  /// Constructor for [LiveAudioHostApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  LiveAudioHostApi({
+      BinaryMessenger? binaryMessenger, 
+      String messageChannelSuffix = '', 
+      })
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+
+  Future<bool> startCapture() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.startCapture$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<void> stopCapture() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.stopCapture$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> playPcm24k(Uint8List pcmBytes) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.playPcm24k$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[pcmBytes]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> clearPlayback() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.clearPlayback$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> playSoundEffect(String effect, String persona) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.playSoundEffect$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[effect, persona]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> playCustomMelody(List<CustomToneNoteDto> notes, String persona) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.playCustomMelody$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[notes, persona]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Stream<Uint8List> audioInputEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.audioInputEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<Uint8List>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as Uint8List,
+    );
+  }
+
+  Stream<double> audioOutputLevelEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.audioOutputLevelEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<double>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as double,
+    );
+  }
+}
+
+class DualCameraHostApi {
+  /// Constructor for [DualCameraHostApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  DualCameraHostApi({
+      BinaryMessenger? binaryMessenger, 
+      String messageChannelSuffix = '', 
+      })
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+
+  Future<bool> isMultiCamSupported() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.isMultiCamSupported$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<bool> isLiDARSupported() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.isLiDARSupported$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<bool> isTelephotoSupported() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.isTelephotoSupported$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<DualCameraStartResponseDto> start(bool dualCamera, String preferredCamera) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.start$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[dualCamera, preferredCamera]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as DualCameraStartResponseDto;
+  }
+
+  Future<void> stop() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.stop$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> switchCamera(String camera) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.switchCamera$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[camera]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> setVisionThrottle(double minIntervalSec) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.setVisionThrottle$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[minIntervalSec]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> setDepthHeatmapEnabled(bool enabled) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.setDepthHeatmapEnabled$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[enabled]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<Uint8List?> captureDepthHeatmapJpeg() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.captureDepthHeatmapJpeg$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+    return pigeonVar_replyValue as Uint8List?;
+  }
+
+  Future<TelephotoCaptureResponseDto?> captureTelephotoJpeg(int maxWidth, double quality) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.captureTelephotoJpeg$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[maxWidth, quality]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+    return pigeonVar_replyValue as TelephotoCaptureResponseDto?;
+  }
+
+  Future<Uint8List?> captureJpeg(String mode, int maxWidth, double quality) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.captureJpeg$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[mode, maxWidth, quality]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+    return pigeonVar_replyValue as Uint8List?;
+  }
+
+  Future<OcrResultDto> recognizeText(String source) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.recognizeText$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[source]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as OcrResultDto;
+  }
+
+  Future<FaceEnrollResponseDto> enrollFace(String name) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.enrollFace$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[name]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as FaceEnrollResponseDto;
+  }
+
+  Future<List<String>> listEnrolledFaces() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.listEnrolledFaces$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return (pigeonVar_replyValue! as List<Object?>).cast<String>();
+  }
+
+  Future<List<String>> deleteEnrolledFace(String name) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.deleteEnrolledFace$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[name]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return (pigeonVar_replyValue! as List<Object?>).cast<String>();
+  }
+
+  Future<void> clearEnrolledFaces() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.clearEnrolledFaces$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Stream<VisionEventDto> visionEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.visionEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<VisionEventDto>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as VisionEventDto,
+    );
+  }
+}
+
+class ArkitSpatialHostApi {
+  /// Constructor for [ArkitSpatialHostApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  ArkitSpatialHostApi({
+      BinaryMessenger? binaryMessenger, 
+      String messageChannelSuffix = '', 
+      })
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+
+  Future<bool> isSupported() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.isSupported$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<bool> isLiDARMeshSupported() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.isLiDARMeshSupported$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<SpatialStartResponseDto> start(bool loadSavedMap) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.start$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[loadSavedMap]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as SpatialStartResponseDto;
+  }
+
+  Future<void> stop() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.stop$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> resetMap() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.resetMap$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> setThrottle(double eventIntervalSec, double gridIntervalSec) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.setThrottle$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[eventIntervalSec, gridIntervalSec]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<void> setPersonDetectionEnabled(bool enabled) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.setPersonDetectionEnabled$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[enabled]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<SaveWorldMapResponseDto> saveWorldMap() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.saveWorldMap$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as SaveWorldMapResponseDto;
+  }
+
+  Future<bool> hasSavedWorldMap() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.hasSavedWorldMap$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<void> clearSavedWorldMap() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.clearSavedWorldMap$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<Uint8List?> captureAnnotatedJpeg(List<SpatialWaypointDto> waypoints, double quality) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.captureAnnotatedJpeg$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[waypoints, quality]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+    return pigeonVar_replyValue as Uint8List?;
+  }
+
+  Stream<SpatialEventDto> spatialEvents() {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.spatialEvents$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<SpatialEventDto>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as SpatialEventDto,
+    );
   }
 }

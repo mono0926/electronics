@@ -544,20 +544,6 @@ void main() {
     test(
       'NotificationService, MusicService, OCR & Reminders contracts',
       () async {
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        const camCh = MethodChannel('ai_bot/camera');
-        addTearDown(() => messenger.setMockMethodCallHandler(camCh, null));
-        messenger.setMockMethodCallHandler(
-          camCh,
-          (call) async => {
-            'ok': true,
-            'source': 'rear',
-            'text': '牛乳 2026-12-25',
-            'lines': ['牛乳 2026-12-25'],
-          },
-        );
-
         final notif = NotificationService(api: _FakeNotificationHostApi());
         expect(
           (await notif.scheduleTimer(id: 't1', label: 'ラーメン', seconds: 180))[
@@ -571,7 +557,7 @@ void main() {
         final music = MusicService(api: _FakeMusicHostApi());
         expect((await music.control('play'))['isPlaying'], isTrue);
 
-        final cam = DualCameraService();
+        final cam = DualCameraService(api: _FakeOcrCameraHostApi());
         expect((await cam.recognizeText())['text'], '牛乳 2026-12-25');
 
         final cal = CalendarService(
@@ -772,4 +758,17 @@ class _FakeMusicHostApi() extends MusicHostApi {
     isPlaying: action == 'play',
     playbackState: action == 'play' ? 'playing' : 'paused',
   );
+}
+
+class _FakeOcrCameraHostApi() extends DualCameraHostApi {
+  @override
+  Future<OcrResultDto> recognizeText(String source) async => OcrResultDto(
+    ok: true,
+    source: source,
+    text: '牛乳 2026-12-25',
+    lines: const ['牛乳 2026-12-25'],
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

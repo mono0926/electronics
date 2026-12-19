@@ -1,19 +1,19 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/domain/thermal_policy.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 
-/// iOS ネイティブ (`ThermalMonitorPlugin.swift`) から端末発熱状態を監視するサービス。
-class ThermalMonitorService() {
-  static const _methodChannel = MethodChannel('ai_bot/thermal');
-  static const _eventChannel = EventChannel('ai_bot/thermal_events');
-
+/// iOS ネイティブ (`ThermalMonitorPlugin.swift` / Pigeon `ThermalHostApi`) から
+/// 端末発熱状態を監視するサービス。
+class ThermalMonitorService({ThermalHostApi? api}) {
+  final ThermalHostApi _api = api ?? ThermalHostApi();
   Stream<DeviceThermalLevel>? _stream;
 
   Stream<DeviceThermalLevel> get thermalStream {
-    _stream ??= _eventChannel
-        .receiveBroadcastStream()
-        .map((event) => ThermalPolicy.parseLevel(event as String?))
+    _stream ??= _api
+        .thermalEvents()
+        .map(ThermalPolicy.parseLevel)
         .handleError((Object _) {
           // 非対応プラットフォームでは通常状態を維持
         });
@@ -22,7 +22,7 @@ class ThermalMonitorService() {
 
   Future<DeviceThermalLevel> currentLevel() async {
     try {
-      final raw = await _methodChannel.invokeMethod<String>('getThermalState');
+      final raw = await _api.getThermalState();
       return ThermalPolicy.parseLevel(raw);
     } on MissingPluginException {
       return DeviceThermalLevel.nominal;

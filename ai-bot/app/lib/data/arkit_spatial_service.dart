@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/domain/spatial_map.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 
 /// ARKit 空間認識ストリームから届く 6-DoF 姿勢と（更新時のみの）占有格子マップ・人検出結果。
@@ -26,56 +27,50 @@ class const ArkitSpatialUpdate({
   final String? recognizedPersonName,
 });
 
-/// iOS ネイティブ (`ArkitSpatialPlugin.swift`) と連携し、
+/// iOS ネイティブ (`ArkitSpatialPlugin.swift` / Pigeon `ArkitSpatialHostApi`) と連携し、
 /// ARKit + LiDAR による 6-DoF 自己位置推定、2D 占有格子マップ生成、
 /// および RoBart 流 AnnotatingCamera 映像生成を担うサービス。
-class ArkitSpatialService() {
-  static const _methodChannel = MethodChannel('ai_bot/spatial');
-  static const _eventChannel = EventChannel('ai_bot/spatial_events');
+class ArkitSpatialService({ArkitSpatialHostApi? api}) {
+  final ArkitSpatialHostApi _api = api ?? ArkitSpatialHostApi();
 
   Stream<ArkitSpatialUpdate>? _spatialStream;
   OccupancyGrid? _cachedGrid;
   Uint8List? _cachedSemanticCells;
 
   Stream<ArkitSpatialUpdate> get spatialStream {
-    _spatialStream ??= _eventChannel
-        .receiveBroadcastStream()
-        .map(_parseEvent)
+    _spatialStream ??= _api
+        .spatialEvents()
+        .map(_fromDto)
         .handleError((Object _) {
           // 非対応プラットフォームでは無音フォールバック
         });
     return _spatialStream!;
   }
 
-  ArkitSpatialUpdate _parseEvent(dynamic event) {
-    if (event is! Map) {
-      return ArkitSpatialUpdate(pose: SpatialPose.origin, grid: _cachedGrid);
-    }
-    final stateStr = event['trackingState'] as String? ?? 'notAvailable';
-    final trackingState = switch (stateStr) {
+  ArkitSpatialUpdate _fromDto(SpatialEventDto dto) {
+    final trackingState = switch (dto.trackingState) {
       'normal' => SpatialTrackingState.normal,
       'limited' => SpatialTrackingState.limited,
       _ => SpatialTrackingState.notAvailable,
     };
-    final lidarActive = event['lidarMeshActive'] == true;
     final pose = SpatialPose(
-      x: (event['x'] as num?)?.toDouble() ?? 0.0,
-      y: (event['y'] as num?)?.toDouble() ?? 0.0,
-      z: (event['z'] as num?)?.toDouble() ?? 0.0,
-      frontYawRad: (event['frontYawRad'] as num?)?.toDouble() ?? 0.0,
-      rearYawRad: (event['rearYawRad'] as num?)?.toDouble() ?? 0.0,
-      floorY: (event['floorY'] as num?)?.toDouble() ?? -0.11,
+      x: dto.x,
+      y: dto.y,
+      z: dto.z,
+      frontYawRad: dto.frontYawRad,
+      rearYawRad: dto.rearYawRad,
+      floorY: dto.floorY,
       trackingState: trackingState,
-      lidarMeshActive: lidarActive,
+      lidarMeshActive: dto.lidarMeshActive,
     );
 
-    final rawBytes = event['gridBytes'];
-    final rawSemanticBytes = event['semanticGridBytes'];
-    final gridWidth = (event['gridWidth'] as num?)?.toInt();
-    final gridHeight = (event['gridHeight'] as num?)?.toInt();
-    final cellSizeM = (event['cellSizeM'] as num?)?.toDouble();
-    final originX = (event['originX'] as num?)?.toDouble();
-    final originZ = (event['originZ'] as num?)?.toDouble();
+    final rawBytes = dto.gridBytes;
+    final rawSemanticBytes = dto.semanticGridBytes;
+    final gridWidth = dto.gridWidth;
+    final gridHeight = dto.gridHeight;
+    final cellSizeM = dto.cellSizeM;
+    final originX = dto.originX;
+    final originZ = dto.originZ;
 
     final expectedLen =
         (gridWidth != null &&
@@ -85,13 +80,13 @@ class ArkitSpatialService() {
         ? gridWidth * gridHeight
         : null;
 
-    if (rawSemanticBytes is Uint8List &&
+    if (rawSemanticBytes != null &&
         (expectedLen == null || rawSemanticBytes.length == expectedLen)) {
       _cachedSemanticCells = Uint8List.fromList(rawSemanticBytes);
     }
 
     var gridUpdated = false;
-    if (rawBytes is Uint8List &&
+    if (rawBytes != null &&
         expectedLen != null &&
         rawBytes.length == expectedLen) {
       final semanticForGrid =
@@ -109,7 +104,7 @@ class ArkitSpatialService() {
         semanticCells: semanticForGrid,
       );
       gridUpdated = true;
-    } else if (rawSemanticBytes is Uint8List && _cachedGrid != null) {
+    } else if (rawSemanticBytes != null && _cachedGrid != null) {
       final currentGrid = _cachedGrid!;
       if (rawSemanticBytes.length == currentGrid.width * currentGrid.height) {
         _cachedGrid = OccupancyGrid(
@@ -125,43 +120,33 @@ class ArkitSpatialService() {
       }
     }
 
-    final rawRecName = (event['recognizedPersonName'] as String? ?? '').trim();
-
-    final targetWidth = (event['targetWidth'] as num?)?.toDouble() ?? 0.0;
-    final targetHeight = (event['targetHeight'] as num?)?.toDouble() ?? 0.0;
-    final faceWidth =
-        (event['faceWidth'] as num?)?.toDouble() ??
-        (event['faceDetected'] == true ? targetWidth : 0.0);
+    final rawRecName = dto.recognizedPersonName.trim();
+    final faceWidth = dto.faceWidth ?? (dto.faceDetected ? dto.targetWidth : 0);
     final faceHeight =
-        (event['faceHeight'] as num?)?.toDouble() ??
-        (event['faceDetected'] == true ? targetHeight : 0.0);
+        dto.faceHeight ?? (dto.faceDetected ? dto.targetHeight : 0);
     final personWidth =
-        (event['personWidth'] as num?)?.toDouble() ??
-        (event['personDetected'] == true ? targetWidth : 0.0);
+        dto.personWidth ?? (dto.personDetected ? dto.targetWidth : 0);
     final personHeight =
-        (event['personHeight'] as num?)?.toDouble() ??
-        (event['personDetected'] == true ? targetHeight : 0.0);
+        dto.personHeight ?? (dto.personDetected ? dto.targetHeight : 0);
 
     return ArkitSpatialUpdate(
       pose: pose,
       grid: _cachedGrid,
-      meshAnchorCount: (event['meshAnchorCount'] as num?)?.toInt() ?? 0,
-      personDetected: event['personDetected'] == true,
-      faceDetected: event['faceDetected'] == true,
-      targetCenterX: (event['targetCx'] as num?)?.toDouble() ?? 0.5,
-      targetCenterY: (event['targetCy'] as num?)?.toDouble() ?? 0.5,
-      targetWidth: targetWidth,
-      targetHeight: targetHeight,
+      meshAnchorCount: dto.meshAnchorCount,
+      personDetected: dto.personDetected,
+      faceDetected: dto.faceDetected,
+      targetCenterX: dto.targetCx,
+      targetCenterY: dto.targetCy,
+      targetWidth: dto.targetWidth,
+      targetHeight: dto.targetHeight,
       faceWidth: faceWidth,
       faceHeight: faceHeight,
       personWidth: personWidth,
       personHeight: personHeight,
-      meshClassificationActive: event['meshClassificationActive'] == true,
-      worldMappingStatus: WorldMappingStatus.parse(
-        event['worldMappingStatus'] as String?,
-      ),
-      relocalizedFromSavedMap: event['relocalizedFromSavedMap'] == true,
-      hasSavedWorldMap: event['hasSavedWorldMap'] == true,
+      meshClassificationActive: dto.meshClassificationActive,
+      worldMappingStatus: WorldMappingStatus.parse(dto.worldMappingStatus),
+      relocalizedFromSavedMap: dto.relocalizedFromSavedMap,
+      hasSavedWorldMap: dto.hasSavedWorldMap,
       gridUpdated: gridUpdated,
       recognizedPersonName: rawRecName.isEmpty ? null : rawRecName,
     );
@@ -169,7 +154,7 @@ class ArkitSpatialService() {
 
   Future<bool> isSupported() async {
     try {
-      return (await _methodChannel.invokeMethod<bool>('isSupported')) ?? false;
+      return await _api.isSupported();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -179,10 +164,7 @@ class ArkitSpatialService() {
 
   Future<bool> isLiDARMeshSupported() async {
     try {
-      return (await _methodChannel.invokeMethod<bool>(
-            'isLiDARMeshSupported',
-          )) ??
-          false;
+      return await _api.isLiDARMeshSupported();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -202,15 +184,12 @@ class ArkitSpatialService() {
     _cachedGrid = null;
     _cachedSemanticCells = null;
     try {
-      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
-        'start',
-        {'loadSavedMap': loadSavedMap},
-      );
+      final res = await _api.start(loadSavedMap);
       return (
-        started: res?['started'] == true,
-        lidarMeshActive: res?['lidarMeshActive'] == true,
-        meshClassificationActive: res?['meshClassificationActive'] == true,
-        loadedSavedMap: res?['loadedSavedMap'] == true,
+        started: res.started,
+        lidarMeshActive: res.lidarMeshActive,
+        meshClassificationActive: res.meshClassificationActive,
+        loadedSavedMap: res.loadedSavedMap,
       );
     } on MissingPluginException {
       return (
@@ -231,13 +210,8 @@ class ArkitSpatialService() {
 
   Future<({bool saved, String? reason})> saveWorldMap() async {
     try {
-      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
-        'saveWorldMap',
-      );
-      return (
-        saved: res?['saved'] == true,
-        reason: res?['reason'] as String?,
-      );
+      final res = await _api.saveWorldMap();
+      return (saved: res.saved, reason: res.reason);
     } on MissingPluginException {
       return (saved: false, reason: '未対応プラットフォーム');
     } on PlatformException catch (e) {
@@ -247,8 +221,7 @@ class ArkitSpatialService() {
 
   Future<bool> hasSavedWorldMap() async {
     try {
-      return (await _methodChannel.invokeMethod<bool>('hasSavedWorldMap')) ??
-          false;
+      return await _api.hasSavedWorldMap();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -258,7 +231,7 @@ class ArkitSpatialService() {
 
   Future<void> clearSavedWorldMap() async {
     try {
-      await _methodChannel.invokeMethod<void>('clearSavedWorldMap');
+      await _api.clearSavedWorldMap();
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -270,7 +243,7 @@ class ArkitSpatialService() {
     _cachedGrid = null;
     _cachedSemanticCells = null;
     try {
-      await _methodChannel.invokeMethod<void>('stop');
+      await _api.stop();
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -282,7 +255,7 @@ class ArkitSpatialService() {
     _cachedGrid = null;
     _cachedSemanticCells = null;
     try {
-      await _methodChannel.invokeMethod<void>('resetMap');
+      await _api.resetMap();
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -295,10 +268,7 @@ class ArkitSpatialService() {
     required double gridIntervalSec,
   }) async {
     try {
-      await _methodChannel.invokeMethod<void>('setThrottle', {
-        'eventIntervalSec': eventIntervalSec,
-        'gridIntervalSec': gridIntervalSec,
-      });
+      await _api.setThrottle(eventIntervalSec, gridIntervalSec);
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -308,9 +278,7 @@ class ArkitSpatialService() {
 
   Future<void> setPersonDetectionEnabled({required bool enabled}) async {
     try {
-      await _methodChannel.invokeMethod<void>('setPersonDetectionEnabled', {
-        'enabled': enabled,
-      });
+      await _api.setPersonDetectionEnabled(enabled);
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -323,13 +291,9 @@ class ArkitSpatialService() {
     double quality = 0.70,
   }) async {
     try {
-      final wpList = [
-        for (final w in waypoints) {'id': w.id, 'x': w.x, 'z': w.z},
-      ];
-      return await _methodChannel.invokeMethod<Uint8List>(
-        'captureAnnotatedJpeg',
-        {'waypoints': wpList, 'quality': quality},
-      );
+      return await _api.captureAnnotatedJpeg([
+        for (final w in waypoints) SpatialWaypointDto(id: w.id, x: w.x, z: w.z),
+      ], quality);
     } on MissingPluginException {
       return null;
     } on PlatformException {

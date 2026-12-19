@@ -184,6 +184,299 @@ private func nilOrValue<T>(_ value: Any?) -> T? {
 }
 
 
+private final class AiBotApiPigeonStreamBox<Element>: @unchecked Sendable {
+  let stream: AsyncThrowingStream<Element, Error>
+  init(_ stream: AsyncThrowingStream<Element, Error>) {
+    self.stream = stream
+  }
+}
+
+private final class AiBotApiPigeonStreamTaskHandle: @unchecked Sendable {
+  private let lock = NSLock()
+  private var task: Task<Void, Never>?
+  private var cancelled = false
+
+  func attach(_ task: Task<Void, Never>) {
+    let shouldCancel = lock.withLock { () -> Bool in
+      if cancelled {
+        return true
+      }
+      self.task = task
+      return false
+    }
+    if shouldCancel {
+      task.cancel()
+    }
+  }
+
+  func cancel() {
+    let currentTask = lock.withLock { () -> Task<Void, Never>? in
+      cancelled = true
+      let existing = task
+      task = nil
+      return existing
+    }
+    currentTask?.cancel()
+    // Keep currentTask alive past lock.unlock() so deallocation never runs while holding lock.
+    withExtendedLifetime(currentTask) {}
+  }
+}
+
+private final class AiBotApiPigeonChannelBox: @unchecked Sendable {
+  private let channel: FlutterBasicMessageChannel
+  private let lock = NSLock()
+  private var closed = false
+
+  init(_ channel: FlutterBasicMessageChannel) {
+    self.channel = channel
+  }
+
+  func close() {
+    lock.withLock {
+      closed = true
+    }
+  }
+
+  private var isClosed: Bool {
+    lock.withLock { closed }
+  }
+
+  @MainActor
+  @discardableResult
+  func sendOnMain(_ message: [Any?]) -> Bool {
+    guard !isClosed else { return false }
+    channel.sendMessage(message)
+    return true
+  }
+}
+
+private final class AiBotApiPigeonStreamRegistry: @unchecked Sendable {
+  static let dataFrameKind: Int64 = 0
+  static let errorFrameKind: Int64 = 1
+  static let doneFrameKind: Int64 = 2
+
+  private struct StreamKey: Hashable {
+    let messengerKey: Int64
+    let channelName: String
+  }
+
+  private struct Entry {
+    let token: UInt64
+    let onCancel: () -> Void
+  }
+
+  private let lock = NSLock()
+  private let messengerKeys = NSMapTable<AnyObject, NSNumber>(
+    keyOptions: [.weakMemory, .objectPointerPersonality],
+    valueOptions: [.strongMemory]
+  )
+  private var nextMessengerKey: Int64 = 1
+  private var nextToken: UInt64 = 1
+  private var subscriptions: [StreamKey: [Int64: Entry]] = [:]
+
+  private func messengerKey(for messenger: FlutterBinaryMessenger) -> Int64 {
+    let obj = messenger as AnyObject
+    return lock.withLock {
+      if let existing = messengerKeys.object(forKey: obj) {
+        return existing.int64Value
+      }
+      let key = nextMessengerKey
+      nextMessengerKey += 1
+      messengerKeys.setObject(NSNumber(value: key), forKey: obj)
+      return key
+    }
+  }
+
+  @discardableResult
+  private func register(
+    messengerKey: Int64,
+    channelName: String,
+    subscriptionId: Int64,
+    onCancel: @escaping () -> Void
+  ) -> UInt64 {
+    let key = StreamKey(messengerKey: messengerKey, channelName: channelName)
+    let (token, previous) = lock.withLock { () -> (UInt64, Entry?) in
+      let currentToken = nextToken
+      nextToken &+= 1
+      let existing = subscriptions[key, default: [:]].updateValue(
+        Entry(token: currentToken, onCancel: onCancel), forKey: subscriptionId)
+      return (currentToken, existing)
+    }
+    previous?.onCancel()
+    return token
+  }
+
+  @discardableResult
+  private func remove(
+    messengerKey: Int64,
+    channelName: String,
+    subscriptionId: Int64,
+    token: UInt64
+  ) -> Bool {
+    let key = StreamKey(messengerKey: messengerKey, channelName: channelName)
+    let removed = lock.withLock { () -> Entry? in
+      guard subscriptions[key]?[subscriptionId]?.token == token else {
+        return nil
+      }
+      let existing = subscriptions[key]?.removeValue(forKey: subscriptionId)
+      if subscriptions[key]?.isEmpty == true {
+        subscriptions.removeValue(forKey: key)
+      }
+      return existing
+    }
+    let didRemove = removed != nil
+    // Keep removed alive past lock.unlock() so closure deallocation cannot re-enter lock.
+    withExtendedLifetime(removed) {}
+    return didRemove
+  }
+
+  private func cancel(messengerKey: Int64, channelName: String, subscriptionId: Int64) {
+    let key = StreamKey(messengerKey: messengerKey, channelName: channelName)
+    let action = lock.withLock { () -> (() -> Void)? in
+      let existing = subscriptions[key]?.removeValue(forKey: subscriptionId)?.onCancel
+      if subscriptions[key]?.isEmpty == true {
+        subscriptions.removeValue(forKey: key)
+      }
+      return existing
+    }
+    action?()
+  }
+
+  private func cancelAll(messenger: FlutterBinaryMessenger, channelName: String) {
+    let obj = messenger as AnyObject
+    let actions = lock.withLock { () -> [() -> Void] in
+      guard let messengerKey = messengerKeys.object(forKey: obj)?.int64Value else {
+        return []
+      }
+      let key = StreamKey(messengerKey: messengerKey, channelName: channelName)
+      return subscriptions.removeValue(forKey: key)?.values.map(\.onCancel) ?? []
+    }
+    for action in actions {
+      action()
+    }
+  }
+
+  private func setUpControlChannel(
+    binaryMessenger: FlutterBinaryMessenger,
+    channelName: String,
+    codec: FlutterStandardMessageCodec,
+    onListen: ((
+      _ eventsChannel: FlutterBasicMessageChannel,
+      _ eventsChannelName: String,
+      _ messengerKey: Int64,
+      _ subscriptionId: Int64,
+      _ request: [Any?]
+    ) -> Void)? = nil
+  ) {
+    let eventsChannelName = "\(channelName).events"
+    let controlChannel = FlutterBasicMessageChannel(
+      name: channelName, binaryMessenger: binaryMessenger, codec: codec)
+    cancelAll(messenger: binaryMessenger, channelName: eventsChannelName)
+    guard let onListen = onListen else {
+      controlChannel.setMessageHandler(nil)
+      return
+    }
+    let messengerKey = self.messengerKey(for: binaryMessenger)
+    let eventsChannel = FlutterBasicMessageChannel(
+      name: eventsChannelName, binaryMessenger: binaryMessenger, codec: codec)
+    controlChannel.setMessageHandler { message, reply in
+      let request = message as! [Any?]
+      let action = request[0] as! String
+      let subscriptionId = request[1] as? Int64 ?? (request[1] as! NSNumber).int64Value
+      if action == "cancel" {
+        self.cancel(
+          messengerKey: messengerKey, channelName: eventsChannelName, subscriptionId: subscriptionId)
+        reply(wrapResult(nil))
+        return
+      }
+      guard action == "listen" else {
+        reply(
+          wrapError(
+            FlutterError(
+              code: "invalid-action",
+              message: "Unknown stream control action: \(action)",
+              details: nil)))
+        return
+      }
+      onListen(eventsChannel, eventsChannelName, messengerKey, subscriptionId, request)
+      reply(wrapResult(nil))
+    }
+  }
+
+  func setUpStreamChannel<Element>(
+    binaryMessenger: FlutterBinaryMessenger,
+    channelName: String,
+    codec: FlutterStandardMessageCodec,
+    onListen: (([Any?]) -> AsyncThrowingStream<Element, Error>)?
+  ) {
+    setUpControlChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: channelName,
+      codec: codec,
+      onListen: onListen.map { handler in
+        { eventsChannel, eventsChannelName, messengerKey, subscriptionId, request in
+          self.collectStream(
+            eventsChannel: eventsChannel,
+            eventsChannelName: eventsChannelName,
+            messengerKey: messengerKey,
+            subscriptionId: subscriptionId,
+            stream: handler(request)
+          )
+        }
+      }
+    )
+  }
+
+  private func collectStream<Element>(
+    eventsChannel: FlutterBasicMessageChannel,
+    eventsChannelName: String,
+    messengerKey: Int64,
+    subscriptionId: Int64,
+    stream: AsyncThrowingStream<Element, Error>
+  ) {
+    let channelBox = AiBotApiPigeonChannelBox(eventsChannel)
+    let streamBox = AiBotApiPigeonStreamBox(stream)
+    let taskHandle = AiBotApiPigeonStreamTaskHandle()
+    let registrationToken = register(
+      messengerKey: messengerKey, channelName: eventsChannelName, subscriptionId: subscriptionId
+    ) {
+      channelBox.close()
+      taskHandle.cancel()
+    }
+    let task = Task { @MainActor in
+      do {
+        for try await event in streamBox.stream {
+          guard !Task.isCancelled, channelBox.sendOnMain([subscriptionId, AiBotApiPigeonStreamRegistry.dataFrameKind, event]) else {
+            return
+          }
+        }
+        if !Task.isCancelled,
+          self.remove(
+            messengerKey: messengerKey,
+            channelName: eventsChannelName,
+            subscriptionId: subscriptionId,
+            token: registrationToken
+          )
+        {
+          channelBox.sendOnMain([subscriptionId, AiBotApiPigeonStreamRegistry.doneFrameKind])
+        }
+      } catch {
+        let wasActive = self.remove(
+          messengerKey: messengerKey,
+          channelName: eventsChannelName,
+          subscriptionId: subscriptionId,
+          token: registrationToken
+        )
+        if !Task.isCancelled, wasActive {
+          channelBox.sendOnMain(
+            [subscriptionId, AiBotApiPigeonStreamRegistry.errorFrameKind] + wrapError(error))
+        }
+      }
+    }
+    taskHandle.attach(task)
+  }
+}
+
 /// Generated class from Pigeon that represents data sent in messages.
 struct CalendarEventDto: Hashable, CustomStringConvertible {
   var id: String
@@ -744,6 +1037,891 @@ struct MusicResponseDto: Hashable, CustomStringConvertible {
   }
 }
 
+/// Generated class from Pigeon that represents data sent in messages.
+struct DeviceEnvironmentDto: Hashable, CustomStringConvertible {
+  var batteryLevel: Double
+  var batteryState: String
+  var screenBrightness: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> DeviceEnvironmentDto? {
+    let batteryLevel = pigeonVar_list[0] as! Double
+    let batteryState = pigeonVar_list[1] as! String
+    let screenBrightness = pigeonVar_list[2] as! Double
+
+    return DeviceEnvironmentDto(
+      batteryLevel: batteryLevel,
+      batteryState: batteryState,
+      screenBrightness: screenBrightness
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      batteryLevel,
+      batteryState,
+      screenBrightness,
+    ]
+  }
+  static func == (lhs: DeviceEnvironmentDto, rhs: DeviceEnvironmentDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.batteryLevel, rhs.batteryLevel) && AiBotApiPigeonInternal.deepEquals(lhs.batteryState, rhs.batteryState) && AiBotApiPigeonInternal.deepEquals(lhs.screenBrightness, rhs.screenBrightness)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("DeviceEnvironmentDto")
+    AiBotApiPigeonInternal.deepHash(value: batteryLevel, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: batteryState, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: screenBrightness, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "DeviceEnvironmentDto(batteryLevel: \(String(describing: batteryLevel)), batteryState: \(String(describing: batteryState)), screenBrightness: \(String(describing: screenBrightness)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct WakeWordEventDto: Hashable, CustomStringConvertible {
+  var type: String
+  var keyword: String
+  var transcript: String
+  var trailingText: String
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> WakeWordEventDto? {
+    let type = pigeonVar_list[0] as! String
+    let keyword = pigeonVar_list[1] as! String
+    let transcript = pigeonVar_list[2] as! String
+    let trailingText = pigeonVar_list[3] as! String
+
+    return WakeWordEventDto(
+      type: type,
+      keyword: keyword,
+      transcript: transcript,
+      trailingText: trailingText
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      type,
+      keyword,
+      transcript,
+      trailingText,
+    ]
+  }
+  static func == (lhs: WakeWordEventDto, rhs: WakeWordEventDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.type, rhs.type) && AiBotApiPigeonInternal.deepEquals(lhs.keyword, rhs.keyword) && AiBotApiPigeonInternal.deepEquals(lhs.transcript, rhs.transcript) && AiBotApiPigeonInternal.deepEquals(lhs.trailingText, rhs.trailingText)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("WakeWordEventDto")
+    AiBotApiPigeonInternal.deepHash(value: type, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: keyword, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: transcript, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: trailingText, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "WakeWordEventDto(type: \(String(describing: type)), keyword: \(String(describing: keyword)), transcript: \(String(describing: transcript)), trailingText: \(String(describing: trailingText)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct AmbientSoundEventDto: Hashable, CustomStringConvertible {
+  var identifier: String
+  var category: String
+  var confidence: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> AmbientSoundEventDto? {
+    let identifier = pigeonVar_list[0] as! String
+    let category = pigeonVar_list[1] as! String
+    let confidence = pigeonVar_list[2] as! Double
+
+    return AmbientSoundEventDto(
+      identifier: identifier,
+      category: category,
+      confidence: confidence
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      identifier,
+      category,
+      confidence,
+    ]
+  }
+  static func == (lhs: AmbientSoundEventDto, rhs: AmbientSoundEventDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.identifier, rhs.identifier) && AiBotApiPigeonInternal.deepEquals(lhs.category, rhs.category) && AiBotApiPigeonInternal.deepEquals(lhs.confidence, rhs.confidence)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("AmbientSoundEventDto")
+    AiBotApiPigeonInternal.deepHash(value: identifier, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: category, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: confidence, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "AmbientSoundEventDto(identifier: \(String(describing: identifier)), category: \(String(describing: category)), confidence: \(String(describing: confidence)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct CustomToneNoteDto: Hashable, CustomStringConvertible {
+  var startHz: Double
+  var endHz: Double
+  var durationSec: Double
+  var gain: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> CustomToneNoteDto? {
+    let startHz = pigeonVar_list[0] as! Double
+    let endHz = pigeonVar_list[1] as! Double
+    let durationSec = pigeonVar_list[2] as! Double
+    let gain = pigeonVar_list[3] as! Double
+
+    return CustomToneNoteDto(
+      startHz: startHz,
+      endHz: endHz,
+      durationSec: durationSec,
+      gain: gain
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      startHz,
+      endHz,
+      durationSec,
+      gain,
+    ]
+  }
+  static func == (lhs: CustomToneNoteDto, rhs: CustomToneNoteDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.startHz, rhs.startHz) && AiBotApiPigeonInternal.deepEquals(lhs.endHz, rhs.endHz) && AiBotApiPigeonInternal.deepEquals(lhs.durationSec, rhs.durationSec) && AiBotApiPigeonInternal.deepEquals(lhs.gain, rhs.gain)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("CustomToneNoteDto")
+    AiBotApiPigeonInternal.deepHash(value: startHz, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: endHz, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: durationSec, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: gain, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "CustomToneNoteDto(startHz: \(String(describing: startHz)), endHz: \(String(describing: endHz)), durationSec: \(String(describing: durationSec)), gain: \(String(describing: gain)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct DualCameraStartResponseDto: Hashable, CustomStringConvertible {
+  var dualActive: Bool
+  var activeCamera: String
+  var lidarActive: Bool
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> DualCameraStartResponseDto? {
+    let dualActive = pigeonVar_list[0] as! Bool
+    let activeCamera = pigeonVar_list[1] as! String
+    let lidarActive = pigeonVar_list[2] as! Bool
+
+    return DualCameraStartResponseDto(
+      dualActive: dualActive,
+      activeCamera: activeCamera,
+      lidarActive: lidarActive
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      dualActive,
+      activeCamera,
+      lidarActive,
+    ]
+  }
+  static func == (lhs: DualCameraStartResponseDto, rhs: DualCameraStartResponseDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.dualActive, rhs.dualActive) && AiBotApiPigeonInternal.deepEquals(lhs.activeCamera, rhs.activeCamera) && AiBotApiPigeonInternal.deepEquals(lhs.lidarActive, rhs.lidarActive)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("DualCameraStartResponseDto")
+    AiBotApiPigeonInternal.deepHash(value: dualActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: activeCamera, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: lidarActive, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "DualCameraStartResponseDto(dualActive: \(String(describing: dualActive)), activeCamera: \(String(describing: activeCamera)), lidarActive: \(String(describing: lidarActive)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct TelephotoCaptureResponseDto: Hashable, CustomStringConvertible {
+  var jpeg: FlutterStandardTypedData
+  var opticalTelephoto: Bool
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> TelephotoCaptureResponseDto? {
+    let jpeg = pigeonVar_list[0] as! FlutterStandardTypedData
+    let opticalTelephoto = pigeonVar_list[1] as! Bool
+
+    return TelephotoCaptureResponseDto(
+      jpeg: jpeg,
+      opticalTelephoto: opticalTelephoto
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      jpeg,
+      opticalTelephoto,
+    ]
+  }
+  static func == (lhs: TelephotoCaptureResponseDto, rhs: TelephotoCaptureResponseDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.jpeg, rhs.jpeg) && AiBotApiPigeonInternal.deepEquals(lhs.opticalTelephoto, rhs.opticalTelephoto)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("TelephotoCaptureResponseDto")
+    AiBotApiPigeonInternal.deepHash(value: jpeg, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: opticalTelephoto, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "TelephotoCaptureResponseDto(jpeg: \(String(describing: jpeg)), opticalTelephoto: \(String(describing: opticalTelephoto)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct OcrResultDto: Hashable, CustomStringConvertible {
+  var ok: Bool
+  var source: String? = nil
+  var text: String
+  var lines: [String]
+  var error: String? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> OcrResultDto? {
+    let ok = pigeonVar_list[0] as! Bool
+    let source: String? = nilOrValue(pigeonVar_list[1])
+    let text = pigeonVar_list[2] as! String
+    let lines = pigeonVar_list[3] as! [String]
+    let error: String? = nilOrValue(pigeonVar_list[4])
+
+    return OcrResultDto(
+      ok: ok,
+      source: source,
+      text: text,
+      lines: lines,
+      error: error
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      ok,
+      source,
+      text,
+      lines,
+      error,
+    ]
+  }
+  static func == (lhs: OcrResultDto, rhs: OcrResultDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.ok, rhs.ok) && AiBotApiPigeonInternal.deepEquals(lhs.source, rhs.source) && AiBotApiPigeonInternal.deepEquals(lhs.text, rhs.text) && AiBotApiPigeonInternal.deepEquals(lhs.lines, rhs.lines) && AiBotApiPigeonInternal.deepEquals(lhs.error, rhs.error)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("OcrResultDto")
+    AiBotApiPigeonInternal.deepHash(value: ok, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: source, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: text, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: lines, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: error, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "OcrResultDto(ok: \(String(describing: ok)), source: \(String(describing: source)), text: \(String(describing: text)), lines: \(String(describing: lines)), error: \(String(describing: error)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct FaceEnrollResponseDto: Hashable, CustomStringConvertible {
+  var enrolled: Bool
+  var sampleCount: Int64
+  var names: [String]
+  var error: String? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> FaceEnrollResponseDto? {
+    let enrolled = pigeonVar_list[0] as! Bool
+    let sampleCount = pigeonVar_list[1] as! Int64
+    let names = pigeonVar_list[2] as! [String]
+    let error: String? = nilOrValue(pigeonVar_list[3])
+
+    return FaceEnrollResponseDto(
+      enrolled: enrolled,
+      sampleCount: sampleCount,
+      names: names,
+      error: error
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      enrolled,
+      sampleCount,
+      names,
+      error,
+    ]
+  }
+  static func == (lhs: FaceEnrollResponseDto, rhs: FaceEnrollResponseDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.enrolled, rhs.enrolled) && AiBotApiPigeonInternal.deepEquals(lhs.sampleCount, rhs.sampleCount) && AiBotApiPigeonInternal.deepEquals(lhs.names, rhs.names) && AiBotApiPigeonInternal.deepEquals(lhs.error, rhs.error)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("FaceEnrollResponseDto")
+    AiBotApiPigeonInternal.deepHash(value: enrolled, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: sampleCount, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: names, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: error, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "FaceEnrollResponseDto(enrolled: \(String(describing: enrolled)), sampleCount: \(String(describing: sampleCount)), names: \(String(describing: names)), error: \(String(describing: error)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct VisionEventDto: Hashable, CustomStringConvertible {
+  var detected: Bool
+  var cx: Double
+  var cy: Double
+  var width: Double
+  var height: Double
+  var personDetected: Bool
+  var personCx: Double
+  var personCy: Double
+  var personWidth: Double
+  var personHeight: Double
+  var dualActive: Bool
+  var lidarActive: Bool
+  var rearDepthMinMm: Int64
+  var rearDepthLeftMm: Int64
+  var rearDepthCenterMm: Int64
+  var rearDepthRightMm: Int64
+  var frontTrueDepthActive: Bool
+  var frontDepthMm: Int64
+  var smileScore: Double
+  var isLookingAtRobot: Bool
+  var handGesture: String
+  var handCx: Double
+  var handCy: Double
+  var handConfidence: Double
+  var bodyPose: String
+  var ambientBrightness: Double
+  var recognizedPersonName: String
+  var recognizedPersonConfidence: Double
+  var activeCamera: String
+  var sourceIsFront: Bool
+  var interrupted: Bool? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> VisionEventDto? {
+    let detected = pigeonVar_list[0] as! Bool
+    let cx = pigeonVar_list[1] as! Double
+    let cy = pigeonVar_list[2] as! Double
+    let width = pigeonVar_list[3] as! Double
+    let height = pigeonVar_list[4] as! Double
+    let personDetected = pigeonVar_list[5] as! Bool
+    let personCx = pigeonVar_list[6] as! Double
+    let personCy = pigeonVar_list[7] as! Double
+    let personWidth = pigeonVar_list[8] as! Double
+    let personHeight = pigeonVar_list[9] as! Double
+    let dualActive = pigeonVar_list[10] as! Bool
+    let lidarActive = pigeonVar_list[11] as! Bool
+    let rearDepthMinMm = pigeonVar_list[12] as! Int64
+    let rearDepthLeftMm = pigeonVar_list[13] as! Int64
+    let rearDepthCenterMm = pigeonVar_list[14] as! Int64
+    let rearDepthRightMm = pigeonVar_list[15] as! Int64
+    let frontTrueDepthActive = pigeonVar_list[16] as! Bool
+    let frontDepthMm = pigeonVar_list[17] as! Int64
+    let smileScore = pigeonVar_list[18] as! Double
+    let isLookingAtRobot = pigeonVar_list[19] as! Bool
+    let handGesture = pigeonVar_list[20] as! String
+    let handCx = pigeonVar_list[21] as! Double
+    let handCy = pigeonVar_list[22] as! Double
+    let handConfidence = pigeonVar_list[23] as! Double
+    let bodyPose = pigeonVar_list[24] as! String
+    let ambientBrightness = pigeonVar_list[25] as! Double
+    let recognizedPersonName = pigeonVar_list[26] as! String
+    let recognizedPersonConfidence = pigeonVar_list[27] as! Double
+    let activeCamera = pigeonVar_list[28] as! String
+    let sourceIsFront = pigeonVar_list[29] as! Bool
+    let interrupted: Bool? = nilOrValue(pigeonVar_list[30])
+
+    return VisionEventDto(
+      detected: detected,
+      cx: cx,
+      cy: cy,
+      width: width,
+      height: height,
+      personDetected: personDetected,
+      personCx: personCx,
+      personCy: personCy,
+      personWidth: personWidth,
+      personHeight: personHeight,
+      dualActive: dualActive,
+      lidarActive: lidarActive,
+      rearDepthMinMm: rearDepthMinMm,
+      rearDepthLeftMm: rearDepthLeftMm,
+      rearDepthCenterMm: rearDepthCenterMm,
+      rearDepthRightMm: rearDepthRightMm,
+      frontTrueDepthActive: frontTrueDepthActive,
+      frontDepthMm: frontDepthMm,
+      smileScore: smileScore,
+      isLookingAtRobot: isLookingAtRobot,
+      handGesture: handGesture,
+      handCx: handCx,
+      handCy: handCy,
+      handConfidence: handConfidence,
+      bodyPose: bodyPose,
+      ambientBrightness: ambientBrightness,
+      recognizedPersonName: recognizedPersonName,
+      recognizedPersonConfidence: recognizedPersonConfidence,
+      activeCamera: activeCamera,
+      sourceIsFront: sourceIsFront,
+      interrupted: interrupted
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      detected,
+      cx,
+      cy,
+      width,
+      height,
+      personDetected,
+      personCx,
+      personCy,
+      personWidth,
+      personHeight,
+      dualActive,
+      lidarActive,
+      rearDepthMinMm,
+      rearDepthLeftMm,
+      rearDepthCenterMm,
+      rearDepthRightMm,
+      frontTrueDepthActive,
+      frontDepthMm,
+      smileScore,
+      isLookingAtRobot,
+      handGesture,
+      handCx,
+      handCy,
+      handConfidence,
+      bodyPose,
+      ambientBrightness,
+      recognizedPersonName,
+      recognizedPersonConfidence,
+      activeCamera,
+      sourceIsFront,
+      interrupted,
+    ]
+  }
+  static func == (lhs: VisionEventDto, rhs: VisionEventDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.detected, rhs.detected) && AiBotApiPigeonInternal.deepEquals(lhs.cx, rhs.cx) && AiBotApiPigeonInternal.deepEquals(lhs.cy, rhs.cy) && AiBotApiPigeonInternal.deepEquals(lhs.width, rhs.width) && AiBotApiPigeonInternal.deepEquals(lhs.height, rhs.height) && AiBotApiPigeonInternal.deepEquals(lhs.personDetected, rhs.personDetected) && AiBotApiPigeonInternal.deepEquals(lhs.personCx, rhs.personCx) && AiBotApiPigeonInternal.deepEquals(lhs.personCy, rhs.personCy) && AiBotApiPigeonInternal.deepEquals(lhs.personWidth, rhs.personWidth) && AiBotApiPigeonInternal.deepEquals(lhs.personHeight, rhs.personHeight) && AiBotApiPigeonInternal.deepEquals(lhs.dualActive, rhs.dualActive) && AiBotApiPigeonInternal.deepEquals(lhs.lidarActive, rhs.lidarActive) && AiBotApiPigeonInternal.deepEquals(lhs.rearDepthMinMm, rhs.rearDepthMinMm) && AiBotApiPigeonInternal.deepEquals(lhs.rearDepthLeftMm, rhs.rearDepthLeftMm) && AiBotApiPigeonInternal.deepEquals(lhs.rearDepthCenterMm, rhs.rearDepthCenterMm) && AiBotApiPigeonInternal.deepEquals(lhs.rearDepthRightMm, rhs.rearDepthRightMm) && AiBotApiPigeonInternal.deepEquals(lhs.frontTrueDepthActive, rhs.frontTrueDepthActive) && AiBotApiPigeonInternal.deepEquals(lhs.frontDepthMm, rhs.frontDepthMm) && AiBotApiPigeonInternal.deepEquals(lhs.smileScore, rhs.smileScore) && AiBotApiPigeonInternal.deepEquals(lhs.isLookingAtRobot, rhs.isLookingAtRobot) && AiBotApiPigeonInternal.deepEquals(lhs.handGesture, rhs.handGesture) && AiBotApiPigeonInternal.deepEquals(lhs.handCx, rhs.handCx) && AiBotApiPigeonInternal.deepEquals(lhs.handCy, rhs.handCy) && AiBotApiPigeonInternal.deepEquals(lhs.handConfidence, rhs.handConfidence) && AiBotApiPigeonInternal.deepEquals(lhs.bodyPose, rhs.bodyPose) && AiBotApiPigeonInternal.deepEquals(lhs.ambientBrightness, rhs.ambientBrightness) && AiBotApiPigeonInternal.deepEquals(lhs.recognizedPersonName, rhs.recognizedPersonName) && AiBotApiPigeonInternal.deepEquals(lhs.recognizedPersonConfidence, rhs.recognizedPersonConfidence) && AiBotApiPigeonInternal.deepEquals(lhs.activeCamera, rhs.activeCamera) && AiBotApiPigeonInternal.deepEquals(lhs.sourceIsFront, rhs.sourceIsFront) && AiBotApiPigeonInternal.deepEquals(lhs.interrupted, rhs.interrupted)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("VisionEventDto")
+    AiBotApiPigeonInternal.deepHash(value: detected, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: cx, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: cy, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: width, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: height, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personDetected, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personCx, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personCy, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personWidth, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personHeight, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: dualActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: lidarActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: rearDepthMinMm, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: rearDepthLeftMm, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: rearDepthCenterMm, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: rearDepthRightMm, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: frontTrueDepthActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: frontDepthMm, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: smileScore, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: isLookingAtRobot, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: handGesture, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: handCx, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: handCy, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: handConfidence, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: bodyPose, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: ambientBrightness, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: recognizedPersonName, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: recognizedPersonConfidence, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: activeCamera, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: sourceIsFront, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: interrupted, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "VisionEventDto(detected: \(String(describing: detected)), cx: \(String(describing: cx)), cy: \(String(describing: cy)), width: \(String(describing: width)), height: \(String(describing: height)), personDetected: \(String(describing: personDetected)), personCx: \(String(describing: personCx)), personCy: \(String(describing: personCy)), personWidth: \(String(describing: personWidth)), personHeight: \(String(describing: personHeight)), dualActive: \(String(describing: dualActive)), lidarActive: \(String(describing: lidarActive)), rearDepthMinMm: \(String(describing: rearDepthMinMm)), rearDepthLeftMm: \(String(describing: rearDepthLeftMm)), rearDepthCenterMm: \(String(describing: rearDepthCenterMm)), rearDepthRightMm: \(String(describing: rearDepthRightMm)), frontTrueDepthActive: \(String(describing: frontTrueDepthActive)), frontDepthMm: \(String(describing: frontDepthMm)), smileScore: \(String(describing: smileScore)), isLookingAtRobot: \(String(describing: isLookingAtRobot)), handGesture: \(String(describing: handGesture)), handCx: \(String(describing: handCx)), handCy: \(String(describing: handCy)), handConfidence: \(String(describing: handConfidence)), bodyPose: \(String(describing: bodyPose)), ambientBrightness: \(String(describing: ambientBrightness)), recognizedPersonName: \(String(describing: recognizedPersonName)), recognizedPersonConfidence: \(String(describing: recognizedPersonConfidence)), activeCamera: \(String(describing: activeCamera)), sourceIsFront: \(String(describing: sourceIsFront)), interrupted: \(String(describing: interrupted)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct SpatialStartResponseDto: Hashable, CustomStringConvertible {
+  var started: Bool
+  var lidarMeshActive: Bool
+  var meshClassificationActive: Bool
+  var loadedSavedMap: Bool
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> SpatialStartResponseDto? {
+    let started = pigeonVar_list[0] as! Bool
+    let lidarMeshActive = pigeonVar_list[1] as! Bool
+    let meshClassificationActive = pigeonVar_list[2] as! Bool
+    let loadedSavedMap = pigeonVar_list[3] as! Bool
+
+    return SpatialStartResponseDto(
+      started: started,
+      lidarMeshActive: lidarMeshActive,
+      meshClassificationActive: meshClassificationActive,
+      loadedSavedMap: loadedSavedMap
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      started,
+      lidarMeshActive,
+      meshClassificationActive,
+      loadedSavedMap,
+    ]
+  }
+  static func == (lhs: SpatialStartResponseDto, rhs: SpatialStartResponseDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.started, rhs.started) && AiBotApiPigeonInternal.deepEquals(lhs.lidarMeshActive, rhs.lidarMeshActive) && AiBotApiPigeonInternal.deepEquals(lhs.meshClassificationActive, rhs.meshClassificationActive) && AiBotApiPigeonInternal.deepEquals(lhs.loadedSavedMap, rhs.loadedSavedMap)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("SpatialStartResponseDto")
+    AiBotApiPigeonInternal.deepHash(value: started, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: lidarMeshActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: meshClassificationActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: loadedSavedMap, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "SpatialStartResponseDto(started: \(String(describing: started)), lidarMeshActive: \(String(describing: lidarMeshActive)), meshClassificationActive: \(String(describing: meshClassificationActive)), loadedSavedMap: \(String(describing: loadedSavedMap)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct SaveWorldMapResponseDto: Hashable, CustomStringConvertible {
+  var saved: Bool
+  var reason: String? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> SaveWorldMapResponseDto? {
+    let saved = pigeonVar_list[0] as! Bool
+    let reason: String? = nilOrValue(pigeonVar_list[1])
+
+    return SaveWorldMapResponseDto(
+      saved: saved,
+      reason: reason
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      saved,
+      reason,
+    ]
+  }
+  static func == (lhs: SaveWorldMapResponseDto, rhs: SaveWorldMapResponseDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.saved, rhs.saved) && AiBotApiPigeonInternal.deepEquals(lhs.reason, rhs.reason)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("SaveWorldMapResponseDto")
+    AiBotApiPigeonInternal.deepHash(value: saved, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: reason, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "SaveWorldMapResponseDto(saved: \(String(describing: saved)), reason: \(String(describing: reason)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct SpatialWaypointDto: Hashable, CustomStringConvertible {
+  var id: Int64
+  var x: Double
+  var z: Double
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> SpatialWaypointDto? {
+    let id = pigeonVar_list[0] as! Int64
+    let x = pigeonVar_list[1] as! Double
+    let z = pigeonVar_list[2] as! Double
+
+    return SpatialWaypointDto(
+      id: id,
+      x: x,
+      z: z
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      id,
+      x,
+      z,
+    ]
+  }
+  static func == (lhs: SpatialWaypointDto, rhs: SpatialWaypointDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.id, rhs.id) && AiBotApiPigeonInternal.deepEquals(lhs.x, rhs.x) && AiBotApiPigeonInternal.deepEquals(lhs.z, rhs.z)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("SpatialWaypointDto")
+    AiBotApiPigeonInternal.deepHash(value: id, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: x, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: z, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "SpatialWaypointDto(id: \(String(describing: id)), x: \(String(describing: x)), z: \(String(describing: z)))"
+  }
+}
+
+/// Generated class from Pigeon that represents data sent in messages.
+struct SpatialEventDto: Hashable, CustomStringConvertible {
+  var trackingState: String
+  var lidarMeshActive: Bool
+  var x: Double
+  var y: Double
+  var z: Double
+  var frontYawRad: Double
+  var rearYawRad: Double
+  var floorY: Double
+  var meshAnchorCount: Int64
+  var personDetected: Bool
+  var faceDetected: Bool
+  var targetCx: Double
+  var targetCy: Double
+  var targetWidth: Double
+  var targetHeight: Double
+  var faceWidth: Double? = nil
+  var faceHeight: Double? = nil
+  var personWidth: Double? = nil
+  var personHeight: Double? = nil
+  var meshClassificationActive: Bool
+  var worldMappingStatus: String
+  var relocalizedFromSavedMap: Bool
+  var hasSavedWorldMap: Bool
+  var recognizedPersonName: String
+  var gridBytes: FlutterStandardTypedData? = nil
+  var semanticGridBytes: FlutterStandardTypedData? = nil
+  var gridWidth: Int64? = nil
+  var gridHeight: Int64? = nil
+  var cellSizeM: Double? = nil
+  var originX: Double? = nil
+  var originZ: Double? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> SpatialEventDto? {
+    let trackingState = pigeonVar_list[0] as! String
+    let lidarMeshActive = pigeonVar_list[1] as! Bool
+    let x = pigeonVar_list[2] as! Double
+    let y = pigeonVar_list[3] as! Double
+    let z = pigeonVar_list[4] as! Double
+    let frontYawRad = pigeonVar_list[5] as! Double
+    let rearYawRad = pigeonVar_list[6] as! Double
+    let floorY = pigeonVar_list[7] as! Double
+    let meshAnchorCount = pigeonVar_list[8] as! Int64
+    let personDetected = pigeonVar_list[9] as! Bool
+    let faceDetected = pigeonVar_list[10] as! Bool
+    let targetCx = pigeonVar_list[11] as! Double
+    let targetCy = pigeonVar_list[12] as! Double
+    let targetWidth = pigeonVar_list[13] as! Double
+    let targetHeight = pigeonVar_list[14] as! Double
+    let faceWidth: Double? = nilOrValue(pigeonVar_list[15])
+    let faceHeight: Double? = nilOrValue(pigeonVar_list[16])
+    let personWidth: Double? = nilOrValue(pigeonVar_list[17])
+    let personHeight: Double? = nilOrValue(pigeonVar_list[18])
+    let meshClassificationActive = pigeonVar_list[19] as! Bool
+    let worldMappingStatus = pigeonVar_list[20] as! String
+    let relocalizedFromSavedMap = pigeonVar_list[21] as! Bool
+    let hasSavedWorldMap = pigeonVar_list[22] as! Bool
+    let recognizedPersonName = pigeonVar_list[23] as! String
+    let gridBytes: FlutterStandardTypedData? = nilOrValue(pigeonVar_list[24])
+    let semanticGridBytes: FlutterStandardTypedData? = nilOrValue(pigeonVar_list[25])
+    let gridWidth: Int64? = nilOrValue(pigeonVar_list[26])
+    let gridHeight: Int64? = nilOrValue(pigeonVar_list[27])
+    let cellSizeM: Double? = nilOrValue(pigeonVar_list[28])
+    let originX: Double? = nilOrValue(pigeonVar_list[29])
+    let originZ: Double? = nilOrValue(pigeonVar_list[30])
+
+    return SpatialEventDto(
+      trackingState: trackingState,
+      lidarMeshActive: lidarMeshActive,
+      x: x,
+      y: y,
+      z: z,
+      frontYawRad: frontYawRad,
+      rearYawRad: rearYawRad,
+      floorY: floorY,
+      meshAnchorCount: meshAnchorCount,
+      personDetected: personDetected,
+      faceDetected: faceDetected,
+      targetCx: targetCx,
+      targetCy: targetCy,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight,
+      faceWidth: faceWidth,
+      faceHeight: faceHeight,
+      personWidth: personWidth,
+      personHeight: personHeight,
+      meshClassificationActive: meshClassificationActive,
+      worldMappingStatus: worldMappingStatus,
+      relocalizedFromSavedMap: relocalizedFromSavedMap,
+      hasSavedWorldMap: hasSavedWorldMap,
+      recognizedPersonName: recognizedPersonName,
+      gridBytes: gridBytes,
+      semanticGridBytes: semanticGridBytes,
+      gridWidth: gridWidth,
+      gridHeight: gridHeight,
+      cellSizeM: cellSizeM,
+      originX: originX,
+      originZ: originZ
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      trackingState,
+      lidarMeshActive,
+      x,
+      y,
+      z,
+      frontYawRad,
+      rearYawRad,
+      floorY,
+      meshAnchorCount,
+      personDetected,
+      faceDetected,
+      targetCx,
+      targetCy,
+      targetWidth,
+      targetHeight,
+      faceWidth,
+      faceHeight,
+      personWidth,
+      personHeight,
+      meshClassificationActive,
+      worldMappingStatus,
+      relocalizedFromSavedMap,
+      hasSavedWorldMap,
+      recognizedPersonName,
+      gridBytes,
+      semanticGridBytes,
+      gridWidth,
+      gridHeight,
+      cellSizeM,
+      originX,
+      originZ,
+    ]
+  }
+  static func == (lhs: SpatialEventDto, rhs: SpatialEventDto) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return AiBotApiPigeonInternal.deepEquals(lhs.trackingState, rhs.trackingState) && AiBotApiPigeonInternal.deepEquals(lhs.lidarMeshActive, rhs.lidarMeshActive) && AiBotApiPigeonInternal.deepEquals(lhs.x, rhs.x) && AiBotApiPigeonInternal.deepEquals(lhs.y, rhs.y) && AiBotApiPigeonInternal.deepEquals(lhs.z, rhs.z) && AiBotApiPigeonInternal.deepEquals(lhs.frontYawRad, rhs.frontYawRad) && AiBotApiPigeonInternal.deepEquals(lhs.rearYawRad, rhs.rearYawRad) && AiBotApiPigeonInternal.deepEquals(lhs.floorY, rhs.floorY) && AiBotApiPigeonInternal.deepEquals(lhs.meshAnchorCount, rhs.meshAnchorCount) && AiBotApiPigeonInternal.deepEquals(lhs.personDetected, rhs.personDetected) && AiBotApiPigeonInternal.deepEquals(lhs.faceDetected, rhs.faceDetected) && AiBotApiPigeonInternal.deepEquals(lhs.targetCx, rhs.targetCx) && AiBotApiPigeonInternal.deepEquals(lhs.targetCy, rhs.targetCy) && AiBotApiPigeonInternal.deepEquals(lhs.targetWidth, rhs.targetWidth) && AiBotApiPigeonInternal.deepEquals(lhs.targetHeight, rhs.targetHeight) && AiBotApiPigeonInternal.deepEquals(lhs.faceWidth, rhs.faceWidth) && AiBotApiPigeonInternal.deepEquals(lhs.faceHeight, rhs.faceHeight) && AiBotApiPigeonInternal.deepEquals(lhs.personWidth, rhs.personWidth) && AiBotApiPigeonInternal.deepEquals(lhs.personHeight, rhs.personHeight) && AiBotApiPigeonInternal.deepEquals(lhs.meshClassificationActive, rhs.meshClassificationActive) && AiBotApiPigeonInternal.deepEquals(lhs.worldMappingStatus, rhs.worldMappingStatus) && AiBotApiPigeonInternal.deepEquals(lhs.relocalizedFromSavedMap, rhs.relocalizedFromSavedMap) && AiBotApiPigeonInternal.deepEquals(lhs.hasSavedWorldMap, rhs.hasSavedWorldMap) && AiBotApiPigeonInternal.deepEquals(lhs.recognizedPersonName, rhs.recognizedPersonName) && AiBotApiPigeonInternal.deepEquals(lhs.gridBytes, rhs.gridBytes) && AiBotApiPigeonInternal.deepEquals(lhs.semanticGridBytes, rhs.semanticGridBytes) && AiBotApiPigeonInternal.deepEquals(lhs.gridWidth, rhs.gridWidth) && AiBotApiPigeonInternal.deepEquals(lhs.gridHeight, rhs.gridHeight) && AiBotApiPigeonInternal.deepEquals(lhs.cellSizeM, rhs.cellSizeM) && AiBotApiPigeonInternal.deepEquals(lhs.originX, rhs.originX) && AiBotApiPigeonInternal.deepEquals(lhs.originZ, rhs.originZ)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("SpatialEventDto")
+    AiBotApiPigeonInternal.deepHash(value: trackingState, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: lidarMeshActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: x, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: y, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: z, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: frontYawRad, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: rearYawRad, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: floorY, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: meshAnchorCount, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personDetected, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: faceDetected, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: targetCx, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: targetCy, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: targetWidth, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: targetHeight, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: faceWidth, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: faceHeight, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personWidth, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: personHeight, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: meshClassificationActive, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: worldMappingStatus, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: relocalizedFromSavedMap, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: hasSavedWorldMap, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: recognizedPersonName, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: gridBytes, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: semanticGridBytes, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: gridWidth, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: gridHeight, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: cellSizeM, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: originX, hasher: &hasher)
+    AiBotApiPigeonInternal.deepHash(value: originZ, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "SpatialEventDto(trackingState: \(String(describing: trackingState)), lidarMeshActive: \(String(describing: lidarMeshActive)), x: \(String(describing: x)), y: \(String(describing: y)), z: \(String(describing: z)), frontYawRad: \(String(describing: frontYawRad)), rearYawRad: \(String(describing: rearYawRad)), floorY: \(String(describing: floorY)), meshAnchorCount: \(String(describing: meshAnchorCount)), personDetected: \(String(describing: personDetected)), faceDetected: \(String(describing: faceDetected)), targetCx: \(String(describing: targetCx)), targetCy: \(String(describing: targetCy)), targetWidth: \(String(describing: targetWidth)), targetHeight: \(String(describing: targetHeight)), faceWidth: \(String(describing: faceWidth)), faceHeight: \(String(describing: faceHeight)), personWidth: \(String(describing: personWidth)), personHeight: \(String(describing: personHeight)), meshClassificationActive: \(String(describing: meshClassificationActive)), worldMappingStatus: \(String(describing: worldMappingStatus)), relocalizedFromSavedMap: \(String(describing: relocalizedFromSavedMap)), hasSavedWorldMap: \(String(describing: hasSavedWorldMap)), recognizedPersonName: \(String(describing: recognizedPersonName)), gridBytes: \(String(describing: gridBytes)), semanticGridBytes: \(String(describing: semanticGridBytes)), gridWidth: \(String(describing: gridWidth)), gridHeight: \(String(describing: gridHeight)), cellSizeM: \(String(describing: cellSizeM)), originX: \(String(describing: originX)), originZ: \(String(describing: originZ)))"
+  }
+}
+
 private class AiBotApiPigeonCodecReader: FlutterStandardReader {
   override func readValue(ofType type: UInt8) -> Any? {
     switch type {
@@ -767,6 +1945,32 @@ private class AiBotApiPigeonCodecReader: FlutterStandardReader {
       return ScheduledTimerDto.fromList(self.readValue() as! [Any?])
     case 138:
       return MusicResponseDto.fromList(self.readValue() as! [Any?])
+    case 139:
+      return DeviceEnvironmentDto.fromList(self.readValue() as! [Any?])
+    case 140:
+      return WakeWordEventDto.fromList(self.readValue() as! [Any?])
+    case 141:
+      return AmbientSoundEventDto.fromList(self.readValue() as! [Any?])
+    case 142:
+      return CustomToneNoteDto.fromList(self.readValue() as! [Any?])
+    case 143:
+      return DualCameraStartResponseDto.fromList(self.readValue() as! [Any?])
+    case 144:
+      return TelephotoCaptureResponseDto.fromList(self.readValue() as! [Any?])
+    case 145:
+      return OcrResultDto.fromList(self.readValue() as! [Any?])
+    case 146:
+      return FaceEnrollResponseDto.fromList(self.readValue() as! [Any?])
+    case 147:
+      return VisionEventDto.fromList(self.readValue() as! [Any?])
+    case 148:
+      return SpatialStartResponseDto.fromList(self.readValue() as! [Any?])
+    case 149:
+      return SaveWorldMapResponseDto.fromList(self.readValue() as! [Any?])
+    case 150:
+      return SpatialWaypointDto.fromList(self.readValue() as! [Any?])
+    case 151:
+      return SpatialEventDto.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
     }
@@ -804,6 +2008,45 @@ private class AiBotApiPigeonCodecWriter: FlutterStandardWriter {
       super.writeValue(value.toList())
     } else if let value = value as? MusicResponseDto {
       super.writeByte(138)
+      super.writeValue(value.toList())
+    } else if let value = value as? DeviceEnvironmentDto {
+      super.writeByte(139)
+      super.writeValue(value.toList())
+    } else if let value = value as? WakeWordEventDto {
+      super.writeByte(140)
+      super.writeValue(value.toList())
+    } else if let value = value as? AmbientSoundEventDto {
+      super.writeByte(141)
+      super.writeValue(value.toList())
+    } else if let value = value as? CustomToneNoteDto {
+      super.writeByte(142)
+      super.writeValue(value.toList())
+    } else if let value = value as? DualCameraStartResponseDto {
+      super.writeByte(143)
+      super.writeValue(value.toList())
+    } else if let value = value as? TelephotoCaptureResponseDto {
+      super.writeByte(144)
+      super.writeValue(value.toList())
+    } else if let value = value as? OcrResultDto {
+      super.writeByte(145)
+      super.writeValue(value.toList())
+    } else if let value = value as? FaceEnrollResponseDto {
+      super.writeByte(146)
+      super.writeValue(value.toList())
+    } else if let value = value as? VisionEventDto {
+      super.writeByte(147)
+      super.writeValue(value.toList())
+    } else if let value = value as? SpatialStartResponseDto {
+      super.writeByte(148)
+      super.writeValue(value.toList())
+    } else if let value = value as? SaveWorldMapResponseDto {
+      super.writeByte(149)
+      super.writeValue(value.toList())
+    } else if let value = value as? SpatialWaypointDto {
+      super.writeByte(150)
+      super.writeValue(value.toList())
+    } else if let value = value as? SpatialEventDto {
+      super.writeByte(151)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -1041,5 +2284,891 @@ class MusicHostApiSetup {
     } else {
       controlChannel.setMessageHandler(nil)
     }
+  }
+}
+/// Generated protocol from Pigeon that represents a handler of messages from Flutter.
+protocol HapticsHostApi {
+  func isSupported() async throws -> Bool
+  func playPattern(pattern: String) async throws -> Bool
+  func stop() async throws
+}
+
+/// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
+class HapticsHostApiSetup {
+  static var codec: FlutterStandardMessageCodec { AiBotApiPigeonCodec.shared }
+  /// Sets up an instance of `HapticsHostApi` to handle messages through the `binaryMessenger`.
+  static func setUp(binaryMessenger: FlutterBinaryMessenger, api: HapticsHostApi?, messageChannelSuffix: String = "") {
+    let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    let isSupportedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.HapticsHostApi.isSupported\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isSupportedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isSupported()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isSupportedChannel.setMessageHandler(nil)
+    }
+    let playPatternChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.HapticsHostApi.playPattern\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      playPatternChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let patternArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.playPattern(pattern: patternArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      playPatternChannel.setMessageHandler(nil)
+    }
+    let stopChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.HapticsHostApi.stop\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.stop()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopChannel.setMessageHandler(nil)
+    }
+  }
+}
+/// Generated protocol from Pigeon that represents a handler of messages from Flutter.
+protocol ThermalHostApi {
+  func getThermalState() async throws -> String
+  func getDeviceEnvironment() async throws -> DeviceEnvironmentDto
+  func thermalEvents() -> AsyncThrowingStream<String, Error>
+  func deviceEnvEvents() -> AsyncThrowingStream<DeviceEnvironmentDto, Error>
+}
+
+/// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
+class ThermalHostApiSetup {
+  private static let streamRegistry = AiBotApiPigeonStreamRegistry()
+  static var codec: FlutterStandardMessageCodec { AiBotApiPigeonCodec.shared }
+  /// Sets up an instance of `ThermalHostApi` to handle messages through the `binaryMessenger`.
+  static func setUp(binaryMessenger: FlutterBinaryMessenger, api: ThermalHostApi?, messageChannelSuffix: String = "") {
+    let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    let getThermalStateChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ThermalHostApi.getThermalState\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      getThermalStateChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.getThermalState()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      getThermalStateChannel.setMessageHandler(nil)
+    }
+    let getDeviceEnvironmentChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ThermalHostApi.getDeviceEnvironment\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      getDeviceEnvironmentChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.getDeviceEnvironment()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      getDeviceEnvironmentChannel.setMessageHandler(nil)
+    }
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.ThermalHostApi.thermalEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.thermalEvents()
+        }
+      }
+    )
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.ThermalHostApi.deviceEnvEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.deviceEnvEvents()
+        }
+      }
+    )
+  }
+}
+/// Generated protocol from Pigeon that represents a handler of messages from Flutter.
+protocol WakeWordHostApi {
+  func isSupported() async throws -> Bool
+  func startListening(keywords: [String], locale: String) async throws -> Bool
+  func stopListening(deactivateSession: Bool) async throws
+  func setAmbientSoundEnabled(enabled: Bool) async throws
+  func wakeWordEvents() -> AsyncThrowingStream<WakeWordEventDto, Error>
+  func ambientSoundEvents() -> AsyncThrowingStream<AmbientSoundEventDto, Error>
+}
+
+/// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
+class WakeWordHostApiSetup {
+  private static let streamRegistry = AiBotApiPigeonStreamRegistry()
+  static var codec: FlutterStandardMessageCodec { AiBotApiPigeonCodec.shared }
+  /// Sets up an instance of `WakeWordHostApi` to handle messages through the `binaryMessenger`.
+  static func setUp(binaryMessenger: FlutterBinaryMessenger, api: WakeWordHostApi?, messageChannelSuffix: String = "") {
+    let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    let isSupportedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.isSupported\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isSupportedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isSupported()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isSupportedChannel.setMessageHandler(nil)
+    }
+    let startListeningChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.startListening\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startListeningChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let keywordsArg = args[0] as! [String]
+        let localeArg = args[1] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.startListening(keywords: keywordsArg, locale: localeArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startListeningChannel.setMessageHandler(nil)
+    }
+    let stopListeningChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.stopListening\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopListeningChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let deactivateSessionArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.stopListening(deactivateSession: deactivateSessionArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopListeningChannel.setMessageHandler(nil)
+    }
+    let setAmbientSoundEnabledChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.setAmbientSoundEnabled\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setAmbientSoundEnabledChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let enabledArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.setAmbientSoundEnabled(enabled: enabledArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setAmbientSoundEnabledChannel.setMessageHandler(nil)
+    }
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.wakeWordEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.wakeWordEvents()
+        }
+      }
+    )
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.WakeWordHostApi.ambientSoundEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.ambientSoundEvents()
+        }
+      }
+    )
+  }
+}
+/// Generated protocol from Pigeon that represents a handler of messages from Flutter.
+protocol LiveAudioHostApi {
+  func startCapture() async throws -> Bool
+  func stopCapture() async throws
+  func playPcm24k(pcmBytes: FlutterStandardTypedData) async throws
+  func clearPlayback() async throws
+  func playSoundEffect(effect: String, persona: String) async throws
+  func playCustomMelody(notes: [CustomToneNoteDto], persona: String) async throws
+  func audioInputEvents() -> AsyncThrowingStream<FlutterStandardTypedData, Error>
+  func audioOutputLevelEvents() -> AsyncThrowingStream<Double, Error>
+}
+
+/// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
+class LiveAudioHostApiSetup {
+  private static let streamRegistry = AiBotApiPigeonStreamRegistry()
+  static var codec: FlutterStandardMessageCodec { AiBotApiPigeonCodec.shared }
+  /// Sets up an instance of `LiveAudioHostApi` to handle messages through the `binaryMessenger`.
+  static func setUp(binaryMessenger: FlutterBinaryMessenger, api: LiveAudioHostApi?, messageChannelSuffix: String = "") {
+    let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    let startCaptureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.startCapture\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startCaptureChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.startCapture()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startCaptureChannel.setMessageHandler(nil)
+    }
+    let stopCaptureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.stopCapture\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopCaptureChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.stopCapture()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopCaptureChannel.setMessageHandler(nil)
+    }
+    let playPcm24kChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.playPcm24k\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      playPcm24kChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let pcmBytesArg = args[0] as! FlutterStandardTypedData
+        Task { @MainActor in
+          do {
+            try await api.playPcm24k(pcmBytes: pcmBytesArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      playPcm24kChannel.setMessageHandler(nil)
+    }
+    let clearPlaybackChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.clearPlayback\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      clearPlaybackChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.clearPlayback()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      clearPlaybackChannel.setMessageHandler(nil)
+    }
+    let playSoundEffectChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.playSoundEffect\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      playSoundEffectChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let effectArg = args[0] as! String
+        let personaArg = args[1] as! String
+        Task { @MainActor in
+          do {
+            try await api.playSoundEffect(effect: effectArg, persona: personaArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      playSoundEffectChannel.setMessageHandler(nil)
+    }
+    let playCustomMelodyChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.playCustomMelody\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      playCustomMelodyChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let notesArg = args[0] as! [CustomToneNoteDto]
+        let personaArg = args[1] as! String
+        Task { @MainActor in
+          do {
+            try await api.playCustomMelody(notes: notesArg, persona: personaArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      playCustomMelodyChannel.setMessageHandler(nil)
+    }
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.audioInputEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.audioInputEvents()
+        }
+      }
+    )
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.LiveAudioHostApi.audioOutputLevelEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.audioOutputLevelEvents()
+        }
+      }
+    )
+  }
+}
+/// Generated protocol from Pigeon that represents a handler of messages from Flutter.
+protocol DualCameraHostApi {
+  func isMultiCamSupported() async throws -> Bool
+  func isLiDARSupported() async throws -> Bool
+  func isTelephotoSupported() async throws -> Bool
+  func start(dualCamera: Bool, preferredCamera: String) async throws -> DualCameraStartResponseDto
+  func stop() async throws
+  func switchCamera(camera: String) async throws
+  func setVisionThrottle(minIntervalSec: Double) async throws
+  func setDepthHeatmapEnabled(enabled: Bool) async throws
+  func captureDepthHeatmapJpeg() async throws -> FlutterStandardTypedData?
+  func captureTelephotoJpeg(maxWidth: Int64, quality: Double) async throws -> TelephotoCaptureResponseDto?
+  func captureJpeg(mode: String, maxWidth: Int64, quality: Double) async throws -> FlutterStandardTypedData?
+  func recognizeText(source: String) async throws -> OcrResultDto
+  func enrollFace(name: String) async throws -> FaceEnrollResponseDto
+  func listEnrolledFaces() async throws -> [String]
+  func deleteEnrolledFace(name: String) async throws -> [String]
+  func clearEnrolledFaces() async throws
+  func visionEvents() -> AsyncThrowingStream<VisionEventDto, Error>
+}
+
+/// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
+class DualCameraHostApiSetup {
+  private static let streamRegistry = AiBotApiPigeonStreamRegistry()
+  static var codec: FlutterStandardMessageCodec { AiBotApiPigeonCodec.shared }
+  /// Sets up an instance of `DualCameraHostApi` to handle messages through the `binaryMessenger`.
+  static func setUp(binaryMessenger: FlutterBinaryMessenger, api: DualCameraHostApi?, messageChannelSuffix: String = "") {
+    let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    let isMultiCamSupportedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.isMultiCamSupported\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isMultiCamSupportedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isMultiCamSupported()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isMultiCamSupportedChannel.setMessageHandler(nil)
+    }
+    let isLiDARSupportedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.isLiDARSupported\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isLiDARSupportedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isLiDARSupported()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isLiDARSupportedChannel.setMessageHandler(nil)
+    }
+    let isTelephotoSupportedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.isTelephotoSupported\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isTelephotoSupportedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isTelephotoSupported()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isTelephotoSupportedChannel.setMessageHandler(nil)
+    }
+    let startChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.start\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let dualCameraArg = args[0] as! Bool
+        let preferredCameraArg = args[1] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.start(dualCamera: dualCameraArg, preferredCamera: preferredCameraArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startChannel.setMessageHandler(nil)
+    }
+    let stopChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.stop\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.stop()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopChannel.setMessageHandler(nil)
+    }
+    let switchCameraChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.switchCamera\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      switchCameraChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let cameraArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            try await api.switchCamera(camera: cameraArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      switchCameraChannel.setMessageHandler(nil)
+    }
+    let setVisionThrottleChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.setVisionThrottle\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setVisionThrottleChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let minIntervalSecArg = args[0] as! Double
+        Task { @MainActor in
+          do {
+            try await api.setVisionThrottle(minIntervalSec: minIntervalSecArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setVisionThrottleChannel.setMessageHandler(nil)
+    }
+    let setDepthHeatmapEnabledChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.setDepthHeatmapEnabled\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setDepthHeatmapEnabledChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let enabledArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.setDepthHeatmapEnabled(enabled: enabledArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setDepthHeatmapEnabledChannel.setMessageHandler(nil)
+    }
+    let captureDepthHeatmapJpegChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.captureDepthHeatmapJpeg\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      captureDepthHeatmapJpegChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.captureDepthHeatmapJpeg()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      captureDepthHeatmapJpegChannel.setMessageHandler(nil)
+    }
+    let captureTelephotoJpegChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.captureTelephotoJpeg\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      captureTelephotoJpegChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let maxWidthArg = args[0] as! Int64
+        let qualityArg = args[1] as! Double
+        Task { @MainActor in
+          do {
+            let result = try await api.captureTelephotoJpeg(maxWidth: maxWidthArg, quality: qualityArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      captureTelephotoJpegChannel.setMessageHandler(nil)
+    }
+    let captureJpegChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.captureJpeg\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      captureJpegChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let modeArg = args[0] as! String
+        let maxWidthArg = args[1] as! Int64
+        let qualityArg = args[2] as! Double
+        Task { @MainActor in
+          do {
+            let result = try await api.captureJpeg(mode: modeArg, maxWidth: maxWidthArg, quality: qualityArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      captureJpegChannel.setMessageHandler(nil)
+    }
+    let recognizeTextChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.recognizeText\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      recognizeTextChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let sourceArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.recognizeText(source: sourceArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      recognizeTextChannel.setMessageHandler(nil)
+    }
+    let enrollFaceChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.enrollFace\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      enrollFaceChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let nameArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.enrollFace(name: nameArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      enrollFaceChannel.setMessageHandler(nil)
+    }
+    let listEnrolledFacesChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.listEnrolledFaces\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      listEnrolledFacesChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.listEnrolledFaces()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      listEnrolledFacesChannel.setMessageHandler(nil)
+    }
+    let deleteEnrolledFaceChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.deleteEnrolledFace\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      deleteEnrolledFaceChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let nameArg = args[0] as! String
+        Task { @MainActor in
+          do {
+            let result = try await api.deleteEnrolledFace(name: nameArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      deleteEnrolledFaceChannel.setMessageHandler(nil)
+    }
+    let clearEnrolledFacesChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.clearEnrolledFaces\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      clearEnrolledFacesChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.clearEnrolledFaces()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      clearEnrolledFacesChannel.setMessageHandler(nil)
+    }
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.DualCameraHostApi.visionEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.visionEvents()
+        }
+      }
+    )
+  }
+}
+/// Generated protocol from Pigeon that represents a handler of messages from Flutter.
+protocol ArkitSpatialHostApi {
+  func isSupported() async throws -> Bool
+  func isLiDARMeshSupported() async throws -> Bool
+  func start(loadSavedMap: Bool) async throws -> SpatialStartResponseDto
+  func stop() async throws
+  func resetMap() async throws
+  func setThrottle(eventIntervalSec: Double, gridIntervalSec: Double) async throws
+  func setPersonDetectionEnabled(enabled: Bool) async throws
+  func saveWorldMap() async throws -> SaveWorldMapResponseDto
+  func hasSavedWorldMap() async throws -> Bool
+  func clearSavedWorldMap() async throws
+  func captureAnnotatedJpeg(waypoints: [SpatialWaypointDto], quality: Double) async throws -> FlutterStandardTypedData?
+  func spatialEvents() -> AsyncThrowingStream<SpatialEventDto, Error>
+}
+
+/// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
+class ArkitSpatialHostApiSetup {
+  private static let streamRegistry = AiBotApiPigeonStreamRegistry()
+  static var codec: FlutterStandardMessageCodec { AiBotApiPigeonCodec.shared }
+  /// Sets up an instance of `ArkitSpatialHostApi` to handle messages through the `binaryMessenger`.
+  static func setUp(binaryMessenger: FlutterBinaryMessenger, api: ArkitSpatialHostApi?, messageChannelSuffix: String = "") {
+    let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
+    let isSupportedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.isSupported\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isSupportedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isSupported()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isSupportedChannel.setMessageHandler(nil)
+    }
+    let isLiDARMeshSupportedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.isLiDARMeshSupported\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      isLiDARMeshSupportedChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.isLiDARMeshSupported()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      isLiDARMeshSupportedChannel.setMessageHandler(nil)
+    }
+    let startChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.start\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let loadSavedMapArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            let result = try await api.start(loadSavedMap: loadSavedMapArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startChannel.setMessageHandler(nil)
+    }
+    let stopChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.stop\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      stopChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.stop()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      stopChannel.setMessageHandler(nil)
+    }
+    let resetMapChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.resetMap\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      resetMapChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.resetMap()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      resetMapChannel.setMessageHandler(nil)
+    }
+    let setThrottleChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.setThrottle\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setThrottleChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let eventIntervalSecArg = args[0] as! Double
+        let gridIntervalSecArg = args[1] as! Double
+        Task { @MainActor in
+          do {
+            try await api.setThrottle(eventIntervalSec: eventIntervalSecArg, gridIntervalSec: gridIntervalSecArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setThrottleChannel.setMessageHandler(nil)
+    }
+    let setPersonDetectionEnabledChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.setPersonDetectionEnabled\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      setPersonDetectionEnabledChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let enabledArg = args[0] as! Bool
+        Task { @MainActor in
+          do {
+            try await api.setPersonDetectionEnabled(enabled: enabledArg)
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      setPersonDetectionEnabledChannel.setMessageHandler(nil)
+    }
+    let saveWorldMapChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.saveWorldMap\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      saveWorldMapChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.saveWorldMap()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      saveWorldMapChannel.setMessageHandler(nil)
+    }
+    let hasSavedWorldMapChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.hasSavedWorldMap\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      hasSavedWorldMapChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.hasSavedWorldMap()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      hasSavedWorldMapChannel.setMessageHandler(nil)
+    }
+    let clearSavedWorldMapChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.clearSavedWorldMap\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      clearSavedWorldMapChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            try await api.clearSavedWorldMap()
+            reply(wrapResult(nil))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      clearSavedWorldMapChannel.setMessageHandler(nil)
+    }
+    let captureAnnotatedJpegChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.captureAnnotatedJpeg\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      captureAnnotatedJpegChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let waypointsArg = args[0] as! [SpatialWaypointDto]
+        let qualityArg = args[1] as! Double
+        Task { @MainActor in
+          do {
+            let result = try await api.captureAnnotatedJpeg(waypoints: waypointsArg, quality: qualityArg)
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      captureAnnotatedJpegChannel.setMessageHandler(nil)
+    }
+    streamRegistry.setUpStreamChannel(
+      binaryMessenger: binaryMessenger,
+      channelName: "dev.flutter.pigeon.ai_bot_app.ArkitSpatialHostApi.spatialEvents\(channelSuffix)",
+      codec: codec,
+      onListen: api.map { api in
+        { (_: [Any?]) in
+          return api.spatialEvents()
+        }
+      }
+    )
   }
 }

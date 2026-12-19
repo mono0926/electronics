@@ -14,10 +14,45 @@ import 'package:ai_bot_app/data/wake_word_service.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FakeWakeWordHostApi() extends WakeWordHostApi {
+  final _wakeCtrl = StreamController<WakeWordEventDto>.broadcast();
+  final _ambientCtrl = StreamController<AmbientSoundEventDto>.broadcast();
+  int stopCount = 0;
+
+  void emitEvent(WakeWordEventDto ev) => _wakeCtrl.add(ev);
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<bool> startListening(List<String> keywords, String locale) async =>
+      true;
+
+  @override
+  Future<void> stopListening(bool deactivateSession) async {
+    stopCount++;
+  }
+
+  @override
+  Future<void> setAmbientSoundEnabled(bool enabled) async {}
+
+  @override
+  Stream<WakeWordEventDto> wakeWordEvents() => _wakeCtrl.stream;
+
+  @override
+  Stream<AmbientSoundEventDto> ambientSoundEvents() => _ambientCtrl.stream;
+
+  Future<void> dispose() async {
+    await _wakeCtrl.close();
+    await _ambientCtrl.close();
+  }
+}
 
 void main() {
   setUp(() {
@@ -75,45 +110,11 @@ void main() {
     test(
       'handles MethodChannel, EventChannel, and MissingPluginException',
       () async {
-        final binding = TestWidgetsFlutterBinding.ensureInitialized();
-        const methodCh = MethodChannel('ai_bot/wake_word');
-        const eventChName = 'ai_bot/wake_word_events';
-        const codec = StandardMethodCodec();
-        final calls = <MethodCall>[];
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fakeApi = _FakeWakeWordHostApi();
+        addTearDown(fakeApi.dispose);
 
-        binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, (
-          call,
-        ) async {
-          calls.add(call);
-          if (call.method == 'isSupported') {
-            return true;
-          }
-          if (call.method == 'startListening') {
-            return true;
-          }
-          return null;
-        });
-        binding.defaultBinaryMessenger.setMockMessageHandler(eventChName, (
-          msg,
-        ) async {
-          final call = codec.decodeMethodCall(msg);
-          if (call.method == 'listen' || call.method == 'cancel') {
-            return codec.encodeSuccessEnvelope(null);
-          }
-          return null;
-        });
-        addTearDown(() {
-          binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            methodCh,
-            null,
-          );
-          binding.defaultBinaryMessenger.setMockMessageHandler(
-            eventChName,
-            null,
-          );
-        });
-
-        final svc = WakeWordService();
+        final svc = WakeWordService(api: fakeApi);
         expect(await svc.isSupported(), isTrue);
         expect(
           await svc.startListening(keywords: CharacterProfile.cat.wakeWords),
@@ -124,14 +125,13 @@ void main() {
         final hits = <WakeWordHit>[];
         final sub = svc.events.listen(hits.add);
         await Future<void>.delayed(Duration.zero);
-        await binding.defaultBinaryMessenger.handlePlatformMessage(
-          eventChName,
-          codec.encodeSuccessEnvelope({
-            'keyword': 'みみちゃん',
-            'transcript': 'みみちゃん、おどって',
-            'trailingText': 'おどって',
-          }),
-          (_) {},
+        fakeApi.emitEvent(
+          WakeWordEventDto(
+            type: 'hit',
+            keyword: 'みみちゃん',
+            transcript: 'みみちゃん、おどって',
+            trailingText: 'おどって',
+          ),
         );
         await Future<void>.delayed(Duration.zero);
         expect(hits.single.keyword, 'みみちゃん');
@@ -139,14 +139,14 @@ void main() {
 
         await svc.stopListening();
         expect(svc.isListening, isFalse);
-        expect(calls.last.method, 'stopListening');
+        expect(fakeApi.stopCount, 1);
         await sub.cancel();
 
-        // MissingPluginException 時も安全にフォールバックする
-        binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, null);
-        expect(await svc.isSupported(), isFalse);
-        expect(await svc.startListening(keywords: ['みみちゃん']), isFalse);
-        await svc.stopListening();
+        // 未登録チャンネル時も安全にフォールバックする
+        final fallbackSvc = WakeWordService();
+        expect(await fallbackSvc.isSupported(), isFalse);
+        expect(await fallbackSvc.startListening(keywords: ['みみちゃん']), isFalse);
+        await fallbackSvc.stopListening();
       },
     );
   });

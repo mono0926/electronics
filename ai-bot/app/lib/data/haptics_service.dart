@@ -1,15 +1,17 @@
 import 'package:ai_bot_app/domain/haptic_pattern.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 
 export 'package:ai_bot_app/domain/haptic_pattern.dart';
 
-/// iOS ネイティブ (`CoreHapticsPlugin.swift`) を通じて Taptic Engine 連続触覚を鳴らすサービス。
-class HapticsService() {
-  static const _channel = MethodChannel('ai_bot/haptics');
+/// iOS ネイティブ (`CoreHapticsPlugin.swift` / Pigeon `HapticsHostApi`) を通じて
+/// Taptic Engine 連続触覚を鳴らすサービス。
+class HapticsService({HapticsHostApi? api}) {
+  final HapticsHostApi _api = api ?? HapticsHostApi();
 
   Future<bool> isSupported() async {
     try {
-      return (await _channel.invokeMethod<bool>('isSupported')) ?? false;
+      return await _api.isSupported();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -19,11 +21,7 @@ class HapticsService() {
 
   Future<void> play(PetHapticPattern pattern) async {
     try {
-      final played =
-          await _channel.invokeMethod<bool>('playPattern', {
-            'pattern': pattern.wireName,
-          }) ??
-          false;
+      final played = await _api.playPattern(pattern.wireName);
       if (played) {
         return;
       }
@@ -57,7 +55,7 @@ class HapticsService() {
 
   Future<void> stop() async {
     try {
-      await _channel.invokeMethod<void>('stop');
+      await _api.stop();
     } on MissingPluginException {
       // noop
     } on PlatformException {

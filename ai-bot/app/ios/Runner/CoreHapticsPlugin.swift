@@ -2,7 +2,7 @@ import CoreHaptics
 import Flutter
 import UIKit
 
-final class CoreHapticsPlugin: NSObject, FlutterPlugin {
+final class CoreHapticsPlugin: NSObject, FlutterPlugin, HapticsHostApi {
   private let hapticQueue = DispatchQueue(label: "ai_bot.haptics.queue")
   private var engine: CHHapticEngine?
   private var activePlayer: CHHapticPatternPlayer?
@@ -26,11 +26,7 @@ final class CoreHapticsPlugin: NSObject, FlutterPlugin {
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = CoreHapticsPlugin()
-    let channel = FlutterMethodChannel(
-      name: "ai_bot/haptics",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: channel)
+    HapticsHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
   deinit {
@@ -40,23 +36,26 @@ final class CoreHapticsPlugin: NSObject, FlutterPlugin {
     engine?.stop(completionHandler: nil)
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    let supported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
-    switch call.method {
-    case "isSupported":
-      result(supported)
-    case "playPattern":
-      guard supported else {
-        result(false)
-        return
+  func isSupported() async throws -> Bool {
+    CHHapticEngine.capabilitiesForHardware().supportsHaptics
+  }
+
+  func playPattern(pattern: String) async throws -> Bool {
+    guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+      return false
+    }
+    return await withCheckedContinuation { continuation in
+      play(patternName: pattern) { value in
+        continuation.resume(returning: (value as? Bool) ?? false)
       }
-      let args = call.arguments as? [String: Any]
-      let name = args?["pattern"] as? String ?? "gentle_pulse"
-      play(patternName: name, result: result)
-    case "stop":
-      stop(result: result)
-    default:
-      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  func stop() async throws {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      stop { _ in
+        continuation.resume()
+      }
     }
   }
 

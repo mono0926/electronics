@@ -14,6 +14,7 @@ import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/path_planner.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:ai_bot_app/ui/screens/robot_home_screen.dart';
 import 'package:ai_bot_app/ui/widgets/spatial_map_overlay.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +22,47 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _FakeArkitSpatialHostApi() extends ArkitSpatialHostApi {
+  final _ctrl = StreamController<SpatialEventDto>.broadcast();
+  List<SpatialWaypointDto>? capturedWaypoints;
+  double? capturedQuality;
+
+  void emit(SpatialEventDto dto) => _ctrl.add(dto);
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<bool> isLiDARMeshSupported() async => true;
+
+  @override
+  Future<SpatialStartResponseDto> start(bool loadSavedMap) async =>
+      SpatialStartResponseDto(
+        started: true,
+        lidarMeshActive: true,
+        meshClassificationActive: false,
+        loadedSavedMap: false,
+      );
+
+  @override
+  Future<Uint8List?> captureAnnotatedJpeg(
+    List<SpatialWaypointDto> waypoints,
+    double quality,
+  ) async {
+    capturedWaypoints = waypoints;
+    capturedQuality = quality;
+    return Uint8List.fromList([1, 2, 3]);
+  }
+
+  @override
+  Stream<SpatialEventDto> spatialEvents() => _ctrl.stream;
+
+  Future<void> dispose() => _ctrl.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   setUp(() {
@@ -545,49 +587,11 @@ void main() {
     test(
       'ArkitSpatialService parses EventChannel gridBytes & caches grid',
       () async {
-        final binding = TestWidgetsFlutterBinding.ensureInitialized();
-        const methodCh = MethodChannel('ai_bot/spatial');
-        const eventChName = 'ai_bot/spatial_events';
-        const codec = StandardMethodCodec();
-        Map<Object?, Object?>? capturedJpegArgs;
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fakeApi = _FakeArkitSpatialHostApi();
+        addTearDown(fakeApi.dispose);
 
-        binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, (
-          call,
-        ) async {
-          switch (call.method) {
-            case 'isSupported':
-            case 'isLiDARMeshSupported':
-              return true;
-            case 'start':
-              return {'started': true, 'lidarMeshActive': true};
-            case 'captureAnnotatedJpeg':
-              capturedJpegArgs = call.arguments as Map<Object?, Object?>?;
-              return Uint8List.fromList([1, 2, 3]);
-            default:
-              return null;
-          }
-        });
-        binding.defaultBinaryMessenger.setMockMessageHandler(eventChName, (
-          message,
-        ) async {
-          final call = codec.decodeMethodCall(message);
-          if (call.method == 'listen' || call.method == 'cancel') {
-            return codec.encodeSuccessEnvelope(null);
-          }
-          return null;
-        });
-        addTearDown(() {
-          binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            methodCh,
-            null,
-          );
-          binding.defaultBinaryMessenger.setMockMessageHandler(
-            eventChName,
-            null,
-          );
-        });
-
-        final svc = ArkitSpatialService();
+        final svc = ArkitSpatialService(api: fakeApi);
         expect(await svc.isSupported(), isTrue);
         expect(await svc.isLiDARMeshSupported(), isTrue);
         final startRes = await svc.start();
@@ -607,52 +611,70 @@ void main() {
           quality: 0.8,
         );
         expect(jpeg, Uint8List.fromList([1, 2, 3]));
-        expect(capturedJpegArgs?['quality'], 0.8);
-        final sentWps = capturedJpegArgs!['waypoints']! as List<Object?>;
-        expect((sentWps.first! as Map<Object?, Object?>)['id'], 2);
+        expect(fakeApi.capturedQuality, 0.8);
+        expect(fakeApi.capturedWaypoints?.first.id, 2);
 
         final received = <ArkitSpatialUpdate>[];
         final sub = svc.spatialStream.listen(received.add);
         await Future<void>.delayed(Duration.zero);
 
         final gridBytes = Uint8List(4)..[3] = OccupancyGrid.cellOccupied;
-        await binding.defaultBinaryMessenger.handlePlatformMessage(
-          eventChName,
-          codec.encodeSuccessEnvelope({
-            'x': 0.1,
-            'y': 0.2,
-            'z': -0.3,
-            'frontYawRad': math.pi,
-            'rearYawRad': 0.0,
-            'floorY': -0.11,
-            'trackingState': 'normal',
-            'lidarMeshActive': true,
-            'meshAnchorCount': 3,
-            'gridWidth': 2,
-            'gridHeight': 2,
-            'cellSizeM': 0.10,
-            'originX': -0.10,
-            'originZ': -0.10,
-            'gridBytes': gridBytes,
-          }),
-          (_) {},
-        );
-        // gridBytes を省略した 2 回目イベントでもキャッシュされたグリッドを維持
-        await binding.defaultBinaryMessenger.handlePlatformMessage(
-          eventChName,
-          codec.encodeSuccessEnvelope({
-            'x': 0.15,
-            'y': 0.2,
-            'z': -0.35,
-            'frontYawRad': math.pi,
-            'rearYawRad': 0.0,
-            'floorY': -0.11,
-            'trackingState': 'normal',
-            'lidarMeshActive': true,
-            'meshAnchorCount': 4,
-          }),
-          (_) {},
-        );
+        fakeApi
+          ..emit(
+            SpatialEventDto(
+              trackingState: 'normal',
+              lidarMeshActive: true,
+              x: 0.1,
+              y: 0.2,
+              z: -0.3,
+              frontYawRad: math.pi,
+              rearYawRad: 0,
+              floorY: -0.11,
+              meshAnchorCount: 3,
+              personDetected: false,
+              faceDetected: false,
+              targetCx: 0.5,
+              targetCy: 0.5,
+              targetWidth: 0,
+              targetHeight: 0,
+              meshClassificationActive: false,
+              worldMappingStatus: 'limited',
+              relocalizedFromSavedMap: false,
+              hasSavedWorldMap: false,
+              recognizedPersonName: '',
+              gridWidth: 2,
+              gridHeight: 2,
+              cellSizeM: 0.10,
+              originX: -0.10,
+              originZ: -0.10,
+              gridBytes: gridBytes,
+            ),
+          )
+          // gridBytes を省略した 2 回目イベントでもキャッシュされたグリッドを維持
+          ..emit(
+            SpatialEventDto(
+              trackingState: 'normal',
+              lidarMeshActive: true,
+              x: 0.15,
+              y: 0.2,
+              z: -0.35,
+              frontYawRad: math.pi,
+              rearYawRad: 0,
+              floorY: -0.11,
+              meshAnchorCount: 4,
+              personDetected: false,
+              faceDetected: false,
+              targetCx: 0.5,
+              targetCy: 0.5,
+              targetWidth: 0,
+              targetHeight: 0,
+              meshClassificationActive: false,
+              worldMappingStatus: 'limited',
+              relocalizedFromSavedMap: false,
+              hasSavedWorldMap: false,
+              recognizedPersonName: '',
+            ),
+          );
         await Future<void>.delayed(Duration.zero);
 
         expect(received.length, 2);

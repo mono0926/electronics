@@ -15,25 +15,27 @@ final class MusicPlugin: NSObject, FlutterPlugin, MusicHostApi {
 
   func control(action: String) async throws -> MusicResponseDto {
     let normalized = action.lowercased()
-    return await MainActor.run { () async -> MusicResponseDto in
-      let authStatus = MPMediaLibrary.authorizationStatus()
-      if normalized == "status" {
-        return self.buildStatus(ok: true, authorized: authStatus == .authorized)
+    let authStatus = MPMediaLibrary.authorizationStatus()
+    if normalized == "status" {
+      return await MainActor.run {
+        self.buildStatus(ok: true, authorized: authStatus == .authorized)
       }
-      if authStatus == .denied || authStatus == .restricted {
+    }
+    if authStatus == .denied || authStatus == .restricted {
+      return MusicResponseDto(ok: false, authorized: false, status: "denied")
+    }
+    if authStatus == .notDetermined {
+      let granted: Bool = await withCheckedContinuation { continuation in
+        MPMediaLibrary.requestAuthorization { newStatus in
+          continuation.resume(returning: newStatus == .authorized)
+        }
+      }
+      guard granted else {
         return MusicResponseDto(ok: false, authorized: false, status: "denied")
       }
-      if authStatus == .notDetermined {
-        let granted: Bool = await withCheckedContinuation { continuation in
-          MPMediaLibrary.requestAuthorization { newStatus in
-            continuation.resume(returning: newStatus == .authorized)
-          }
-        }
-        guard granted else {
-          return MusicResponseDto(ok: false, authorized: false, status: "denied")
-        }
-      }
+    }
 
+    return await MainActor.run {
       switch normalized {
       case "play":
         self.player.play()

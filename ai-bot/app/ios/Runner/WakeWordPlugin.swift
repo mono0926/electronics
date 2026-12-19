@@ -3,8 +3,8 @@ import Flutter
 import Speech
 import UIKit
 
-@objc final class WakeWordPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
-  private let eventSink = LockedEventSink()
+@objc final class WakeWordPlugin: NSObject, FlutterPlugin, WakeWordHostApi {
+  private let wakeBroadcaster = LockedStreamBroadcaster<WakeWordEventDto>()
   private let queue = DispatchQueue(label: "ai_bot.wake_word")
   private let queueKey = DispatchSpecificKey<UInt8>()
 
@@ -78,23 +78,7 @@ import UIKit
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = WakeWordPlugin()
-    let methodChannel = FlutterMethodChannel(
-      name: "ai_bot/wake_word",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: methodChannel)
-
-    let eventChannel = FlutterEventChannel(
-      name: "ai_bot/wake_word_events",
-      binaryMessenger: registrar.messenger()
-    )
-    eventChannel.setStreamHandler(instance)
-
-    let ambientSoundChannel = FlutterEventChannel(
-      name: "ai_bot/ambient_sound_events",
-      binaryMessenger: registrar.messenger()
-    )
-    ambientSoundChannel.setStreamHandler(AmbientSoundClassifier.shared)
+    WakeWordHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
   deinit {
@@ -162,23 +146,22 @@ import UIKit
   }
 
   private func emitStoppedEvent(reason: String) {
-    let payload: [String: String] = [
-      "type": "stopped",
-      "reason": reason,
-    ]
-    eventSink.sendOnMain(payload)
+    wakeBroadcaster.send(
+      WakeWordEventDto(
+        type: "stopped",
+        keyword: "",
+        transcript: reason,
+        trailingText: ""
+      )
+    )
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    eventSink.set(events)
-    return nil
+  func wakeWordEvents() -> AsyncThrowingStream<WakeWordEventDto, Error> {
+    wakeBroadcaster.makeStream()
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink.clear()
-    return nil
+  func ambientSoundEvents() -> AsyncThrowingStream<AmbientSoundEventDto, Error> {
+    AmbientSoundClassifier.shared.makeStream()
   }
 
   private func bumpStartGeneration() -> UInt64 {
@@ -194,54 +177,45 @@ import UIKit
     return startGeneration
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "isSupported":
-      let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ja-JP"))
-      result(recognizer?.supportsOnDeviceRecognition ?? false)
+  func isSupported() async throws -> Bool {
+    let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ja-JP"))
+    return recognizer?.supportsOnDeviceRecognition ?? false
+  }
 
-    case "startListening":
-      let args = call.arguments as? [String: Any]
-      let keywords = (args?["keywords"] as? [String] ?? [])
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty }
-      let localeId = (args?["locale"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let resolvedLocale = (localeId?.isEmpty == false) ? localeId! : "ja-JP"
-
-      guard !keywords.isEmpty else {
-        result(false)
-        return
-      }
-
-      let gen = bumpStartGeneration()
+  func startListening(keywords: [String], locale: String) async throws -> Bool {
+    let cleaned = keywords
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    let trimmedLocale = locale.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedLocale = trimmedLocale.isEmpty ? "ja-JP" : trimmedLocale
+    guard !cleaned.isEmpty else {
+      return false
+    }
+    let gen = bumpStartGeneration()
+    return await withCheckedContinuation { continuation in
       requestPermissionsAndStart(
-        keywords: keywords,
+        keywords: cleaned,
         localeId: resolvedLocale,
-        generation: gen,
-        result: result
-      )
+        generation: gen
+      ) { value in
+        continuation.resume(returning: (value as? Bool) ?? false)
+      }
+    }
+  }
 
-    case "stopListening":
-      // 権限確認・起動途中の startListening を即座に無効化し、遅れて AVAudioSession を上書きするのを防ぐ
-      _ = bumpStartGeneration()
-      let args = call.arguments as? [String: Any]
-      let deactivateSession = args?["deactivateSession"] as? Bool ?? true
+  func stopListening(deactivateSession: Bool) async throws {
+    // 権限確認・起動途中の startListening を即座に無効化し、遅れて AVAudioSession を上書きするのを防ぐ
+    _ = bumpStartGeneration()
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       queue.async { [weak self] in
         self?.stopInternal(deactivateSession: deactivateSession)
-        DispatchQueue.main.async {
-          result(nil)
-        }
+        continuation.resume()
       }
-
-    case "setAmbientSoundEnabled":
-      let args = call.arguments as? [String: Any]
-      let enabled = args?["enabled"] as? Bool ?? true
-      AmbientSoundClassifier.shared.setEnabled(enabled)
-      result(nil)
-
-    default:
-      result(FlutterMethodNotImplemented)
     }
+  }
+
+  func setAmbientSoundEnabled(enabled: Bool) async throws {
+    AmbientSoundClassifier.shared.setEnabled(enabled)
   }
 
   private func requestPermissionsAndStart(
@@ -383,12 +357,14 @@ import UIKit
               // 直後に LiveAudioPlugin が AVAudioSession を引き継ぐため、不要な setActive(false) 往復を省く
               self.stopInternal(deactivateSession: false)
               self.sessionActive = false
-              let payload: [String: String] = [
-                "keyword": hit.keyword,
-                "transcript": rawText,
-                "trailingText": hit.trailingText,
-              ]
-              self.eventSink.sendOnMain(payload)
+              self.wakeBroadcaster.send(
+                WakeWordEventDto(
+                  type: "hit",
+                  keyword: hit.keyword,
+                  transcript: rawText,
+                  trailingText: hit.trailingText
+                )
+              )
               return
             }
 

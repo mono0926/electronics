@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/domain/ja_text_normalizer.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 
 /// オンデバイス音声認識でウェイクワードを検知したイベント。
@@ -70,10 +71,9 @@ class const WakeWordMatcher._() {
   }
 }
 
-/// iOS `SFSpeechRecognizer`（完全オンデバイス・APIコスト ¥0）を仲介するサービス。
-class WakeWordService() {
-  static const _methodChannel = MethodChannel('ai_bot/wake_word');
-  static const _eventChannel = EventChannel('ai_bot/wake_word_events');
+/// iOS `SFSpeechRecognizer`（完全オンデバイス・APIコスト ¥0）を Pigeon 経由で仲介するサービス。
+class WakeWordService({WakeWordHostApi? api}) {
+  final WakeWordHostApi _api = api ?? WakeWordHostApi();
 
   Stream<WakeWordHit>? _events;
   final _listeningStateController = StreamController<bool>.broadcast();
@@ -83,42 +83,36 @@ class WakeWordService() {
   Stream<bool> get listeningStateStream => _listeningStateController.stream;
 
   Stream<WakeWordHit> get events {
-    return _events ??= _eventChannel
-        .receiveBroadcastStream()
-        .map((raw) {
-          if (raw is! Map<Object?, Object?>) {
-            return null;
-          }
-          if (raw['type'] == 'stopped') {
+    return _events ??= _api
+        .wakeWordEvents()
+        .map((dto) {
+          if (dto.type == 'stopped') {
             _isListening = false;
             if (!_listeningStateController.isClosed) {
               _listeningStateController.add(false);
             }
             return null;
           }
-          final keyword = (raw['keyword'] as String? ?? '').trim();
-          final transcript = raw['transcript'] as String? ?? '';
-          final trailingText = (raw['trailingText'] as String? ?? '').trim();
+          final keyword = dto.keyword.trim();
           if (keyword.isEmpty) {
             return null;
           }
           return WakeWordHit(
             keyword: keyword,
-            transcript: transcript,
-            trailingText: trailingText,
+            transcript: dto.transcript,
+            trailingText: dto.trailingText.trim(),
           );
         })
         .where((hit) => hit != null)
         .cast<WakeWordHit>()
         .handleError((Object _) {
-          // テスト環境・非対応環境（MissingPluginException 等）では無音処理
+          // テスト環境・非対応環境では無音処理
         });
   }
 
   Future<bool> isSupported() async {
     try {
-      final supported = await _methodChannel.invokeMethod<bool>('isSupported');
-      return supported ?? false;
+      return await _api.isSupported();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -134,11 +128,8 @@ class WakeWordService() {
       return false;
     }
     try {
-      final ok = await _methodChannel.invokeMethod<bool>('startListening', {
-        'keywords': keywords,
-        'locale': locale,
-      });
-      return _isListening = ok ?? false;
+      final ok = await _api.startListening(keywords, locale);
+      return _isListening = ok;
     } on MissingPluginException {
       _isListening = false;
       return false;
@@ -151,9 +142,7 @@ class WakeWordService() {
   Future<void> stopListening({bool deactivateSession = true}) async {
     _isListening = false;
     try {
-      await _methodChannel.invokeMethod<void>('stopListening', {
-        'deactivateSession': deactivateSession,
-      });
+      await _api.stopListening(deactivateSession);
     } on MissingPluginException {
       // テスト環境等
     } on PlatformException {

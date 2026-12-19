@@ -5,38 +5,53 @@ import SoundAnalysis
 import UIKit
 import Vision
 
-/// FlutterEventSink へのスレッドセーフなアクセスを提供する共通ヘルパー。
-final class LockedEventSink {
+/// Pigeon 31 `AsyncThrowingStream` 用のスレッドセーフな単一購読ブロードキャスター。
+final class LockedStreamBroadcaster<Element>: @unchecked Sendable {
   private let lock = NSLock()
-  private var sink: FlutterEventSink?
+  private var continuation: AsyncThrowingStream<Element, Error>.Continuation?
+  private var streamId: UInt64 = 0
 
-  func set(_ newSink: FlutterEventSink?) {
+  func makeStream(onSubscribe: (() -> Void)? = nil) -> AsyncThrowingStream<Element, Error> {
+    let id: UInt64
+    let old: AsyncThrowingStream<Element, Error>.Continuation?
+    var createdContinuation: AsyncThrowingStream<Element, Error>.Continuation?
+    let stream = AsyncThrowingStream<Element, Error> { cont in
+      createdContinuation = cont
+    }
     lock.lock()
-    sink = newSink
+    old = continuation
+    streamId &+= 1
+    id = streamId
+    continuation = createdContinuation
     lock.unlock()
+    old?.finish()
+
+    createdContinuation?.onTermination = { [weak self] _ in
+      guard let self = self else { return }
+      self.lock.lock()
+      if self.streamId == id {
+        self.continuation = nil
+      }
+      self.lock.unlock()
+    }
+    onSubscribe?()
+    return stream
+  }
+
+  func send(_ value: Element) {
+    lock.lock()
+    let current = continuation
+    lock.unlock()
+    current?.yield(value)
   }
 
   func clear() {
     lock.lock()
-    sink = nil
+    let current = continuation
+    continuation = nil
+    streamId &+= 1
     lock.unlock()
-  }
-
-  func send(_ event: Any) {
-    lock.lock()
-    let current = sink
-    lock.unlock()
-    current?(event)
-  }
-
-  func sendOnMain(_ event: Any) {
-    if Thread.isMainThread {
-      send(event)
-    } else {
-      DispatchQueue.main.async { [weak self] in
-        self?.send(event)
-      }
-    }
+    current?.finish()
   }
 }
 
@@ -139,7 +154,7 @@ enum ObjCGuard {
 /// WakeWordPlugin / LiveAudioPlugin の既存マイクタップへ相乗りして、
 /// AVAudioSession を一切競合させずに環境音（拍手・笑い声・泣き声・くしゃみ・音楽・チャイム等）を
 /// 完全オンデバイス（Apple SoundAnalysis / Neural Engine・API コスト ¥0）で検出する分類器。
-final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
+final class AmbientSoundClassifier: NSObject {
   static let shared = AmbientSoundClassifier()
 
   private struct PingPongSlot {
@@ -148,7 +163,7 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
     var inUse: Bool = false
   }
 
-  private let eventSink = LockedEventSink()
+  private let broadcaster = LockedStreamBroadcaster<AmbientSoundEventDto>()
   private let analysisQueue = DispatchQueue(label: "ai_bot.sound_analysis", qos: .utility)
   private let stateLock = NSLock()
   private var enabled = true
@@ -168,16 +183,8 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
   private var currentSampleTime: AVAudioFramePosition = 0
   private var resultObserver: AnyObject?
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    eventSink.set(events)
-    return nil
-  }
-
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventSink.clear()
-    return nil
+  func makeStream() -> AsyncThrowingStream<AmbientSoundEventDto, Error> {
+    broadcaster.makeStream()
   }
 
   func setEnabled(_ isEnabled: Bool) {
@@ -387,11 +394,13 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
     lastEmitByCategory[mapped] = now
     stateLock.unlock()
 
-    eventSink.sendOnMain([
-      "identifier": identifier,
-      "category": mapped,
-      "confidence": confidence,
-    ])
+    broadcaster.send(
+      AmbientSoundEventDto(
+        identifier: identifier,
+        category: mapped,
+        confidence: confidence
+      )
+    )
   }
 
   private static func mapSoundCategory(identifier: String, confidence: Double) -> String? {

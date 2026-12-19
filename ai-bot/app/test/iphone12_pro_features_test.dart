@@ -14,6 +14,7 @@ import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:ai_bot_app/ui/screens/robot_home_screen.dart';
 import 'package:ai_bot_app/ui/screens/vision_monitor_screen.dart';
 import 'package:ai_bot_app/ui/widgets/spatial_map_overlay.dart';
@@ -22,6 +23,54 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _FakeHapticsHostApi() extends HapticsHostApi {
+  final List<String> patterns = [];
+  int stopCount = 0;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<bool> playPattern(String pattern) async {
+    patterns.add(pattern);
+    return true;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
+  }
+}
+
+class _FakeThermalHostApi(final String stateLabel) extends ThermalHostApi {
+  final _thermalCtrl = StreamController<String>.broadcast();
+  final _envCtrl = StreamController<DeviceEnvironmentDto>.broadcast();
+
+  void emitThermal(String label) => _thermalCtrl.add(label);
+
+  @override
+  Future<String> getThermalState() async => stateLabel;
+
+  @override
+  Future<DeviceEnvironmentDto> getDeviceEnvironment() async =>
+      DeviceEnvironmentDto(
+        batteryLevel: 0.8,
+        batteryState: 'unplugged',
+        screenBrightness: 0.5,
+      );
+
+  @override
+  Stream<String> thermalEvents() => _thermalCtrl.stream;
+
+  @override
+  Stream<DeviceEnvironmentDto> deviceEnvEvents() => _envCtrl.stream;
+
+  Future<void> dispose() async {
+    await _thermalCtrl.close();
+    await _envCtrl.close();
+  }
+}
 
 void main() {
   setUp(() {
@@ -122,25 +171,10 @@ void main() {
 
   group('HapticsService & ThermalMonitorService channels', () {
     test('HapticsService sends wire patterns & falls back cleanly', () async {
-      final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      const ch = MethodChannel('ai_bot/haptics');
-      final calls = <MethodCall>[];
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final fakeApi = _FakeHapticsHostApi();
+      final haptics = HapticsService(api: fakeApi);
 
-      binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (c) async {
-        calls.add(c);
-        if (c.method == 'isSupported') {
-          return true;
-        }
-        if (c.method == 'playPattern') {
-          return true;
-        }
-        return null;
-      });
-      addTearDown(
-        () => binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null),
-      );
-
-      final haptics = HapticsService();
       expect(await haptics.isSupported(), isTrue);
       await haptics.play(PetHapticPattern.forPersona(CharacterPersona.cat));
       await haptics.play(PetHapticPattern.forPersona(CharacterPersona.dog));
@@ -152,66 +186,34 @@ void main() {
       );
       await haptics.stop();
 
-      final patterns = calls
-          .where((c) => c.method == 'playPattern')
-          .map((c) => (c.arguments as Map<Object?, Object?>)['pattern'])
-          .toList();
-      expect(patterns, ['purr', 'happy_wag', 'gentle_pulse', 'synth_chirp']);
-      expect(calls.last.method, 'stop');
+      expect(fakeApi.patterns, [
+        'purr',
+        'happy_wag',
+        'gentle_pulse',
+        'synth_chirp',
+      ]);
+      expect(fakeApi.stopCount, 1);
 
-      // MissingPluginException 時も例外を出さず戻れる
-      binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
-      expect(await haptics.isSupported(), isFalse);
-      await haptics.play(PetHapticPattern.shiver);
+      // 未登録チャンネル時も例外を出さず戻れる
+      final fallbackHaptics = HapticsService();
+      expect(await fallbackHaptics.isSupported(), isFalse);
+      await fallbackHaptics.play(PetHapticPattern.shiver);
     });
 
     test(
       'ThermalMonitorService parses getThermalState & EventChannel',
       () async {
-        final binding = TestWidgetsFlutterBinding.ensureInitialized();
-        const methodCh = MethodChannel('ai_bot/thermal');
-        const eventChName = 'ai_bot/thermal_events';
-        const codec = StandardMethodCodec();
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fakeApi = _FakeThermalHostApi('serious');
+        addTearDown(fakeApi.dispose);
 
-        binding.defaultBinaryMessenger.setMockMethodCallHandler(methodCh, (
-          c,
-        ) async {
-          if (c.method == 'getThermalState') {
-            return 'serious';
-          }
-          return null;
-        });
-        binding.defaultBinaryMessenger.setMockMessageHandler(eventChName, (
-          msg,
-        ) async {
-          final call = codec.decodeMethodCall(msg);
-          if (call.method == 'listen' || call.method == 'cancel') {
-            return codec.encodeSuccessEnvelope(null);
-          }
-          return null;
-        });
-        addTearDown(() {
-          binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            methodCh,
-            null,
-          );
-          binding.defaultBinaryMessenger.setMockMessageHandler(
-            eventChName,
-            null,
-          );
-        });
-
-        final thermal = ThermalMonitorService();
+        final thermal = ThermalMonitorService(api: fakeApi);
         expect(await thermal.currentLevel(), DeviceThermalLevel.serious);
 
         final levels = <DeviceThermalLevel>[];
         final sub = thermal.thermalStream.listen(levels.add);
         await Future<void>.delayed(Duration.zero);
-        await binding.defaultBinaryMessenger.handlePlatformMessage(
-          eventChName,
-          codec.encodeSuccessEnvelope('critical'),
-          (_) {},
-        );
+        fakeApi.emitThermal('critical');
         await Future<void>.delayed(Duration.zero);
         expect(levels, [DeviceThermalLevel.critical]);
         await sub.cancel();

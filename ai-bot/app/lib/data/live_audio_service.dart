@@ -1,35 +1,26 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/domain/custom_behavior.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 
-/// iOS ネイティブ (`LiveAudioPlugin.swift`) と連携し、
+/// iOS ネイティブ (`LiveAudioPlugin.swift` / Pigeon `LiveAudioHostApi`) と連携し、
 /// 16kHz PCM マイク入力ストリームと 24kHz PCM スピーカー出力を行うサービス。
-class LiveAudioService() {
-  static const _methodChannel = MethodChannel('ai_bot/audio');
-  static const _inputChannel = EventChannel('ai_bot/audio_input');
-  static const _outputLevelChannel = EventChannel('ai_bot/audio_output_level');
+class LiveAudioService({LiveAudioHostApi? api}) {
+  final LiveAudioHostApi _api = api ?? LiveAudioHostApi();
 
   Stream<Uint8List>? _micStream;
   Stream<double>? _outputLevelStream;
 
   Stream<Uint8List> get micStream {
-    _micStream ??= _inputChannel
-        .receiveBroadcastStream()
-        .map((event) {
-          if (event is Uint8List) {
-            return event;
-          }
-          return Uint8List(0);
-        })
-        .where((bytes) => bytes.isNotEmpty);
+    _micStream ??= _api.audioInputEvents().where((bytes) => bytes.isNotEmpty);
     return _micStream!;
   }
 
   Stream<double> get outputLevelStream {
-    _outputLevelStream ??= _outputLevelChannel
-        .receiveBroadcastStream()
-        .map((event) => (event as num?)?.toDouble().clamp(0.0, 1.0) ?? 0.0)
+    _outputLevelStream ??= _api
+        .audioOutputLevelEvents()
+        .map((level) => level.clamp(0.0, 1.0))
         .handleError((Object _) {
           // 非対応プラットフォーム / テスト環境時は無視
         });
@@ -38,8 +29,7 @@ class LiveAudioService() {
 
   Future<bool> startCapture() async {
     try {
-      final ok = await _methodChannel.invokeMethod<bool>('startCapture');
-      return ok ?? false;
+      return await _api.startCapture();
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -49,7 +39,7 @@ class LiveAudioService() {
 
   Future<void> stopCapture() async {
     try {
-      await _methodChannel.invokeMethod<void>('stopCapture');
+      await _api.stopCapture();
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -62,7 +52,7 @@ class LiveAudioService() {
       return;
     }
     try {
-      await _methodChannel.invokeMethod<void>('playPcm24k', pcmBytes);
+      await _api.playPcm24k(pcmBytes);
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -72,7 +62,7 @@ class LiveAudioService() {
 
   Future<void> clearPlayback() async {
     try {
-      await _methodChannel.invokeMethod<void>('clearPlayback');
+      await _api.clearPlayback();
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -85,10 +75,7 @@ class LiveAudioService() {
     required String persona,
   }) async {
     try {
-      await _methodChannel.invokeMethod<void>('playSoundEffect', {
-        'effect': effect,
-        'persona': persona,
-      });
+      await _api.playSoundEffect(effect, persona);
     } on MissingPluginException {
       // noop
     } on PlatformException {
@@ -104,18 +91,15 @@ class LiveAudioService() {
       return;
     }
     try {
-      await _methodChannel.invokeMethod<void>('playCustomMelody', {
-        'notes': [
-          for (final n in notes)
-            {
-              'startHz': n.startHz,
-              'endHz': n.endHz,
-              'durationSec': n.durationMs / 1000.0,
-              'gain': n.gain,
-            },
-        ],
-        'persona': persona,
-      });
+      await _api.playCustomMelody([
+        for (final n in notes)
+          CustomToneNoteDto(
+            startHz: n.startHz,
+            endHz: n.endHz,
+            durationSec: n.durationMs / 1000.0,
+            gain: n.gain,
+          ),
+      ], persona);
     } on MissingPluginException {
       // noop
     } on PlatformException {
