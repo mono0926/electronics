@@ -368,8 +368,9 @@ class const PathPlanner._() {
   }
 
   /// 現在位置の単調非減少な進行インデックスを算出する。
-  /// 線分 [path[i], path[i+1]] への射影が終点側（t >= 1.0）または到達半径内なら次頂点へ進めることで、
-  /// コーナー通過後に前の頂点へ戻るライブロックを防止する。
+  /// 頂点への直接到達（reachRadiusM 以内）に加え、線分 [cur, next] からの
+  /// 直交（クロストラック）距離が reachRadiusM 以内かつ十分進行（proj >= 0.5）した
+  /// 場合のみ 1 頂点だけ前進させることで、U 字・障害物迂回経路の壁越しショートカットを防ぐ。
   static int advancePathIndex({
     required SpatialPose pose,
     required List<SpatialPoint> path,
@@ -396,11 +397,16 @@ class const PathPlanner._() {
       }
       final proj =
           ((pose.x - cur.x) * segDx + (pose.z - cur.z) * segDz) / segLenSq;
-      // 現在位置が cur を通り過ぎて next 側へ十分進行し、かつ next の方が近い場合は単調に前進
-      if (proj > 0.25 &&
+      final clampedProj = proj.clamp(0.0, 1.0);
+      final closestX = cur.x + segDx * clampedProj;
+      final closestZ = cur.z + segDz * clampedProj;
+      final crossTrackDist = pose.distanceTo(closestX, closestZ);
+      // 線分コリドー内（crossTrackDist <= reachRadiusM）かつ後半（proj >= 0.5）に
+      // 十分進入している場合のみ 1 頂点前進し、1 ティックでの連鎖コーナー飛ばしを防ぐ
+      if (crossTrackDist <= reachRadiusM &&
+          proj >= 0.5 &&
           pose.distanceTo(next.x, next.z) <= pose.distanceTo(cur.x, cur.z)) {
         idx++;
-        continue;
       }
       break;
     }

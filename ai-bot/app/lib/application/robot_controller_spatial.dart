@@ -5,7 +5,9 @@ extension RobotControllerSpatial on RobotController {
   /// 背面 2x 望遠（または探索時 ARKit 高精細フレーム）をスポット撮影して Live へ送信・プレビュー返却する。
   Future<({Uint8List jpeg, bool opticalTelephoto, String source})?>
   captureInspectDetailPreview({bool autoTurn180 = false}) async {
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        _ui.hideAndSeek.isAntiCheatBlind ||
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
       return null;
     }
     if (_ui.spatial.isActive && !_ui.spatial.isDemoSimulated) {
@@ -92,14 +94,7 @@ extension RobotControllerSpatial on RobotController {
           gridIntervalSec: profile.spatialGridIntervalSec,
         ),
       );
-      unawaited(
-        _ambientSound.setEnabled(
-          enabled:
-              _ui.settings.ambientSoundEnabled &&
-              !_ui.isNightMode &&
-              !profile.pauseSpatialExploration,
-        ),
-      );
+      _syncAmbientSoundEnabled();
     }
     if (_ui.liveConnected && prev != level) {
       _restartLiveVideoTimer();
@@ -333,8 +328,8 @@ extension RobotControllerSpatial on RobotController {
             isDemoSimulated: false,
             lidarMeshActive: started.lidarMeshActive,
             meshClassificationActive: started.meshClassificationActive,
-            hasSavedWorldMap:
-                started.loadedSavedMap || _ui.spatial.hasSavedWorldMap,
+            // 破損バンドル自動削除時に古い true が残留して goToSavedPlace が 4 秒ハングしないよう実状態を反映
+            hasSavedWorldMap: started.loadedSavedMap,
             relocalizedFromSavedMap: false,
             semanticLandmarks: const [],
             pose: SpatialPose(
@@ -737,6 +732,11 @@ extension RobotControllerSpatial on RobotController {
         break;
       }
 
+      if (_ui.spatial.isDemoSimulated && !_ui.settings.demoMode) {
+        await sendMotor(0, 0);
+        abortReason = '実機モード切替';
+        break;
+      }
       final pose = _ui.spatial.pose;
       if (!_ui.spatial.isDemoSimulated &&
           pose.trackingState != SpatialTrackingState.normal) {

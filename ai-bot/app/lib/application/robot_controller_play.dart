@@ -92,17 +92,18 @@ extension RobotControllerPlay on RobotController {
   /// 現在の遊びモードを終了する。
   Future<void> stopPlayActivity() async {
     _cancelPlayActivityTimers();
+    final stopEpoch = _playEpoch;
     _cancelQueuedActions();
     await sendMotor(0, 0);
-    if (!_ref.mounted || !_ui.playActivity.isActive) {
+    if (!_ref.mounted ||
+        stopEpoch != _playEpoch ||
+        !_ui.playActivity.isActive) {
       return;
     }
     _ui = _ui.copyWith(
       playActivity: const PlayActivityState(),
-      mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
-      statusBanner: _ui.liveConnected
-          ? _connectedBanner(_ui.settings)
-          : _defaultBanner(_ui.settings),
+      mood: _restingMood(),
+      statusBanner: _restingBanner(),
     );
   }
 
@@ -387,6 +388,8 @@ extension RobotControllerPlay on RobotController {
       return;
     }
     _cancelPlayActivityTimers();
+    // 180° 旋回中であってもジャイロターンを即座に止めてモーター競合を防ぐ
+    _cancelQueuedActions();
     final myEpoch = _playEpoch;
     _ui = _ui.copyWith(
       playActivity: _ui.playActivity.copyWith(

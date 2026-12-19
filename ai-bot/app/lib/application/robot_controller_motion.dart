@@ -80,7 +80,8 @@ extension RobotControllerMotion on RobotController {
     if (epoch != _sequenceEpoch ||
         _ui.telemetry.isCliffBlocked ||
         _ui.telemetry.isEstopActive ||
-        _ui.isPickedUp) {
+        _ui.isPickedUp ||
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
       return;
     }
     _finishGyroTurn();
@@ -281,8 +282,9 @@ extension RobotControllerMotion on RobotController {
     while (elapsedMs < drive.durationMs &&
         epoch == _sequenceEpoch &&
         _ref.mounted) {
-      // 全安全ガード（持ち上げ・段差・ESTOP・衝突・目標距離・障害物距離）を初回モーター送信前に評価する
+      // 全安全ガード（熱保護・持ち上げ・段差・ESTOP・衝突・目標距離・障害物距離）を初回モーター送信前に評価する
       if (_ui.isPickedUp ||
+          ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration ||
           _ui.telemetry.isCliffBlocked ||
           _ui.telemetry.isEstopActive ||
           (!drive.checkRear && _ui.telemetry.isFrontBlocked) ||

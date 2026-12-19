@@ -478,9 +478,8 @@ class const BotMemorySnapshot({
     if (trimmed.isEmpty) {
       return this;
     }
-    final normalizedCategory = _cleanField(category, 24).isEmpty
-        ? 'episode'
-        : _cleanField(category, 24);
+    final cleanCat = _cleanField(category, 24).toLowerCase();
+    final normalizedCategory = cleanCat.isEmpty ? 'episode' : cleanCat;
     final ts = now ?? DateTime.now();
     final lowerTarget = trimmed.toLowerCase();
 

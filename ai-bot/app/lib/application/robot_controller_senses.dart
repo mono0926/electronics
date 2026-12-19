@@ -152,11 +152,13 @@ extension RobotControllerSenses on RobotController {
     if (!prev.isCharging && merged.isCharging) {
       _lowBatteryNotified = false;
       _lastActivityAt = DateTime.now();
-      unawaited(_haptics.play(PetHapticPattern.purr));
-      unawaited(_playEffect(RobotSoundEffect.happy));
+      if (!_ui.isNightMode) {
+        unawaited(_haptics.play(PetHapticPattern.purr));
+        unawaited(_playEffect(RobotSoundEffect.happy));
+      }
       _showThought('⚡', 'ごはん（充電）ありがとう！もぐもぐ…');
       _ui = _ui.copyWith(
-        mood: RobotMood.happy,
+        mood: _ui.isNightMode ? null : RobotMood.happy,
         drives: _ui.drives.onInteraction(energyDelta: 0.25),
       );
       if (_live.isConnected) {
@@ -209,9 +211,6 @@ extension RobotControllerSenses on RobotController {
         !_ui.hideAndSeek.isAntiCheatBlind &&
         !_ui.playActivity.isActive &&
         _ui.thermalLevel != DeviceThermalLevel.critical;
-    final thermalPaused = ThermalPolicy.forLevel(
-      _ui.thermalLevel,
-    ).pauseSpatialExploration;
 
     if (!_ui.settings.nightModeAutoEnabled) {
       if (_ui.isNightMode) {
@@ -221,13 +220,7 @@ extension RobotControllerSenses on RobotController {
               ? (_ui.liveConnected ? RobotMood.listening : RobotMood.neutral)
               : null,
         );
-        if (!kIsWeb) {
-          unawaited(
-            _ambientSound.setEnabled(
-              enabled: _ui.settings.ambientSoundEnabled && !thermalPaused,
-            ),
-          );
-        }
+        _syncAmbientSoundEnabled();
       }
       return;
     }
@@ -238,16 +231,7 @@ extension RobotControllerSenses on RobotController {
       return;
     }
     _ui = _ui.copyWith(isNightMode: currentlyDark);
-    if (!kIsWeb) {
-      unawaited(
-        _ambientSound.setEnabled(
-          enabled:
-              _ui.settings.ambientSoundEnabled &&
-              !currentlyDark &&
-              !thermalPaused,
-        ),
-      );
-    }
+    _syncAmbientSoundEnabled();
     if (currentlyDark) {
       _showThought('🌙', '暗くなったね…おやすみナイトモードだよ');
       if (!_ui.liveConnected &&
@@ -369,7 +353,9 @@ extension RobotControllerSenses on RobotController {
     bool allowBodyMotion = true,
     bool awaitMotion = true,
   }) async {
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        _ui.hideAndSeek.isAntiCheatBlind ||
+        _ui.playActivity.isActive) {
       return false;
     }
     final now = DateTime.now();
@@ -486,22 +472,33 @@ extension RobotControllerSenses on RobotController {
     if (cleaned.runes.length <= 24) {
       return cleaned;
     }
-    return String.fromCharCodes(cleaned.runes.take(24));
+    return String.fromCharCodes(cleaned.runes.take(24)).trim();
   }
 
   /// フロントカメラに映っている人の顔をオンデバイス（Apple Vision）へ登録する。
-  Future<({bool enrolled, int sampleCount, String message})> enrollCurrentFace(
-    String name,
-  ) async {
+  Future<({bool enrolled, String name, int sampleCount, String message})>
+  enrollCurrentFace(String name) async {
     final trimmed = _sanitizeFaceName(name);
     if (trimmed.isEmpty) {
-      return (enrolled: false, sampleCount: 0, message: '名前を入力してください');
+      return (
+        enrolled: false,
+        name: '',
+        sampleCount: 0,
+        message: '名前を入力してください',
+      );
     }
     final res = await _camera.enrollFace(trimmed);
     if (!_ref.mounted) {
-      return (enrolled: false, sampleCount: 0, message: '中断されました');
+      return (
+        enrolled: false,
+        name: trimmed,
+        sampleCount: 0,
+        message: '中断されました',
+      );
     }
-    _ui = _ui.copyWith(enrolledFaceNames: res.names);
+    if (res.enrolled || res.names.isNotEmpty) {
+      _ui = _ui.copyWith(enrolledFaceNames: res.names);
+    }
     if (res.enrolled) {
       unawaited(_playEffect(RobotSoundEffect.victory));
       _showThought('📸', '$trimmedの顔を覚えたよ！（${res.sampleCount}枚目）');
@@ -510,6 +507,7 @@ extension RobotControllerSenses on RobotController {
       );
       return (
         enrolled: true,
+        name: trimmed,
         sampleCount: res.sampleCount,
         message: '「$trimmed」の顔を登録しました（${res.sampleCount}サンプル）',
       );
@@ -520,7 +518,7 @@ extension RobotControllerSenses on RobotController {
       _ => '顔の登録に失敗しました（${res.error ?? "非対応端末"}）',
     };
     _ui = _ui.copyWith(statusBanner: errMsg);
-    return (enrolled: false, sampleCount: 0, message: errMsg);
+    return (enrolled: false, name: trimmed, sampleCount: 0, message: errMsg);
   }
 
   Future<void> refreshEnrolledFaces() async {
@@ -644,7 +642,7 @@ extension RobotControllerSenses on RobotController {
       }
       fuzzy.add(text);
       for (final piece in text.split(
-        RegExp(r'[\s　・,、。:：/()（）「」『』ともはがをにで]+'),
+        RegExp(r'[\s　・,、。:：/()（）「」『』のともはがをにで]+'),
       )) {
         final t = piece.trim();
         if (t.runes.length >= 2 && t.runes.length <= 16) {
@@ -654,7 +652,7 @@ extension RobotControllerSenses on RobotController {
     }
 
     for (final fact in _memorySnapshot.facts) {
-      if (fact.category == 'profile') {
+      if (fact.category.toLowerCase() == 'profile') {
         addPieces(fact.content);
       }
     }
@@ -696,11 +694,44 @@ extension RobotControllerSenses on RobotController {
       );
     }
 
+    // ローカル保存時点から家族名・連絡先・シークレットを伏せ字化しておき、
+    // 後から記憶消去・顔削除・トークン変更が行われても手動起票時に PII が漏洩しないようにする
+    if (!kIsWeb) {
+      await refreshEnrolledFaces();
+      if (!_ref.mounted) {
+        return (
+          recorded: false,
+          filed: false,
+          issueUrl: null,
+          message: '中断されました',
+        );
+      }
+    }
+    final privacyNames = _collectPrivateNamesForSanitization();
+    final extraSecrets = _collectExtraSecretsForSanitization();
+    String scrub(String raw) => CapabilityGapService.sanitizeForPublicIssue(
+      raw,
+      privateNames: privacyNames.fuzzyNames,
+      exactPrivateNames: privacyNames.exactNames,
+      extraSecrets: extraSecrets,
+    );
+    final sanitizedTitle = BotMemorySnapshot.normalizeCapabilityGapTitle(
+      scrub(normalizedTitle),
+    );
+    if (sanitizedTitle.isEmpty) {
+      return (
+        recorded: false,
+        filed: false,
+        issueUrl: null,
+        message: 'タイトルが空です',
+      );
+    }
+
     _memorySnapshot = _memorySnapshot.recordCapabilityGap(
-      title: normalizedTitle,
-      userRequest: userRequest,
-      improvisedAction: improvisedAction,
-      proposedImplementation: proposedImplementation,
+      title: sanitizedTitle,
+      userRequest: scrub(userRequest),
+      improvisedAction: scrub(improvisedAction),
+      proposedImplementation: scrub(proposedImplementation),
     );
     await _persistMemorySnapshot();
     if (!_ref.mounted) {
@@ -713,7 +744,7 @@ extension RobotControllerSenses on RobotController {
     }
     _ui = _ui.copyWith(capabilityGaps: _memorySnapshot.capabilityGaps);
 
-    final targetLower = normalizedTitle.toLowerCase();
+    final targetLower = sanitizedTitle.toLowerCase();
     CapabilityGapRecord? matched;
     for (var i = _memorySnapshot.capabilityGaps.length - 1; i >= 0; i--) {
       final candidate = _memorySnapshot.capabilityGaps[i];

@@ -61,26 +61,36 @@ final class AudioSessionCoordinator {
     return owner
   }
 
-  func acquire(_ requested: Owner) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
+  private func canAcquireLocked(_ requested: Owner) -> Bool {
     switch requested {
     case .none:
       return false
     case .previewSfx:
-      guard owner == .none else { return false }
-      owner = .previewSfx
-      return true
+      return owner == .none
     case .wakeWord:
-      if owner == .liveAudio {
-        return false
-      }
-      owner = .wakeWord
-      return true
+      return owner != .liveAudio
     case .liveAudio:
-      owner = .liveAudio
       return true
     }
+  }
+
+  func acquire(_ requested: Owner) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard canAcquireLocked(requested) else { return false }
+    owner = requested
+    return true
+  }
+
+  /// 所有権遷移と AVAudioSession 設定を同一ロック下で不可分に実行し、
+  /// WakeWordPlugin と LiveAudioPlugin 間の TOCTOU 競合（setCategory/setActive 割り込み）を防ぐ。
+  func acquireAndConfigure(_ requester: Owner, configure: () throws -> Void) rethrows -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard canAcquireLocked(requester) else { return false }
+    try configure()
+    owner = requester
+    return true
   }
 
   func forceAcquireLiveAudio() {
@@ -95,6 +105,16 @@ final class AudioSessionCoordinator {
     defer { lock.unlock() }
     guard owner == releasing else { return false }
     owner = .none
+    return true
+  }
+
+  /// 所有者一致時の解放と AVAudioSession 非アクティブ化を同一ロック下で不可分に実行する。
+  func releaseAndDeactivate(_ current: Owner, deactivate: () throws -> Void) rethrows -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard owner == current else { return false }
+    owner = .none
+    try deactivate()
     return true
   }
 }
@@ -299,8 +319,9 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
 
   private func resetAnalyzerLocked() {
     if #available(iOS 15.0, *), let analyzer = streamAnalyzer as? SNAudioStreamAnalyzer {
-      analyzer.completeAnalysis()
+      analyzer.removeAllRequests()
     }
+    resultObserver = nil
     streamAnalyzer = nil
     activeFormatKey = ""
     currentSampleTime = 0
@@ -308,6 +329,11 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
 
   @available(iOS 15.0, *)
   private func analyzeCopiedBufferLocked(_ buffer: AVAudioPCMBuffer) {
+    stateLock.lock()
+    let active = enabled && !isEffectivelySuppressedLocked
+    stateLock.unlock()
+    guard active else { return }
+
     autoreleasepool {
       let fmt = buffer.format
       let fmtKey = Self.formatKey(for: fmt)
@@ -486,12 +512,18 @@ final class FaceIdentityStore {
   }
 
   static func sanitizePersonName(_ raw: String) -> String {
-    let forbidden = CharacterSet.controlCharacters.union(.newlines)
-    let scalars = raw.unicodeScalars.filter { !forbidden.contains($0) }
+    let replaced = raw.replacingOccurrences(
+      of: "[\\r\\n\\t]+",
+      with: " ",
+      options: .regularExpression
+    )
+    let control = CharacterSet.controlCharacters
+    let scalars = replaced.unicodeScalars.filter { !control.contains($0) }
     let cleaned = String(String.UnicodeScalarView(scalars))
       .trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleaned.isEmpty else { return "" }
-    return String(cleaned.unicodeScalars.prefix(24)).trimmingCharacters(in: .whitespacesAndNewlines)
+    return String(cleaned.unicodeScalars.prefix(24))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private init() {

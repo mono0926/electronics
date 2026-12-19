@@ -73,7 +73,9 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   // かくれんぼ探索中のみ有効化される ARKit 映像上での Apple Vision 人/顔検出キャッシュ
   private var personDetectionEnabled = false
   private var visionBusy = false
+  private var visionEpoch: UInt64 = 0
   private var lastVisionTime: CFAbsoluteTime = 0
+  private var lastSpatialFaceIdTime: CFAbsoluteTime = 0
   private var latestPersonDetected = false
   private var latestFaceDetected = false
   private var latestTargetCx = 0.5
@@ -102,7 +104,9 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   override init() {
     self.grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
     self.semanticGrid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
-    self.hasSavedWorldMapCache = FileManager.default.fileExists(atPath: Self.worldBundleFileURL().path)
+    self.hasSavedWorldMapCache = worldIoQueue.sync {
+      FileManager.default.fileExists(atPath: Self.worldBundleFileURL().path)
+    }
     super.init()
     spatialQueue.setSpecific(key: spatialQueueKey, value: 1)
     let nc = NotificationCenter.default
@@ -140,10 +144,22 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private func resumeSessionIfNeeded() {
     spatialQueue.async { [weak self] in
       guard let self = self, self.isRunningSession, let arSession = self.session else { return }
-      let (config, hasLiDAR, hasClassification, _, _) = self.buildConfiguration(loadSavedMap: false)
+      let shouldReloadInitialMap = self.loadedInitialWorldMap && !self.relocalizedFromSavedMap
+      let (config, hasLiDAR, hasClassification, loadedMap, _) = self.buildConfiguration(
+        loadSavedMap: shouldReloadInitialMap
+      )
       self.lidarMeshActive = hasLiDAR
       self.meshClassificationActive = hasClassification
-      arSession.run(config, options: [])
+      if shouldReloadInitialMap && !loadedMap {
+        self.loadedInitialWorldMap = false
+        self.resetGridStateLocked(lidarActive: hasLiDAR)
+        arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
+      } else {
+        self.stateLock.lock()
+        self.latestLidarMeshActive = hasLiDAR
+        self.stateLock.unlock()
+        arSession.run(config, options: [])
+      }
     }
   }
 
@@ -219,6 +235,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       stateLock.lock()
       personDetectionEnabled = enabled
       if !enabled {
+        visionEpoch &+= 1
         clearCachedVisionLocked()
       }
       stateLock.unlock()
@@ -377,32 +394,42 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     var loadedMap = false
     var loadedGrids: (grid: [UInt8], semanticGrid: [UInt8])?
     if loadSavedMap {
-      let bundleUrl = Self.worldBundleFileURL()
-      let fm = FileManager.default
-      if fm.fileExists(atPath: bundleUrl.path) {
-        let expected = gridWidth * gridHeight
-        if let resourceValues = try? bundleUrl.resourceValues(forKeys: [.fileSizeKey]),
-          let fileSize = resourceValues.fileSize,
-          fileSize > Self.worldBundleHeaderSize,
-          fileSize <= Self.maxWorldBundleBytes,
-          let raw = try? Data(contentsOf: bundleUrl),
-          let bundle = Self.decodeWorldBundle(raw),
-          let worldMap = try? NSKeyedUnarchiver.unarchivedObject(
-            ofClass: ARWorldMap.self,
-            from: bundle.worldMapData
-          )
-        {
-          config.initialWorldMap = worldMap
-          loadedMap = true
-          if bundle.grid.count == expected && bundle.semanticGrid.count == expected {
-            loadedGrids = (Array(bundle.grid), Array(bundle.semanticGrid))
+      let expected = gridWidth * gridHeight
+      let loadedResult: (worldMap: ARWorldMap, grids: (grid: [UInt8], semanticGrid: [UInt8])?)? =
+        worldIoQueue.sync {
+          let bundleUrl = Self.worldBundleFileURL()
+          let fm = FileManager.default
+          guard fm.fileExists(atPath: bundleUrl.path) else {
+            return nil
           }
-        } else {
-          // 破損・旧形式バンドルを自動削除し、以後の自動保存が永久にロックされないよう自己修復する
-          NSLog("[ArkitSpatialPlugin] Removing corrupt or incompatible world bundle at %@", bundleUrl.path)
-          try? fm.removeItem(at: bundleUrl)
-          setHasSavedWorldMapCache(false)
+          if let resourceValues = try? bundleUrl.resourceValues(forKeys: [.fileSizeKey]),
+            let fileSize = resourceValues.fileSize,
+            fileSize > Self.worldBundleHeaderSize,
+            fileSize <= Self.maxWorldBundleBytes,
+            let raw = try? Data(contentsOf: bundleUrl),
+            let bundle = Self.decodeWorldBundle(raw),
+            let worldMap = try? NSKeyedUnarchiver.unarchivedObject(
+              ofClass: ARWorldMap.self,
+              from: bundle.worldMapData
+            )
+          {
+            let grids: (grid: [UInt8], semanticGrid: [UInt8])? =
+              (bundle.grid.count == expected && bundle.semanticGrid.count == expected)
+              ? (Array(bundle.grid), Array(bundle.semanticGrid))
+              : nil
+            return (worldMap, grids)
+          } else {
+            // 破損・旧形式バンドルを自動削除し、以後の自動保存が永久にロックされないよう自己修復する
+            NSLog("[ArkitSpatialPlugin] Removing corrupt or incompatible world bundle at %@", bundleUrl.path)
+            try? fm.removeItem(at: bundleUrl)
+            setHasSavedWorldMapCache(false)
+            return nil
+          }
         }
+      if let result = loadedResult {
+        config.initialWorldMap = result.worldMap
+        loadedMap = true
+        loadedGrids = result.grids
       }
     }
     // sceneDepth は未使用のため無効化し、LiDAR 深度フレーム生成による発熱・電力を削減
@@ -518,8 +545,20 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? bundleUrl.setResourceValues(values)
+            self.stateLock.lock()
+            let epochStillValid = (self.mapPersistenceEpoch == expectedEpoch)
+            if epochStillValid {
+              self.hasSavedWorldMapCache = true
+            }
+            self.stateLock.unlock()
+            guard epochStillValid else {
+              try? FileManager.default.removeItem(at: bundleUrl)
+              DispatchQueue.main.async {
+                result(["saved": false, "reason": "stale_map_epoch"])
+              }
+              return
+            }
             Self.removeLegacyWorldFiles()
-            self.setHasSavedWorldMapCache(true)
             DispatchQueue.main.async {
               result(["saved": true])
             }
@@ -539,13 +578,18 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         DispatchQueue.main.async { result(nil) }
         return
       }
-      _ = self.bumpMapPersistenceEpoch()
+      let clearEpoch = self.bumpMapPersistenceEpoch()
       self.setHasSavedWorldMapCache(false)
       self.loadedInitialWorldMap = false
       self.relocalizedFromSavedMap = false
       self.worldIoQueue.async {
         try? FileManager.default.removeItem(at: Self.worldBundleFileURL())
         Self.removeLegacyWorldFiles()
+        self.stateLock.lock()
+        if self.mapPersistenceEpoch == clearEpoch {
+          self.hasSavedWorldMapCache = false
+        }
+        self.stateLock.unlock()
         DispatchQueue.main.async { result(nil) }
       }
     }
@@ -565,11 +609,11 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       self.session = nil
       self.stateLock.lock()
       self.streamEpoch &+= 1
+      self.visionEpoch &+= 1
       self.latestSnapshotImage = nil
       self.latestSnapshotTimestamp = 0
       self.latestLidarMeshActive = false
       self.personDetectionEnabled = false
-      self.visionBusy = false
       self.clearCachedVisionLocked()
       self.stateLock.unlock()
       DispatchQueue.main.async { result(nil) }
@@ -622,11 +666,11 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     lastSnapshotTime = 0
     stateLock.lock()
     streamEpoch &+= 1
+    visionEpoch &+= 1
     latestSnapshotImage = nil
     latestSnapshotTimestamp = 0
     latestFloorY = -0.11
     latestLidarMeshActive = lidarActive
-    visionBusy = false
     clearCachedVisionLocked()
     stateLock.unlock()
   }
@@ -740,15 +784,23 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
           latestFloorY = estimatedFloorY
           let shouldRunVision =
             personDetectionEnabled && !visionBusy && (now - lastVisionTime >= 0.40)
+          var expectedVisionEpoch: UInt64 = 0
           if shouldRunVision {
             visionBusy = true
             lastVisionTime = now
+            expectedVisionEpoch = visionEpoch
           }
           stateLock.unlock()
           if shouldRunVision {
             let cgImg = rasterized.cgImage
+            let minEventInterval = eventMinIntervalSec
             visionQueue.async { [weak self] in
-              self?.runSpatialVisionDetection(on: cgImg)
+              self?.runSpatialVisionDetection(
+                on: cgImg,
+                epoch: expectedVisionEpoch,
+                eventMinIntervalSec: minEventInterval,
+                now: now
+              )
             }
           }
         }
@@ -944,18 +996,26 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     latestPersonWidth = 0.0
     latestPersonHeight = 0.0
     latestRecognizedPersonName = ""
+    lastSpatialFaceIdTime = 0
   }
 
-  private func runSpatialVisionDetection(on cgImage: CGImage) {
+  private func runSpatialVisionDetection(
+    on cgImage: CGImage,
+    epoch expectedEpoch: UInt64,
+    eventMinIntervalSec: Double,
+    now: CFAbsoluteTime
+  ) {
     defer {
       stateLock.lock()
       visionBusy = false
       stateLock.unlock()
     }
     stateLock.lock()
-    let stillEnabled = personDetectionEnabled
+    let stillValid = personDetectionEnabled && visionEpoch == expectedEpoch
+    let lastFaceIdTs = lastSpatialFaceIdTime
+    let prevRecognizedName = latestRecognizedPersonName
     stateLock.unlock()
-    guard stillEnabled else { return }
+    guard stillValid else { return }
 
     autoreleasepool {
       let faceRequest = reusableFaceRectRequest
@@ -991,17 +1051,31 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         let cy = targetBox.map { Double(1.0 - $0.midY) } ?? 0.5
         let width = targetBox.map { Double($0.width) } ?? 0.0
         let height = targetBox.map { Double($0.height) } ?? 0.0
-        var recognizedPersonName = ""
+        var recognizedPersonName = prevRecognizedName
         if let face = largestFace,
           face.boundingBox.width >= 0.10,
-          FaceIdentityStore.shared.hasEnrolledPeople,
-          let match = FaceIdentityStore.shared.identifyFace(in: cgImage, faceBox: face.boundingBox)
+          eventMinIntervalSec < 0.25,
+          FaceIdentityStore.shared.hasEnrolledPeople
         {
-          recognizedPersonName = match.name
+          let cooldown: Double = prevRecognizedName.isEmpty ? 1.2 : 3.5
+          if (now - lastFaceIdTs) >= cooldown {
+            if let match = FaceIdentityStore.shared.identifyFace(in: cgImage, faceBox: face.boundingBox) {
+              recognizedPersonName = match.name
+            } else {
+              recognizedPersonName = ""
+            }
+            stateLock.lock()
+            if personDetectionEnabled && visionEpoch == expectedEpoch {
+              lastSpatialFaceIdTime = now
+            }
+            stateLock.unlock()
+          }
+        } else {
+          recognizedPersonName = ""
         }
 
         stateLock.lock()
-        if personDetectionEnabled {
+        if personDetectionEnabled && visionEpoch == expectedEpoch {
           latestFaceDetected = faceDetected
           latestPersonDetected = personDetected
           latestTargetCx = cx

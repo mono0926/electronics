@@ -175,31 +175,43 @@ extension RobotControllerCompanion on RobotController {
     if (decision.type == AutonomousIntentType.none) {
       return;
     }
+    // 既におひるね中（sleepy）の場合は 14 秒周期で napDoze の揺れ・チャイムを繰り返さない
+    if (decision.type == AutonomousIntentType.napDoze &&
+        _ui.mood == RobotMood.sleepy) {
+      return;
+    }
     _lastAutonomousActionAt = now;
+    final isNap = decision.type == AutonomousIntentType.napDoze;
     _ui = _ui.copyWith(
       drives: _ui.drives.onInteraction(
+        energyDelta: isNap ? 0.0 : 0.04,
         curiosityDelta: -0.14,
         affectionDelta: -0.06,
         playfulnessDelta: -0.06,
       ),
     );
 
-    if (decision.behavior != null) {
+    if (decision.behavior != null && !isNap) {
       unawaited(
         performBehavior(
           decision.behavior!,
           customThought: decision.thoughtText,
         ),
       );
+    } else if (isNap) {
+      _ui = _ui.copyWith(mood: RobotMood.sleepy);
+      if (decision.thoughtEmoji != null && decision.thoughtText != null) {
+        _showThought(decision.thoughtEmoji!, decision.thoughtText!);
+      }
+      if (decision.sound != null && !_ui.isNightMode) {
+        unawaited(_playEffect(decision.sound!));
+      }
     } else {
       if (decision.sound != null) {
         unawaited(_playEffect(decision.sound!));
       }
       if (decision.thoughtEmoji != null && decision.thoughtText != null) {
         _showThought(decision.thoughtEmoji!, decision.thoughtText!);
-      }
-      if (decision.type == AutonomousIntentType.napDoze) {
-        _ui = _ui.copyWith(mood: RobotMood.sleepy);
       }
     }
 
@@ -372,14 +384,19 @@ extension RobotControllerCompanion on RobotController {
           _live.sendText('[身体感覚] 今、人に抱っこされて持ち上げられました！びっくり嬉しそうに短く言ってね。');
         }
       case BodyPostureEvent.putDown:
+        final isQuietOrHot =
+            _ui.isNightMode ||
+            _ui.thermalLevel == DeviceThermalLevel.critical;
         _ui = _ui.copyWith(
           isPickedUp: false,
-          mood: _ui.liveConnected ? RobotMood.listening : RobotMood.happy,
-          statusBanner: _ui.liveConnected
-              ? _connectedBanner(_ui.settings)
-              : _defaultBanner(_ui.settings),
+          mood: isQuietOrHot
+              ? _restingMood()
+              : (_ui.liveConnected ? RobotMood.listening : RobotMood.happy),
+          statusBanner: _restingBanner(),
         );
-        unawaited(_playEffect(RobotSoundEffect.happy));
+        if (!isQuietOrHot) {
+          unawaited(_playEffect(RobotSoundEffect.happy));
+        }
         _showThought('🐾', '着地したよ、安心〜');
       case BodyPostureEvent.shaken:
         _lastActivityAt = DateTime.now();
@@ -588,42 +605,44 @@ extension RobotControllerCompanion on RobotController {
           _ui.telemetry.isEstopActive) {
         return false;
       }
-      // 保存済みマップからの起動時は座標系一致（再ローカライズ）を待機し、
-      // 未整列のままタイムアウトした場合は安全側（fail-closed）で走行を中止する
-      if (!_ui.spatial.isDemoSimulated && _ui.spatial.hasSavedWorldMap) {
-        final spatialEpoch = _spatialEpoch;
-        final navEpoch = _navEpoch;
-        final deadline = DateTime.now().add(
-          _ref.read(relocalizeTimeoutProvider),
+    }
+    // 既存起動中も含め、保存済みマップ使用時は座標系一致（再ローカライズ）を必ず待機し、
+    // 未整列のままタイムアウトした場合は安全側（fail-closed）で走行を中止する
+    if (!_ui.spatial.isDemoSimulated &&
+        _ui.spatial.hasSavedWorldMap &&
+        !_ui.spatial.relocalizedFromSavedMap) {
+      final spatialEpoch = _spatialEpoch;
+      final navEpoch = _navEpoch;
+      final deadline = DateTime.now().add(
+        _ref.read(relocalizeTimeoutProvider),
+      );
+      while (_ref.mounted &&
+          _ui.spatial.isActive &&
+          spatialEpoch == _spatialEpoch &&
+          navEpoch == _navEpoch &&
+          !_ui.isPickedUp &&
+          !_ui.telemetry.isCliffBlocked &&
+          !_ui.telemetry.isEstopActive &&
+          !_ui.spatial.relocalizedFromSavedMap &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      if (!_ref.mounted ||
+          !_ui.spatial.isActive ||
+          spatialEpoch != _spatialEpoch ||
+          navEpoch != _navEpoch ||
+          _ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
+        return false;
+      }
+      if (!_ui.spatial.relocalizedFromSavedMap) {
+        _ui = _ui.copyWith(
+          statusBanner:
+              '保存済みマップの位置合わせが完了しなかったため「${place.name}」への移動を中止しました',
         );
-        while (_ref.mounted &&
-            _ui.spatial.isActive &&
-            spatialEpoch == _spatialEpoch &&
-            navEpoch == _navEpoch &&
-            !_ui.isPickedUp &&
-            !_ui.telemetry.isCliffBlocked &&
-            !_ui.telemetry.isEstopActive &&
-            !_ui.spatial.relocalizedFromSavedMap &&
-            DateTime.now().isBefore(deadline)) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-        if (!_ref.mounted ||
-            !_ui.spatial.isActive ||
-            spatialEpoch != _spatialEpoch ||
-            navEpoch != _navEpoch ||
-            _ui.isPickedUp ||
-            _ui.telemetry.isCliffBlocked ||
-            _ui.telemetry.isEstopActive) {
-          return false;
-        }
-        if (!_ui.spatial.relocalizedFromSavedMap) {
-          _ui = _ui.copyWith(
-            statusBanner:
-                '保存済みマップの位置合わせが完了しなかったため「${place.name}」への移動を中止しました',
-          );
-          _showThought('🧭', 'お部屋の位置合わせがまだみたい…もう少し見回すね');
-          return false;
-        }
+        _showThought('🧭', 'お部屋の位置合わせがまだみたい…もう少し見回すね');
+        return false;
       }
     }
     if (!_ref.mounted ||
@@ -654,6 +673,12 @@ extension RobotControllerCompanion on RobotController {
     bool forcePersist = false,
   }) {
     if (!_ref.mounted) {
+      return;
+    }
+    // 初期メモリロード完了前のイベントは空スナップショットで既存データを上書きしないよう仮蓄積する
+    if (!_memoryLoaded) {
+      _pendingPreloadBondXp += xpDelta;
+      _pendingPreloadPetCount += petDelta;
       return;
     }
     final now = DateTime.now();

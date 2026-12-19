@@ -633,7 +633,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     previewSfxEngine = nil
     if previewSfxOwnsSession {
       previewSfxOwnsSession = false
-      if AudioSessionCoordinator.shared.release(.previewSfx) {
+      _ = AudioSessionCoordinator.shared.releaseAndDeactivate(.previewSfx) {
         try? AVAudioSession.sharedInstance().setActive(
           false,
           options: [.notifyOthersOnDeactivation]
@@ -703,16 +703,17 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     isConfiguringSession = true
     defer { isConfiguringSession = false }
 
-    AudioSessionCoordinator.shared.forceAcquireLiveAudio()
-    let session = AVAudioSession.sharedInstance()
-    try session.setCategory(
-      .playAndRecord,
-      mode: .videoChat,
-      options: [.defaultToSpeaker, .allowBluetoothHFP]
-    )
-    try session.setPreferredSampleRate(48000)
-    try session.setPreferredIOBufferDuration(0.02)
-    try session.setActive(true)
+    _ = try AudioSessionCoordinator.shared.acquireAndConfigure(.liveAudio) {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(
+        .playAndRecord,
+        mode: .videoChat,
+        options: [.defaultToSpeaker, .allowBluetoothHFP]
+      )
+      try session.setPreferredSampleRate(48000)
+      try session.setPreferredIOBufferDuration(0.02)
+      try session.setActive(true)
+    }
 
     let engine = AVAudioEngine()
     let outFmt = AVAudioFormat(
@@ -853,11 +854,13 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         self.isCapturing = true
         DispatchQueue.main.async { result(true) }
       } catch {
-        if !self.isCapturing, AudioSessionCoordinator.shared.release(.liveAudio) {
-          try? AVAudioSession.sharedInstance().setActive(
-            false,
-            options: .notifyOthersOnDeactivation
-          )
+        if !self.isCapturing {
+          _ = AudioSessionCoordinator.shared.releaseAndDeactivate(.liveAudio) {
+            try? AVAudioSession.sharedInstance().setActive(
+              false,
+              options: .notifyOthersOnDeactivation
+            )
+          }
         }
         DispatchQueue.main.async {
           result(
@@ -882,7 +885,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       AmbientSoundClassifier.shared.setSfxSuppressed(false)
       AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
       AmbientSoundClassifier.shared.reset()
-      if AudioSessionCoordinator.shared.release(.liveAudio) {
+      _ = AudioSessionCoordinator.shared.releaseAndDeactivate(.liveAudio) {
         try? AVAudioSession.sharedInstance().setActive(
           false,
           options: .notifyOthersOnDeactivation
@@ -1096,17 +1099,16 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       self.sfxSuppressEpoch &+= 1
       let expectedEpoch = self.sfxSuppressEpoch
       AmbientSoundClassifier.shared.setSfxSuppressed(true)
-      if AudioSessionCoordinator.shared.acquire(.previewSfx) {
-        self.previewSfxOwnsSession = true
-        let session = AVAudioSession.sharedInstance()
-        do {
+      do {
+        let acquired = try AudioSessionCoordinator.shared.acquireAndConfigure(.previewSfx) {
+          let session = AVAudioSession.sharedInstance()
           try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
           try session.setActive(true)
-        } catch {
-          NSLog("[LiveAudioPlugin] Preview SFX failed: %@", error.localizedDescription)
-          self.previewSfxOwnsSession = false
-          _ = AudioSessionCoordinator.shared.release(.previewSfx)
         }
+        self.previewSfxOwnsSession = acquired
+      } catch {
+        NSLog("[LiveAudioPlugin] Preview SFX failed: %@", error.localizedDescription)
+        self.previewSfxOwnsSession = false
       }
 
       let tempEngine = AVAudioEngine()

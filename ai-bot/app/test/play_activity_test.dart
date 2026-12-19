@@ -32,10 +32,11 @@ import 'package:sensors_plus/sensors_plus.dart';
 Future<void> _waitUntil(
   bool Function() predicate, {
   Duration timeout = const Duration(seconds: 3),
+  Duration pollInterval = const Duration(milliseconds: 10),
 }) async {
   final deadline = DateTime.now().add(timeout);
   while (!predicate() && DateTime.now().isBefore(deadline)) {
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await Future<void>.delayed(pollInterval);
   }
 }
 
@@ -279,6 +280,7 @@ void main() {
       expect(container.read(robotControllerProvider).spatial.isActive, isFalse);
       expect(fakeAudio.playedEffects, contains('victory'));
 
+      // Round 1: プレイヤー チョキ vs ボット グー（_SequencedRandom[0] = rock）→ ボット勝ち
       // 5Hz 連続ピースフレームでもリアクション＆クールダウン中は二重発火せず 1 ラウンドのみ進む
       const peaceFrame = FaceDetectionResult(
         detected: true,
@@ -295,20 +297,17 @@ void main() {
         ..emitFace(peaceFrame)
         ..emitFace(peaceFrame);
       await Future<void>.delayed(const Duration(milliseconds: 40));
-      expect(
-        container.read(robotControllerProvider).playActivity.lastPlayerHand,
-        RpsHand.scissors,
-      );
-      expect(container.read(robotControllerProvider).playActivity.round, 2);
-      expect(
-        container
-            .read(robotControllerProvider)
-            .playActivity
-            .waitingForPlayerHand,
-        isFalse,
-      );
+      final rps1 = container.read(robotControllerProvider).playActivity;
+      expect(rps1.lastPlayerHand, RpsHand.scissors);
+      expect(rps1.botHand, RpsHand.rock);
+      expect(rps1.round, 2);
+      expect(rps1.botWins, 1);
+      expect(rps1.playerWins, 0);
+      expect(rps1.draws, 0);
+      expect(rps1.waitingForPlayerHand, isFalse);
 
-      // クールダウン完了後に再入力可能になり、全3パターンの勝敗を決定論的に検証
+      // Round 2: クールダウン完了後にプレイヤー グー vs ボット チョキ
+      // （_SequencedRandom[1] = scissors）→ プレイヤー勝ち
       await _waitUntil(
         () => container
             .read(robotControllerProvider)
@@ -335,11 +334,41 @@ void main() {
         ),
       );
       await Future<void>.delayed(const Duration(milliseconds: 60));
-      expect(
-        container.read(robotControllerProvider).playActivity.lastPlayerHand,
-        RpsHand.rock,
+      final rps2 = container.read(robotControllerProvider).playActivity;
+      expect(rps2.lastPlayerHand, RpsHand.rock);
+      expect(rps2.botHand, RpsHand.scissors);
+      expect(rps2.round, 3);
+      expect(rps2.playerWins, 1);
+      expect(rps2.botWins, 1);
+      expect(rps2.draws, 0);
+
+      // Round 3: プレイヤー パー vs ボット パー（_SequencedRandom[2] = paper）→ あいこ
+      await _waitUntil(
+        () => container
+            .read(robotControllerProvider)
+            .playActivity
+            .waitingForPlayerHand,
       );
-      expect(container.read(robotControllerProvider).playActivity.round, 3);
+      fakeCamera.emitFace(
+        const FaceDetectionResult(
+          detected: true,
+          centerX: 0.5,
+          centerY: 0.5,
+          width: 0.2,
+          height: 0.2,
+          dualCameraActive: true,
+          activeCamera: 'front',
+          handGesture: HandGesture.openPalm,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final rps3 = container.read(robotControllerProvider).playActivity;
+      expect(rps3.lastPlayerHand, RpsHand.paper);
+      expect(rps3.botHand, RpsHand.paper);
+      expect(rps3.round, 4);
+      expect(rps3.playerWins, 1);
+      expect(rps3.botWins, 1);
+      expect(rps3.draws, 1);
 
       // stop_play_activity ツール経由で終了できること
       fakeLive.emitToolCall(
@@ -524,13 +553,30 @@ void main() {
         );
         await ctrl.stopHideAndSeek();
 
-        // Live 接続時：直前にフレーム送信済みでも本人確認ショットは bypassGate で必ず送信される
+        // Live 接続時：直前（<1秒）にフレーム送信済みでレート制限中でも、本人確認ショットは bypassGate で必ず送信される
         fakeSpatial.supported = false;
         expect(await ctrl.startLiveSession(), isTrue);
         fakeLive.sentVideoFrames = 0;
+
+        // 先行フレームを 1 枚確定送信して VisualChangeGate._lastSentAt を直近時刻に更新する
+        fakeCamera.emitFace(
+          const FaceDetectionResult(
+            detected: true,
+            centerX: 0.5,
+            centerY: 0.5,
+            width: 0.2,
+            height: 0.2,
+            dualCameraActive: true,
+            activeCamera: 'front',
+            handGesture: HandGesture.openPalm,
+          ),
+        );
+        await _waitUntil(() => fakeLive.sentVideoFrames >= 1);
+        expect(fakeLive.sentVideoFrames, 1);
+
+        // 1 秒未満の直後にかくれんぼ探索 → 未識別顔検出で本人確認ショットが bypassGate により 2 枚目として送信される
         expect(
           await ctrl.startHideAndSeek(
-            countdownSec: 5,
             targetDescription: '緑の服の子',
           ),
           isTrue,
@@ -554,7 +600,38 @@ void main() {
           container.read(robotControllerProvider).hideAndSeek.phase,
           HideAndSeekPhase.verifyingTarget,
         );
-        expect(fakeLive.sentVideoFrames, greaterThanOrEqualTo(1));
+        expect(fakeLive.sentVideoFrames, 2);
+        await ctrl.stopHideAndSeek();
+
+        // DualCamera 経路でも後ろ姿・全身のみ（顔非検出: height=0, personHeight=0.45）で発見できること
+        await ctrl.stopLiveSession();
+        expect(await ctrl.startHideAndSeek(), isTrue);
+        await ctrl.startHideAndSeekSearchNow();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        const rearBodyOnly = FaceDetectionResult(
+          detected: false,
+          centerX: 0.5,
+          centerY: 0.5,
+          width: 0,
+          height: 0,
+          dualCameraActive: true,
+          activeCamera: 'rear',
+          personDetected: true,
+          personWidth: 0.22,
+          personHeight: 0.45,
+        );
+        fakeCamera
+          ..emitFace(rearBodyOnly)
+          ..emitFace(rearBodyOnly);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(
+          container.read(robotControllerProvider).hideAndSeek.phase,
+          HideAndSeekPhase.found,
+        );
+        expect(
+          container.read(robotControllerProvider).hideAndSeek.foundCount,
+          1,
+        );
         await ctrl.stopHideAndSeek();
       },
     );
@@ -567,10 +644,20 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 40));
         final ctrl = container.read(robotControllerProvider.notifier);
 
+        // 陽性対照：正常テレメトリ時は初回180°旋回完了後の振り返り（canTurnBack=true）で非ゼロ駆動が発生する
         expect(
           await ctrl.startPlayActivity(PlayActivityType.redLightGreenLight),
           isTrue,
         );
+        await _waitUntil(
+          () {
+            final s = container.read(robotControllerProvider);
+            return s.playActivity.redLightPhase ==
+                    RedLightPhase.countingBackTurned &&
+                !s.isTurning;
+          },
+        );
+        fakeBle.motorLog.clear();
         await _waitUntil(
           () =>
               container
@@ -582,6 +669,10 @@ void main() {
         expect(
           container.read(robotControllerProvider).playActivity.redLightPhase,
           RedLightPhase.watchingStillness,
+        );
+        expect(
+          fakeBle.motorLog.where((m) => m.left != 0 || m.right != 0),
+          isNotEmpty,
         );
 
         // 基準フレーム → 2フレーム連続で大きく動いたフレームで caughtMoving & botWins++
@@ -644,6 +735,43 @@ void main() {
         expect(
           container.read(robotControllerProvider).playActivity.playerWins,
           1,
+        );
+        await ctrl.stopPlayActivity();
+
+        // 安全検証（canTurnBack=false）：カウントダウン中に崖検知テレメトリが入ったら振り返り旋回を行わない
+        expect(
+          await ctrl.startPlayActivity(PlayActivityType.redLightGreenLight),
+          isTrue,
+        );
+        await _waitUntil(
+          () {
+            final s = container.read(robotControllerProvider);
+            return s.playActivity.redLightPhase ==
+                    RedLightPhase.countingBackTurned &&
+                !s.isTurning;
+          },
+        );
+        fakeBle.motorLog.clear();
+        fakeBle.emitTelemetry(
+          BotTelemetry(
+            frontMm: 1000,
+            rearMm: 1000,
+            safetyFlags: BleProtocol.flagCliffFront,
+            uptime100ms: 10,
+            receivedAt: DateTime.now(),
+          ),
+        );
+        await _waitUntil(
+          () =>
+              container
+                  .read(robotControllerProvider)
+                  .playActivity
+                  .redLightPhase ==
+              RedLightPhase.watchingStillness,
+        );
+        expect(
+          fakeBle.motorLog.where((m) => m.left != 0 || m.right != 0),
+          isEmpty,
         );
         await ctrl.stopPlayActivity();
       },
@@ -931,6 +1059,8 @@ class _FakePlayBleService() extends BleRobotService {
 
   @override
   Stream<BotTelemetry> get telemetryStream => _telemCtrl.stream;
+
+  void emitTelemetry(BotTelemetry telemetry) => _telemCtrl.add(telemetry);
 
   @override
   Future<void> sendMotor({

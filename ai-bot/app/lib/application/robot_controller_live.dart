@@ -656,6 +656,7 @@ extension RobotControllerLive on RobotController {
     'compose_custom_behavior',
     'perform_learned_skill',
     'set_follow_mode',
+    'inspect_detail',
     'start_spatial_exploration',
     'navigate_to_waypoint',
     'return_home',
@@ -707,11 +708,17 @@ extension RobotControllerLive on RobotController {
     var result = <String, dynamic>{'status': 'ok'};
     switch (call.name) {
       case 'move_robot':
-        if (_ui.hideAndSeek.isAntiCheatBlind) {
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
           result = {
             'queued': false,
-            'error': 'blocked_during_hide_and_seek_countdown',
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
           };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued': false, 'error': 'thermal_rest'};
           break;
         }
         final rawDir = _asString(call.args['direction'])?.trim();
@@ -747,11 +754,17 @@ extension RobotControllerLive on RobotController {
           },
         };
       case 'turn_angle':
-        if (_ui.hideAndSeek.isAntiCheatBlind) {
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
           result = {
             'queued': false,
-            'error': 'blocked_during_hide_and_seek_countdown',
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
           };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued': false, 'error': 'thermal_rest'};
           break;
         }
         final rawDeg = _asNum(call.args['degrees'])?.toDouble();
@@ -766,11 +779,17 @@ extension RobotControllerLive on RobotController {
         unawaited(_enqueueActions([_TurnAction(deg)]));
         result = {'queued': true, 'turned_degrees': deg};
       case 'run_action_sequence':
-        if (_ui.hideAndSeek.isAntiCheatBlind) {
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
           result = {
             'queued_steps': 0,
-            'error': 'blocked_during_hide_and_seek_countdown',
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
           };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued_steps': 0, 'error': 'thermal_rest'};
           break;
         }
         final rawSteps = call.args['steps'];
@@ -819,8 +838,16 @@ extension RobotControllerLive on RobotController {
           'person' => FollowMode.person,
           _ => FollowMode.off,
         };
+        if (followMode != FollowMode.off &&
+            ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {
+            'follow_mode': _ui.followMode.name,
+            'error': 'thermal_rest',
+          };
+          break;
+        }
         await setFollowMode(followMode);
-        result = {'follow_mode': followMode.name};
+        result = {'follow_mode': _ui.followMode.name};
       case 'save_memory':
         final category = _asString(call.args['category'])?.trim() ?? 'episode';
         final content = _asString(call.args['content']) ?? '';
@@ -874,11 +901,17 @@ extension RobotControllerLive on RobotController {
         setMood(mood);
         result = {'mood': mood.name};
       case 'do_happy_dance':
-        if (_ui.hideAndSeek.isAntiCheatBlind) {
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
           result = {
             'queued': false,
-            'error': 'blocked_during_hide_and_seek_countdown',
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
           };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'queued': false, 'error': 'thermal_rest'};
           break;
         }
         unawaited(_enqueueActions([const _DanceAction()]));
@@ -909,6 +942,13 @@ extension RobotControllerLive on RobotController {
         await stopSpatialExploration(autoTurnBack: autoTurnBack);
         result = {'stopped': true};
       case 'navigate_to_waypoint':
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'navigating': false,
+            'error': 'blocked_during_active_game',
+          };
+          break;
+        }
         final wpId = _asNum(call.args['waypoint_id'])?.toInt();
         final xM = _asNum(call.args['x_m'])?.toDouble();
         final zM = _asNum(call.args['z_m'])?.toDouble();
@@ -935,12 +975,30 @@ extension RobotControllerLive on RobotController {
           };
           break;
         }
+        if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+          result = {
+            'returning_home': false,
+            'error': 'blocked_during_active_game',
+          };
+          break;
+        }
         final ok = await returnHome();
         result = {
           'returning_home': ok,
           'waypoint_count': _ui.spatial.plannedPath.length,
         };
       case 'inspect_detail':
+        if (_ui.hideAndSeek.isAntiCheatBlind) {
+          result = {
+            'captured': false,
+            'error': 'blocked_during_hide_and_seek_countdown',
+          };
+          break;
+        }
+        if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+          result = {'captured': false, 'error': 'thermal_rest'};
+          break;
+        }
         final autoTurn180 = _asBool(call.args['auto_turn_180']) ?? false;
         final res = await captureInspectDetailPreview(
           autoTurn180: autoTurn180,
@@ -1068,6 +1126,15 @@ extension RobotControllerLive on RobotController {
         );
         result = {'resolved': resolved, 'is_target': isTarget};
       case 'compose_custom_behavior':
+        if (_ui.hideAndSeek.isAntiCheatBlind || _ui.playActivity.isActive) {
+          result = {
+            'performed': false,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
         final plan = CustomBehaviorPlan.fromMap(call.args);
         final ok = await performCustomBehavior(plan, awaitMotion: false);
         result = {
@@ -1078,6 +1145,15 @@ extension RobotControllerLive on RobotController {
           'saved_as_skill': plan.saveAsSkill,
         };
       case 'perform_learned_skill':
+        if (_ui.hideAndSeek.isAntiCheatBlind || _ui.playActivity.isActive) {
+          result = {
+            'performed': false,
+            'error': _ui.hideAndSeek.isAntiCheatBlind
+                ? 'blocked_during_hide_and_seek_countdown'
+                : 'blocked_during_active_game',
+          };
+          break;
+        }
         final name = _asString(call.args['name'])?.trim() ?? '';
         if (name.isEmpty) {
           result = {'performed': false, 'error': 'missing skill name'};
@@ -1097,7 +1173,7 @@ extension RobotControllerLive on RobotController {
         final enrollRes = await enrollCurrentFace(name);
         result = {
           'enrolled': enrollRes.enrolled,
-          'name': name,
+          'name': enrollRes.name,
           'sample_count': enrollRes.sampleCount,
           'message': enrollRes.message,
         };

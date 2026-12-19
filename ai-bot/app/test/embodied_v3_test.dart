@@ -370,6 +370,39 @@ void main() {
       },
     );
 
+    test(
+      'PathPlanner.advancePathIndex prevents U-turn corner skipping and '
+      'respects cross-track corridor',
+      () {
+        const uTurnPath = [
+          SpatialPoint(0, -0.7),
+          SpatialPoint(0.6, -0.7),
+          SpatialPoint(0.6, -0.3),
+        ];
+        // 頂点 0 (0.0, -0.7) 到達半径内 (0.22 <= 0.24) だが、
+        // 次線分 [(0.6,-0.7),(0.6,-0.3)] からは crossTrackDist=0.60 > 0.24 のため 1 止まり
+        final uIdx = PathPlanner.advancePathIndex(
+          pose: const SpatialPose(x: 0, z: -0.48),
+          path: uTurnPath,
+          currentIdx: 0,
+        );
+        expect(uIdx, 1);
+
+        // 障害物迂回線分 [(-0.3,-0.5),(0.25,-0.5)] に対し proj>=0.5 でも
+        // crossTrackDist=0.50 > 0.24 なら 0 に留まる
+        const detourPath = [
+          SpatialPoint(-0.3, -0.5),
+          SpatialPoint(0.25, -0.5),
+        ];
+        final detourIdx = PathPlanner.advancePathIndex(
+          pose: SpatialPose.origin,
+          path: detourPath,
+          currentIdx: 0,
+        );
+        expect(detourIdx, 0);
+      },
+    );
+
     test('OccupancyGrid extracts semantic furniture landmarks', () {
       final demo = OccupancyGrid.demoLivingRoom();
       final landmarks = demo.extractLandmarks();
@@ -904,6 +937,54 @@ void main() {
         expect(postedPayloads[1]['body'], contains('[家族]'));
       },
     );
+
+    test(
+      'CapabilityGapService.sanitizeForPublicIssue masks profile/place/'
+      'iterative honorifics, protects normal JP words, and ignores secret case',
+      () {
+        // profile 記憶・場所メモ・敬称+終助詞の反復除去
+        final stripped = CapabilityGapService.sanitizeForPublicIssue(
+          'タロウとハナコが一緒に遊んだ',
+          privateNames: const ['長男のタロウ', 'ハナコの部屋'],
+        );
+        expect(stripped, isNot(contains('タロウ')));
+        expect(stripped, isNot(contains('ハナコ')));
+        expect(stripped, contains('[家族]'));
+
+        final iterative = CapabilityGapService.sanitizeForPublicIssue(
+          'タロウが手を振った',
+          privateNames: const ['タロウくんだよ'],
+        );
+        expect(iterative, isNot(contains('タロウ')));
+        expect(iterative, contains('[家族]'));
+
+        // exactPrivateNames は日本語助詞で 1 文字分割せず通常語を破壊しない
+        final preserved = CapabilityGapService.sanitizeForPublicIssue(
+          'できないこととバナナの話',
+          exactPrivateNames: const ['はな', 'ともき', 'さとる'],
+        );
+        expect(preserved, 'できないこととバナナの話');
+
+        // 一方、未分割 1 文字登録名（「葵」）は確実にマスクされる
+        final singleCharMasked = CapabilityGapService.sanitizeForPublicIssue(
+          '葵が笑顔になった',
+          exactPrivateNames: const ['葵'],
+        );
+        expect(singleCharMasked, isNot(contains('葵')));
+        expect(singleCharMasked, contains('[家族]'));
+
+        // extraSecrets は大文字・小文字を区別せずマスクされる
+        final secretMasked = CapabilityGapService.sanitizeForPublicIssue(
+          'token=mycustomsecretkey42 / MYCUSTOMSECRETKEY42',
+          extraSecrets: const ['MyCustomSecretKey42'],
+        );
+        expect(
+          secretMasked.toLowerCase(),
+          isNot(contains('mycustomsecretkey42')),
+        );
+        expect(secretMasked, 'token=[REDACTED_TOKEN] / [REDACTED_TOKEN]');
+      },
+    );
   });
 
   group('V3 platform channel contracts & SettingsRepository', () {
@@ -1200,6 +1281,77 @@ void main() {
 
         await repo.clear();
         expect(repo.lastLoadFailed, isFalse);
+      },
+    );
+
+    test(
+      'MemoryRepository(SecureMemoryStore()) handles raw short payloads, '
+      'gzip >= 512 JP+emoji payloads, legacy uncompressed >= 512, and corrupt '
+      'gz1 data',
+      () async {
+        const storage = FlutterSecureStorage();
+        const key = 'ai_bot_persistent_memory_v1';
+        final repo = MemoryRepository(SecureMemoryStore());
+
+        // (a) < 512 chars -> 無圧縮保存・完全一致で復元
+        final shortSnap = BotMemorySnapshot.empty.addFact(
+          category: 'preference',
+          content: 'りんごが好き',
+        );
+        expect(shortSnap.toJsonString().length, lessThan(512));
+        await repo.save(shortSnap);
+        final rawShort = await storage.read(key: key);
+        expect(rawShort, isNotNull);
+        expect(rawShort, isNot(startsWith('gz1:')));
+        final loadedShort = await repo.load();
+        expect(repo.lastLoadFailed, isFalse);
+        expect(loadedShort.facts.map((f) => f.content), ['りんごが好き']);
+
+        // (b) >= 512 chars (日本語＋絵文字) -> gz1: 圧縮保存・劣化ゼロ復元
+        final factContents = [
+          for (var i = 0; i < 6; i++)
+            '🌟タロウとハナコのおさんぽ記録#$i 🎵 今日の公園は楽しかったよ！',
+        ];
+        var longSnap = BotMemorySnapshot.empty;
+        for (final content in factContents) {
+          longSnap = longSnap.addFact(category: 'episode', content: content);
+        }
+        expect(longSnap.toJsonString().length, greaterThanOrEqualTo(512));
+        await repo.save(longSnap);
+        final rawLong = await storage.read(key: key);
+        expect(rawLong, isNotNull);
+        expect(rawLong, startsWith('gz1:'));
+        final loadedLong = await repo.load();
+        expect(repo.lastLoadFailed, isFalse);
+        expect(
+          loadedLong.facts.map((f) => f.content).toList(),
+          factContents,
+        );
+        for (final fact in loadedLong.facts) {
+          _assertNoUnpairedSurrogates(fact.content);
+        }
+
+        // (c) 旧来の無圧縮 JSON (>= 512 chars) の後方互換読み込み
+        final legacyJson = longSnap.toJsonString();
+        expect(legacyJson.length, greaterThanOrEqualTo(512));
+        expect(legacyJson, isNot(startsWith('gz1:')));
+        await storage.write(key: key, value: legacyJson);
+        final loadedLegacy = await repo.load();
+        expect(repo.lastLoadFailed, isFalse);
+        expect(
+          loadedLegacy.facts.map((f) => f.content).toList(),
+          factContents,
+        );
+
+        // (d) 破損した gz1: データ -> 例外なし・空スナップショット・lastLoadFailed=true
+        await storage.write(key: key, value: 'gz1:!!!');
+        final loadedCorrupt = await repo.load();
+        expect(repo.lastLoadFailed, isTrue);
+        expect(loadedCorrupt.facts, isEmpty);
+        expect(loadedCorrupt.places, isEmpty);
+        expect(loadedCorrupt.skills, isEmpty);
+        expect(loadedCorrupt.diaryEntries, isEmpty);
+        expect(loadedCorrupt.capabilityGaps, isEmpty);
       },
     );
 
@@ -2318,6 +2470,7 @@ void main() {
         final enrolledArg = camera.enrolledNameLog.last;
         expect(enrolledArg, isNot(contains('\n')));
         expect(enrolledArg.runes.length, lessThanOrEqualTo(24));
+        expect(live.responseFor('face_sanitize')?['name'], enrolledArg);
 
         // enroll_family_face: no_face_detected -> false
         camera.nextEnrollError = 'no_face_detected';
@@ -2428,13 +2581,14 @@ void main() {
       '_memorySaveQueue serializes writes and corruption guard blocks '
       'overwriting unreadable storage',
       () async {
-        // 1. 遅延の逆転する連続書き込み（1件目 60ms、2件目 5ms）
+        // 1. _toolCallQueue を経由しない並行永続化（遅延の逆転: 1件目 60ms、2件目 5ms）
         final delayedStore = _DelayedMemoryStore(delaysMs: [60, 5]);
+        final c1Spatial = _FakeV3Spatial()..supported = false;
         final c1 = ProviderContainer(
           overrides: [
             bleServiceProvider.overrideWithValue(_FakeV3Ble()),
             dualCameraServiceProvider.overrideWithValue(_FakeV3Camera()),
-            arkitSpatialServiceProvider.overrideWithValue(_FakeV3Spatial()),
+            arkitSpatialServiceProvider.overrideWithValue(c1Spatial),
             liveAudioServiceProvider.overrideWithValue(_FakeV3Audio()),
             geminiLiveServiceProvider.overrideWithValue(_FakeV3Live()),
             ambientSoundServiceProvider.overrideWithValue(_FakeAmbientSound()),
@@ -2448,33 +2602,20 @@ void main() {
         addTearDown(c1.dispose);
         final ctrl1 = c1.read(robotControllerProvider.notifier);
         await Future<void>.delayed(const Duration(milliseconds: 40));
-        await ctrl1.updateSettings(
-          c1.read(robotControllerProvider).settings.copyWith(
-            apiKey: 'AIzaDummySecretKey999',
-          ),
-        );
-        final live1 =
-            c1.read(geminiLiveServiceProvider) as _FakeV3Live;
-        expect(await ctrl1.startLiveSession(), isTrue);
-        live1.emitToolCalls(const [
-          GeminiToolCall(
-            id: 'mem_old',
-            name: 'save_memory',
-            args: {'category': 'episode', 'content': '古い1件目'},
-          ),
-          GeminiToolCall(
-            id: 'mem_new',
-            name: 'save_memory',
-            args: {'category': 'episode', 'content': '新しい2件目'},
-          ),
+        expect(await ctrl1.startSpatialExploration(autoTurn180: false), isTrue);
+        final saveResults = await Future.wait([
+          ctrl1.rememberCurrentPlace('スポットA'),
+          ctrl1.rememberCurrentPlace('スポットB'),
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 160));
+        expect(saveResults, [true, true]);
+        expect(delayedStore.writeCount, 2);
+        expect(delayedStore.maxConcurrentWrites, 1);
         final finalStored = BotMemorySnapshot.fromJsonString(
           delayedStore.latestValue ?? '{}',
         );
         expect(
-          finalStored.facts.map((f) => f.content),
-          containsAll(['古い1件目', '新しい2件目']),
+          finalStored.places.map((p) => p.name),
+          containsAll(['スポットA', 'スポットB']),
         );
 
         // 2. 破損 JSON 読み込み失敗中は自動保存による上書きをブロックし、clearAllMemories 後に解除
@@ -2520,6 +2661,507 @@ void main() {
 
         await ctrl2.clearAllMemories();
         expect(corruptRepo.lastLoadFailed, isFalse);
+      },
+    );
+
+    test(
+      'compose_custom_behavior & perform_learned_skill drive motors on clear '
+      'floor and block on cliff, pickup, and hide-and-seek countdown',
+      () async {
+        final localBle = _FakeV3Ble();
+        final localCam = _FakeV3Camera();
+        final localSpatial = _FakeV3Spatial();
+        final localAudio = _FakeV3Audio();
+        final localLive = _FakeV3Live();
+        final localAmbient = _FakeAmbientSound();
+        final localEnv = _FakeDeviceEnv();
+        final localAccel = StreamController<AccelerometerEvent>.broadcast();
+        final localContainer = ProviderContainer(
+          overrides: [
+            bleServiceProvider.overrideWithValue(localBle),
+            dualCameraServiceProvider.overrideWithValue(localCam),
+            arkitSpatialServiceProvider.overrideWithValue(localSpatial),
+            liveAudioServiceProvider.overrideWithValue(localAudio),
+            geminiLiveServiceProvider.overrideWithValue(localLive),
+            ambientSoundServiceProvider.overrideWithValue(localAmbient),
+            deviceEnvServiceProvider.overrideWithValue(localEnv),
+            accelerometerStreamProvider.overrideWithValue(localAccel.stream),
+            bodySenseConfirmDurationProvider.overrideWithValue(Duration.zero),
+            memoryRepositoryProvider.overrideWithValue(
+              MemoryRepository(InMemoryKeyValueStore()),
+            ),
+          ],
+        );
+        addTearDown(() async {
+          localContainer.dispose();
+          await localBle.dispose();
+          await localCam.dispose();
+          await localSpatial.dispose();
+          await localAudio.dispose();
+          await localLive.dispose();
+          await localAmbient.dispose();
+          await localEnv.dispose();
+          await localAccel.close();
+        });
+
+        final ctrl = localContainer.read(robotControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await ctrl.updateSettings(
+          localContainer.read(robotControllerProvider).settings.copyWith(
+            apiKey: 'AIzaDummySecretKey999',
+          ),
+        );
+        expect(await ctrl.startLiveSession(), isTrue);
+
+        const skillArgs = <String, dynamic>{
+          'name': 'くるりんドライブ',
+          'mood': 'happy',
+          'save_as_skill': true,
+          'steps': [
+            {
+              'type': 'drive_arc',
+              'left_pct': 40,
+              'right_pct': 20,
+              'duration_ms': 120,
+            },
+            {'type': 'turn', 'degrees': 30},
+          ],
+        };
+
+        // 陽性対照: compose_custom_behavior + perform_learned_skill が
+        // 実駆動し (0, 0) で停止
+        localBle
+          ..motorLog.clear()
+          ..emitTelemetry(
+            const BotTelemetry(
+              frontMm: 900,
+              rearMm: 900,
+              safetyFlags: 0,
+              uptime100ms: 10,
+            ),
+          );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'cb_ok',
+            name: 'compose_custom_behavior',
+            args: skillArgs,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        expect(localLive.responseFor('cb_ok')?['performed'], isTrue);
+        final composeNonZero = localBle.motorLog.where(
+          (m) => m.leftPct != 0 || m.rightPct != 0,
+        );
+        expect(composeNonZero, isNotEmpty);
+        expect(localBle.motorLog.last.leftPct, 0);
+        expect(localBle.motorLog.last.rightPct, 0);
+
+        localBle.motorLog.clear();
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'ps_ok',
+            name: 'perform_learned_skill',
+            args: {'name': 'くるりんドライブ'},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        expect(localLive.responseFor('ps_ok')?['performed'], isTrue);
+        final replayNonZero = localBle.motorLog.where(
+          (m) => m.leftPct != 0 || m.rightPct != 0,
+        );
+        expect(replayNonZero, isNotEmpty);
+        expect(localBle.motorLog.last.leftPct, 0);
+        expect(localBle.motorLog.last.rightPct, 0);
+
+        // (a) 段差検知 (isCliffBlocked) -> 非ゼロ駆動指令ゼロ
+        localBle
+          ..motorLog.clear()
+          ..emitTelemetry(
+            const BotTelemetry(
+              frontMm: 900,
+              rearMm: 900,
+              safetyFlags: BleProtocol.flagCliffFront,
+              uptime100ms: 11,
+            ),
+          );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'cb_cliff',
+            name: 'compose_custom_behavior',
+            args: skillArgs,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'ps_cliff',
+            name: 'perform_learned_skill',
+            args: {'name': 'くるりんドライブ'},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(
+          localBle.motorLog.where((m) => m.leftPct != 0 || m.rightPct != 0),
+          isEmpty,
+        );
+
+        // (b) 持ち上げ検知 (isPickedUp) -> 非ゼロ駆動指令ゼロ
+        localBle.emitTelemetry(
+          const BotTelemetry(
+            frontMm: 900,
+            rearMm: 900,
+            safetyFlags: 0,
+            uptime100ms: 12,
+          ),
+        );
+        localAccel.add(AccelerometerEvent(0, 9.8, 0, DateTime(2026, 12, 19)));
+        for (var i = 0; i < 3; i++) {
+          localAccel.add(AccelerometerEvent(9.8, 0, 0, DateTime(2026, 12, 19)));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(localContainer.read(robotControllerProvider).isPickedUp, isTrue);
+        localBle.motorLog.clear();
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'cb_pickup',
+            name: 'compose_custom_behavior',
+            args: skillArgs,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'ps_pickup',
+            name: 'perform_learned_skill',
+            args: {'name': 'くるりんドライブ'},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(
+          localBle.motorLog.where((m) => m.leftPct != 0 || m.rightPct != 0),
+          isEmpty,
+        );
+
+        // 持ち上げ解除
+        for (var i = 0; i < 3; i++) {
+          localAccel.add(AccelerometerEvent(0, 9.8, 0, DateTime(2026, 12, 19)));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(
+          localContainer.read(robotControllerProvider).isPickedUp,
+          isFalse,
+        );
+
+        // (c) かくれんぼカウントダウン中 (isAntiCheatBlind) -> 実行拒否・駆動ゼロ・sleepy 維持
+        expect(await ctrl.startHideAndSeek(), isTrue);
+        expect(
+          localContainer
+              .read(robotControllerProvider)
+              .hideAndSeek
+              .isAntiCheatBlind,
+          isTrue,
+        );
+        expect(
+          localContainer.read(robotControllerProvider).mood,
+          RobotMood.sleepy,
+        );
+        localBle.motorLog.clear();
+        localLive
+          ..emitToolCall(
+            const GeminiToolCall(
+              id: 'cb_blind',
+              name: 'compose_custom_behavior',
+              args: skillArgs,
+            ),
+          )
+          ..emitToolCall(
+            const GeminiToolCall(
+              id: 'ps_blind',
+              name: 'perform_learned_skill',
+              args: {'name': 'くるりんドライブ'},
+            ),
+          );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(localLive.responseFor('cb_blind')?['performed'], isFalse);
+        expect(
+          localLive.responseFor('cb_blind')?['error'],
+          'blocked_during_hide_and_seek_countdown',
+        );
+        expect(localLive.responseFor('ps_blind')?['performed'], isFalse);
+        expect(
+          localLive.responseFor('ps_blind')?['error'],
+          'blocked_during_hide_and_seek_countdown',
+        );
+        expect(
+          localBle.motorLog.where((m) => m.leftPct != 0 || m.rightPct != 0),
+          isEmpty,
+        );
+        expect(
+          localContainer.read(robotControllerProvider).mood,
+          RobotMood.sleepy,
+        );
+      },
+    );
+
+    test(
+      'capability gap sanitizes at local record time and HTTP 500 releases '
+      'lock without consuming auto-file quota',
+      () async {
+        final localBle = _FakeV3Ble();
+        final localCam = _FakeV3Camera();
+        final localSpatial = _FakeV3Spatial();
+        final localAudio = _FakeV3Audio();
+        final localLive = _FakeV3Live();
+        final localAmbient = _FakeAmbientSound();
+        final localEnv = _FakeDeviceEnv();
+        final localAccel = StreamController<AccelerometerEvent>.broadcast();
+        final postBodies = <String>[];
+        final responseQueue = <int>[500, 201, 500, 500, 201, 201, 201];
+        var postIndex = 0;
+
+        final localContainer = ProviderContainer(
+          overrides: [
+            bleServiceProvider.overrideWithValue(localBle),
+            dualCameraServiceProvider.overrideWithValue(localCam),
+            arkitSpatialServiceProvider.overrideWithValue(localSpatial),
+            liveAudioServiceProvider.overrideWithValue(localAudio),
+            geminiLiveServiceProvider.overrideWithValue(localLive),
+            ambientSoundServiceProvider.overrideWithValue(localAmbient),
+            deviceEnvServiceProvider.overrideWithValue(localEnv),
+            capabilityGapServiceProvider.overrideWithValue(
+              CapabilityGapService(
+                postJson: (uri, headers, body) async {
+                  postBodies.add(body);
+                  final status = postIndex < responseQueue.length
+                      ? responseQueue[postIndex++]
+                      : 201;
+                  if (status >= 200 && status < 300) {
+                    return (
+                      statusCode: status,
+                      body: jsonEncode({
+                        'number': 200 + postBodies.length,
+                        'html_url':
+                            'https://github.com/mono0926/electronics/issues/${200 + postBodies.length}',
+                      }),
+                    );
+                  }
+                  return (statusCode: status, body: '{"message":"error"}');
+                },
+              ),
+            ),
+            accelerometerStreamProvider.overrideWithValue(localAccel.stream),
+            memoryRepositoryProvider.overrideWithValue(
+              MemoryRepository(InMemoryKeyValueStore()),
+            ),
+          ],
+        );
+        addTearDown(() async {
+          localContainer.dispose();
+          await localBle.dispose();
+          await localCam.dispose();
+          await localSpatial.dispose();
+          await localAudio.dispose();
+          await localLive.dispose();
+          await localAmbient.dispose();
+          await localEnv.dispose();
+          await localAccel.close();
+        });
+
+        final ctrl = localContainer.read(robotControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await ctrl.updateSettings(
+          localContainer.read(robotControllerProvider).settings.copyWith(
+            apiKey: 'AIzaDummySecretKey999',
+            blePin: '918273',
+            ephemeralToken: 'ephem_tok_secret_777',
+            githubToken: 'ghp_fake_token_123456',
+            githubRepo: 'mono0926/electronics',
+            autoFileCapabilityGap: false,
+          ),
+        );
+        expect(await ctrl.startLiveSession(), isTrue);
+
+        // 1. ローカル保存時点でのサニタイズ（大文字 'Profile' カテゴリ＋顔名＋シークレット）
+        await ctrl.enrollCurrentFace('ハナコ');
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'mem_profile_upper',
+            name: 'save_memory',
+            args: {'category': 'Profile', 'content': '長男のタロウ'},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        localLive.emitToolCall(
+          const GeminiToolCall(
+            id: 'gap_local_scrub',
+            name: 'report_capability_gap',
+            args: {
+              'title': 'タロウとハナコの遊び',
+              'user_request': '918273 と ephem_tok_secret_777 でタロウを呼んで',
+              'improvised_action': 'ハナコ向けに代替ダンス',
+              'proposed_implementation': '専用モード追加',
+            },
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final gap = localContainer
+            .read(robotControllerProvider)
+            .capabilityGaps
+            .single;
+        for (final leaked in const [
+          'タロウ',
+          'ハナコ',
+          '918273',
+          'ephem_tok_secret_777',
+        ]) {
+          expect(gap.title, isNot(contains(leaked)));
+          expect(gap.userRequest, isNot(contains(leaked)));
+          expect(gap.improvisedAction, isNot(contains(leaked)));
+        }
+
+        // その後、記憶削除・顔削除・シークレット変更を行ってから手動起票
+        await ctrl.clearFactsOnly();
+        await ctrl.deleteEnrolledFace('ハナコ');
+        await ctrl.updateSettings(
+          localContainer.read(robotControllerProvider).settings.copyWith(
+            blePin: '135790',
+            ephemeralToken: 'rotated_ephem_tok_888',
+          ),
+        );
+
+        // HTTP 500 -> isFiled=false & ロック解放 -> リトライ HTTP 201 で成功
+        final failRes = await ctrl.filePendingCapabilityGap(gap.id);
+        expect(failRes.filed, isFalse);
+        expect(
+          localContainer
+              .read(robotControllerProvider)
+              .capabilityGaps
+              .single
+              .isFiled,
+          isFalse,
+        );
+
+        final retryRes = await ctrl.filePendingCapabilityGap(gap.id);
+        expect(retryRes.filed, isTrue);
+        expect(
+          localContainer
+              .read(robotControllerProvider)
+              .capabilityGaps
+              .single
+              .isFiled,
+          isTrue,
+        );
+        final decoded = jsonDecode(postBodies.last) as Map<String, dynamic>;
+        final postedCombined = '${decoded['title']}\n${decoded['body']}';
+        for (final leaked in const [
+          'タロウ',
+          'ハナコ',
+          '918273',
+          'ephem_tok_secret_777',
+        ]) {
+          expect(postedCombined, isNot(contains(leaked)));
+        }
+        expect(postedCombined, contains('[家族]'));
+        expect(postedCombined, contains('[REDACTED_TOKEN]'));
+
+        // 2. HTTP 500 失敗の自動起票は 10 分あたり 2 件のレート枠を消費しない
+        postBodies.clear();
+        await ctrl.updateSettings(
+          localContainer.read(robotControllerProvider).settings.copyWith(
+            autoFileCapabilityGap: true,
+          ),
+        );
+        for (final id in const [
+          'af_500_1',
+          'af_500_2',
+          'af_ok_1',
+          'af_ok_2',
+          'af_ok_3',
+        ]) {
+          localLive.emitToolCall(
+            GeminiToolCall(
+              id: id,
+              name: 'report_capability_gap',
+              args: {'title': '自動起票検証_$id', 'user_request': 'req $id'},
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+        expect(localLive.responseFor('af_500_1')?['filed_to_github'], isFalse);
+        expect(localLive.responseFor('af_500_2')?['filed_to_github'], isFalse);
+        expect(localLive.responseFor('af_ok_1')?['filed_to_github'], isTrue);
+        expect(localLive.responseFor('af_ok_2')?['filed_to_github'], isTrue);
+        expect(localLive.responseFor('af_ok_3')?['filed_to_github'], isFalse);
+        expect(postBodies.length, 4);
+      },
+    );
+
+    test(
+      'demoMode OFF stops simulated spatial exploration and '
+      'SettingsRepository.lastLoadFailed blocks save()',
+      () async {
+        // 1. demoMode OFF -> spatial.isActive / isDemoSimulated をリセット
+        final ctrl = container.read(robotControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        spatial.supported = false;
+        expect(await ctrl.startSpatialExploration(autoTurn180: false), isTrue);
+        expect(
+          container.read(robotControllerProvider).spatial.isActive,
+          isTrue,
+        );
+        expect(
+          container.read(robotControllerProvider).spatial.isDemoSimulated,
+          isTrue,
+        );
+
+        await ctrl.updateSettings(
+          container.read(robotControllerProvider).settings.copyWith(
+            demoMode: false,
+          ),
+        );
+        expect(
+          container.read(robotControllerProvider).spatial.isActive,
+          isFalse,
+        );
+        expect(
+          container.read(robotControllerProvider).spatial.isDemoSimulated,
+          isFalse,
+        );
+
+        // 2. SettingsRepository.lastLoadFailed == true の間は
+        // updateSettings / toggleFaceStyle が save() しない
+        final failingRepo = _FailingSettingsRepository();
+        final c2 = ProviderContainer(
+          overrides: [
+            bleServiceProvider.overrideWithValue(_FakeV3Ble()),
+            dualCameraServiceProvider.overrideWithValue(_FakeV3Camera()),
+            arkitSpatialServiceProvider.overrideWithValue(_FakeV3Spatial()),
+            liveAudioServiceProvider.overrideWithValue(_FakeV3Audio()),
+            geminiLiveServiceProvider.overrideWithValue(_FakeV3Live()),
+            ambientSoundServiceProvider.overrideWithValue(_FakeAmbientSound()),
+            deviceEnvServiceProvider.overrideWithValue(_FakeDeviceEnv()),
+            accelerometerStreamProvider.overrideWithValue(const Stream.empty()),
+            settingsRepositoryProvider.overrideWithValue(failingRepo),
+            memoryRepositoryProvider.overrideWithValue(
+              MemoryRepository(InMemoryKeyValueStore()),
+            ),
+          ],
+        );
+        addTearDown(c2.dispose);
+        final ctrl2 = c2.read(robotControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(failingRepo.lastLoadFailed, isTrue);
+
+        await ctrl2.updateSettings(
+          c2.read(robotControllerProvider).settings.copyWith(
+            ambientSoundEnabled: false,
+          ),
+        );
+        await ctrl2.toggleFaceStyle();
+        expect(failingRepo.saveCalls, 0);
       },
     );
   });
@@ -2929,6 +3571,8 @@ class _DelayedMemoryStore({List<int> delaysMs = const []})
   final Map<String, String> _map = <String, String>{};
   final List<int> _delaysMs = delaysMs;
   int writeCount = 0;
+  int inFlightWrites = 0;
+  int maxConcurrentWrites = 0;
 
   String? get latestValue => _map['ai_bot_persistent_memory_v1'];
 
@@ -2938,15 +3582,42 @@ class _DelayedMemoryStore({List<int> delaysMs = const []})
   @override
   Future<void> write(String key, String value) async {
     final idx = writeCount++;
-    if (idx < _delaysMs.length && _delaysMs[idx] > 0) {
-      await Future<void>.delayed(Duration(milliseconds: _delaysMs[idx]));
+    inFlightWrites++;
+    if (inFlightWrites > maxConcurrentWrites) {
+      maxConcurrentWrites = inFlightWrites;
     }
-    _map[key] = value;
+    try {
+      if (idx < _delaysMs.length && _delaysMs[idx] > 0) {
+        await Future<void>.delayed(Duration(milliseconds: _delaysMs[idx]));
+      }
+      _map[key] = value;
+    } finally {
+      inFlightWrites--;
+    }
   }
 
   @override
   Future<void> delete(String key) async {
     _map.remove(key);
+  }
+}
+
+class _FailingSettingsRepository() extends SettingsRepository {
+  bool _failed = false;
+  int saveCalls = 0;
+
+  @override
+  bool get lastLoadFailed => _failed;
+
+  @override
+  Future<RobotSettings> load() async {
+    _failed = true;
+    return const RobotSettings();
+  }
+
+  @override
+  Future<void> save(RobotSettings settings) async {
+    saveCalls++;
   }
 }
 

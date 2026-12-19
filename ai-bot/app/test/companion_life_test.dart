@@ -428,13 +428,65 @@ void main() {
         isTrue,
       );
       gate.reset();
+      final t11 = t10.add(const Duration(seconds: 1));
       expect(
         gate.shouldSendFrame(
-          now: t10.add(const Duration(seconds: 1)),
+          now: t11,
           baseIntervalSec: 2,
           face: FaceDetectionResult.none,
           spatialActive: false,
           playActive: false,
+        ),
+        isTrue,
+      );
+
+      // 送信から 200ms 後：forceImmediate はレート制限で false、bypassRateLimit は true
+      final t11Plus200ms = t11.add(const Duration(milliseconds: 200));
+      expect(
+        gate.shouldSendFrame(
+          now: t11Plus200ms,
+          baseIntervalSec: 2,
+          face: closerFace,
+          spatialActive: false,
+          playActive: false,
+          forceImmediate: true,
+        ),
+        isFalse,
+      );
+      expect(
+        gate.shouldSendFrame(
+          now: t11Plus200ms,
+          baseIntervalSec: 2,
+          face: closerFace,
+          spatialActive: false,
+          playActive: false,
+          bypassRateLimit: true,
+        ),
+        isTrue,
+      );
+
+      // 熱保護用 minActiveIntervalSec: 4.0 では、2 秒時は false・4 秒経過で true
+      expect(
+        gate.shouldSendFrame(
+          now: t11Plus200ms.add(const Duration(seconds: 2)),
+          baseIntervalSec: 4,
+          face: closerFace,
+          spatialActive: true,
+          playActive: false,
+          forceImmediate: true,
+          minActiveIntervalSec: 4,
+        ),
+        isFalse,
+      );
+      expect(
+        gate.shouldSendFrame(
+          now: t11Plus200ms.add(const Duration(seconds: 4)),
+          baseIntervalSec: 4,
+          face: closerFace,
+          spatialActive: true,
+          playActive: false,
+          forceImmediate: true,
+          minActiveIntervalSec: 4,
         ),
         isTrue,
       );

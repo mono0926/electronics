@@ -296,6 +296,9 @@ class RobotController() extends Notifier<RobotUiState> {
   bool _bleBannerIsError = false;
   bool _petTriggeredLive = false;
   bool _settingsLoaded = false;
+  bool _memoryLoaded = false;
+  int _pendingPreloadBondXp = 0;
+  int _pendingPreloadPetCount = 0;
   String? _pendingPetLiveCueAfterInit;
   bool _isStartingWakeWord = false;
   bool _thermalForcedSingleCam = false;
@@ -331,15 +334,15 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   /// メモリの並行書き込み競合による古いデータ上書きを防ぐため、直列キュー経由で永続化する。
-  /// ストレージ読み込み失敗フラグが立っている間は、空状態での既存データ上書き破壊を防ぐ。
+  /// 初期ロード完了前およびストレージ読み込み失敗中は、空状態での既存データ上書き破壊を防ぐ。
   Future<void> _persistMemorySnapshot() {
-    if (_memoryRepo.lastLoadFailed) {
+    if (!_memoryLoaded || _memoryRepo.lastLoadFailed) {
       return Future<void>.value();
     }
     final snapshot = _memorySnapshot;
     return _memorySaveQueue = _memorySaveQueue
         .then((_) async {
-          if (!ref.mounted || _memoryRepo.lastLoadFailed) {
+          if (!ref.mounted || !_memoryLoaded || _memoryRepo.lastLoadFailed) {
             return;
           }
           await _memoryRepo.save(snapshot);
@@ -347,6 +350,44 @@ class RobotController() extends Notifier<RobotUiState> {
         .catchError((Object err, StackTrace _) {
           debugPrint('[RobotController] Memory save failed: $err');
         });
+  }
+
+  /// 環境音分類の有効状態を、設定・ナイトモード・サーマル（Swift 側と同じ serious 以上停止）で一元同期する。
+  void _syncAmbientSoundEnabled() {
+    if (kIsWeb || !ref.mounted) {
+      return;
+    }
+    final thermalPaused = ThermalPolicy.forLevel(
+      state.thermalLevel,
+    ).pauseAmbientSound;
+    unawaited(
+      _ambientSound.setEnabled(
+        enabled:
+            state.settings.ambientSoundEnabled &&
+            !state.isNightMode &&
+            !thermalPaused,
+      ),
+    );
+  }
+
+  /// 待機復帰時の基準表情を、熱保護・ナイトモード・かくれんぼ目隠し・Live 接続の優先順位で決定する。
+  RobotMood _restingMood() {
+    if (state.thermalLevel == DeviceThermalLevel.critical ||
+        state.isNightMode ||
+        state.hideAndSeek.isAntiCheatBlind) {
+      return RobotMood.sleepy;
+    }
+    return state.liveConnected ? RobotMood.listening : RobotMood.neutral;
+  }
+
+  /// 待機復帰時の基準バナーを、熱保護・Live 接続・デフォルトの優先順位で決定する。
+  String _restingBanner() {
+    if (state.thermalLevel == DeviceThermalLevel.critical) {
+      return state.settings.faceStyle.profile.thermalRestBanner;
+    }
+    return state.liveConnected
+        ? _connectedBanner(state.settings)
+        : _defaultBanner(state.settings);
   }
 
   Future<void> _clearMemoryStorage() {
@@ -461,15 +502,25 @@ class RobotController() extends Notifier<RobotUiState> {
       return;
     }
     _settingsLoaded = true;
-    _memorySnapshot = loadedMemory;
+    _memoryLoaded = true;
+    var mergedMemory = loadedMemory;
+    if (_pendingPreloadBondXp > 0 || _pendingPreloadPetCount > 0) {
+      mergedMemory = mergedMemory.recordInteraction(
+        xpDelta: _pendingPreloadBondXp,
+        petDelta: _pendingPreloadPetCount,
+      );
+      _pendingPreloadBondXp = 0;
+      _pendingPreloadPetCount = 0;
+    }
+    _memorySnapshot = mergedMemory;
     state = state.copyWith(
       settings: loadedSettings,
-      memories: loadedMemory.facts,
-      savedPlaces: loadedMemory.places,
-      bond: loadedMemory.bond,
-      learnedSkills: loadedMemory.skills,
-      diaryEntries: loadedMemory.diaryEntries,
-      capabilityGaps: loadedMemory.capabilityGaps,
+      memories: mergedMemory.facts,
+      savedPlaces: mergedMemory.places,
+      bond: mergedMemory.bond,
+      learnedSkills: mergedMemory.skills,
+      diaryEntries: mergedMemory.diaryEntries,
+      capabilityGaps: mergedMemory.capabilityGaps,
     );
     final pendingPetCue = _pendingPetLiveCueAfterInit;
     _pendingPetLiveCueAfterInit = null;
@@ -622,14 +673,7 @@ class RobotController() extends Notifier<RobotUiState> {
         unawaited(_enqueueThermalChange(level));
       });
       _ambientSoundSub = _ambientSound.soundStream.listen(_onAmbientSoundEvent);
-      final initialThermalPaused = ThermalPolicy.forLevel(
-        state.thermalLevel,
-      ).pauseSpatialExploration;
-      unawaited(
-        _ambientSound.setEnabled(
-          enabled: loadedSettings.ambientSoundEnabled && !initialThermalPaused,
-        ),
-      );
+      _syncAmbientSoundEnabled();
       _deviceEnvSub = _deviceEnv.envStream.listen(_onDeviceEnvironmentUpdated);
       final initialEnv = await _deviceEnv.currentEnvironment();
       if (ref.mounted) {
@@ -779,7 +823,7 @@ class RobotController() extends Notifier<RobotUiState> {
         faceDetected: face.detected,
         personDetected: face.personDetected,
         faceWidth: face.width,
-        personHeight: face.height,
+        personHeight: face.personHeight > 0 ? face.personHeight : face.height,
         seenFromRear: !face.sourceIsFront,
         recognizedPersonName: face.recognizedPersonName,
       );
@@ -789,6 +833,8 @@ class RobotController() extends Notifier<RobotUiState> {
       _lastActivityAt = DateTime.now();
       final isThermalCritical =
           state.thermalLevel == DeviceThermalLevel.critical;
+      final wasSleepy = state.mood == RobotMood.sleepy;
+      var greetedOnArrival = false;
       if (!_wasPersonVisible &&
           !isThermalCritical &&
           !state.isNightMode &&
@@ -819,10 +865,13 @@ class RobotController() extends Notifier<RobotUiState> {
               ? now.difference(_lastProactiveCueAt!)
               : const Duration(minutes: 5),
         );
-        _applyAutonomousDecision(decision, now);
+        if (decision.type != AutonomousIntentType.none) {
+          greetedOnArrival = true;
+          _applyAutonomousDecision(decision, now);
+        }
       }
       _wasPersonVisible = true;
-      if (state.mood == RobotMood.sleepy &&
+      if (wasSleepy &&
           !state.liveConnected &&
           !state.isNightMode &&
           !state.playActivity.isActive &&
@@ -833,7 +882,8 @@ class RobotController() extends Notifier<RobotUiState> {
           mood: RobotMood.happy,
           statusBanner: _defaultBanner(state.settings),
         );
-      } else if (!isThermalCritical &&
+      } else if (!greetedOnArrival &&
+          !isThermalCritical &&
           !state.isNightMode &&
           !state.playActivity.isActive &&
           !state.hideAndSeek.isActive &&
@@ -1031,6 +1081,13 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   Future<void> setFollowMode(FollowMode nextMode) async {
+    if (nextMode != FollowMode.off &&
+        ThermalPolicy.forLevel(state.thermalLevel).pauseSpatialExploration) {
+      state = state.copyWith(
+        statusBanner: state.settings.faceStyle.profile.thermalRestBanner,
+      );
+      return;
+    }
     if (nextMode != FollowMode.off) {
       if (state.hideAndSeek.isActive) {
         await stopHideAndSeek();
@@ -1122,14 +1179,25 @@ class RobotController() extends Notifier<RobotUiState> {
     final prevProactiveVideo = state.settings.proactiveVideoEnabled;
     state = state.copyWith(settings: next);
 
-    _settingsSaveQueue = _settingsSaveQueue.then((_) async {
-      if (ref.mounted) {
-        await _settingsRepo.save(state.settings);
+    // 初期 Keychain 読み込み完了前、または読み込み失敗時は空デフォルト値で
+    // 既存の認証情報（API Key / PAT / BLE PIN 等）を上書き破壊しないよう保存を抑止する
+    final canPersistSettings = _settingsLoaded && !_settingsRepo.lastLoadFailed;
+    if (canPersistSettings) {
+      _settingsSaveQueue = _settingsSaveQueue
+          .then((_) async {
+            if (ref.mounted &&
+                _settingsLoaded &&
+                !_settingsRepo.lastLoadFailed) {
+              await _settingsRepo.save(state.settings);
+            }
+          })
+          .catchError((Object err, StackTrace _) {
+            debugPrint('[RobotController] Settings save failed: $err');
+          });
+      await _settingsSaveQueue;
+      if (!ref.mounted) {
+        return;
       }
-    });
-    await _settingsSaveQueue;
-    if (!ref.mounted) {
-      return;
     }
 
     if (prevPersona != next.faceStyle.persona) {
@@ -1144,10 +1212,19 @@ class RobotController() extends Notifier<RobotUiState> {
       _ble.setAuthPin(next.blePin);
     }
     if (prevDemo != next.demoMode) {
+      if (state.spatial.isActive || _isStartingSpatial) {
+        await stopSpatialExploration(
+          updateStatusBanner: false,
+          preserveHideAndSeek: true,
+        );
+        if (!ref.mounted) {
+          return;
+        }
+      }
       _haltActiveMotion();
       _ble.setDemoMode(next.demoMode);
       if (!state.liveConnected) {
-        state = state.copyWith(statusBanner: _defaultBanner(next));
+        state = state.copyWith(statusBanner: _restingBanner());
       }
     }
     if (prevDual != next.dualCameraEnabled &&
@@ -1165,15 +1242,7 @@ class RobotController() extends Notifier<RobotUiState> {
       }
     }
     if (prevAmbientSound != next.ambientSoundEnabled && !kIsWeb) {
-      final thermalPaused = ThermalPolicy.forLevel(
-        state.thermalLevel,
-      ).pauseSpatialExploration;
-      unawaited(
-        _ambientSound.setEnabled(
-          enabled:
-              next.ambientSoundEnabled && !state.isNightMode && !thermalPaused,
-        ),
-      );
+      _syncAmbientSoundEnabled();
     }
     if (prevNightAuto != next.nightModeAutoEnabled) {
       _syncNightMode();
@@ -1181,7 +1250,7 @@ class RobotController() extends Notifier<RobotUiState> {
     await _syncWakeWordListening();
   }
 
-  /// BLE 切断・デモ切替などのトランスポート遷移時に、全ての自律走行ループ・キュー・追従を即座に停止する。
+  /// BLE 切断・デモ切替などのトランスポート遷移時に、全ての自律走行ループ・キュー・追従・空間探索を即座に停止する。
   void _haltActiveMotion() {
     _spatialEpoch++;
     _cancelHideAndSeekSync(stopSpatial: false);
@@ -1194,6 +1263,14 @@ class RobotController() extends Notifier<RobotUiState> {
     }
     _cancelQueuedActions();
     _cancelSpatialNavigation();
+    if (state.spatial.isActive || _isStartingSpatial) {
+      unawaited(
+        stopSpatialExploration(
+          updateStatusBanner: false,
+          preserveHideAndSeek: true,
+        ),
+      );
+    }
     _clearFollowState(clearModeToIdle: true);
     unawaited(_ble.sendMotor(leftPct: 0, rightPct: 0));
   }

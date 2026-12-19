@@ -156,14 +156,17 @@ class CapabilityGapService({
         if (secret.trim().length >= 4) _normalizeForSanitization(secret.trim()),
     ]..sort((a, b) => b.length.compareTo(a.length));
     for (final secret in secretTargets) {
-      sanitized = sanitized.replaceAll(secret, '[REDACTED_TOKEN]');
+      sanitized = sanitized.replaceAll(
+        RegExp(RegExp.escape(secret), caseSensitive: false),
+        '[REDACTED_TOKEN]',
+      );
     }
 
     final expandedNames = <String>{};
     for (final raw in exactPrivateNames) {
       final norm = _normalizeForSanitization(raw).trim();
       if (norm.isNotEmpty) {
-        _collectNameVariants(norm, expandedNames, allowSingleChar: true);
+        _collectExactNameVariants(norm, expandedNames);
       }
     }
     for (final raw in privateNames) {
@@ -171,7 +174,7 @@ class CapabilityGapService({
       if (norm.isEmpty) {
         continue;
       }
-      _collectNameVariants(norm, expandedNames, allowSingleChar: false);
+      _collectFuzzyNameVariants(norm, expandedNames);
     }
     final sortedNames = expandedNames.toList()
       ..sort((a, b) => b.length.compareTo(a.length));
@@ -184,40 +187,80 @@ class CapabilityGapService({
     return sanitized;
   }
 
-  static void _collectNameVariants(
-    String raw,
+  static void _addKanaVariants(
+    String item,
     Set<String> out, {
-    required bool allowSingleChar,
+    required int minLen,
   }) {
-    final minLen = allowSingleChar ? 1 : 2;
-    void addIfValid(String candidate) {
+    final trimmed = item.trim();
+    if (trimmed.runes.length < minLen) {
+      return;
+    }
+    out.add(trimmed);
+    final hira = _toHiragana(trimmed);
+    if (hira != trimmed) {
+      out.add(hira);
+    }
+    final kata = _toKatakana(trimmed);
+    if (kata != trimmed) {
+      out.add(kata);
+    }
+  }
+
+  static String _stripHonorificsIteratively(String raw) {
+    var current = raw.trim();
+    while (current.isNotEmpty) {
+      final next = current.replaceAll(_jpHonorificSuffix, '').trim();
+      if (next == current || next.isEmpty) {
+        break;
+      }
+      current = next;
+    }
+    return current;
+  }
+
+  /// 明示登録名（顔登録・現在認識中の家族名）向け：
+  /// 日本語助詞での 1 文字分割を行わず（「はな」「はる」「ともき」等による本文破壊を防止）、
+  /// 未分割の登録名全体のみ 1 文字（例: 「葵」）を許可し、空白・記号断片は 2 文字以上を要求する。
+  static void _collectExactNameVariants(String raw, Set<String> out) {
+    _addKanaVariants(raw, out, minLen: 1);
+    final strippedFull = _stripHonorificsIteratively(raw);
+    if (strippedFull != raw) {
+      _addKanaVariants(strippedFull, out, minLen: 1);
+    }
+    final spaceless = raw.replaceAll(RegExp(r'[\s　]+'), '');
+    if (spaceless != raw) {
+      _addKanaVariants(spaceless, out, minLen: 1);
+    }
+    for (final token in raw.split(RegExp(r'[\s　・,、。:：/()（）「」『』]+'))) {
+      _addKanaVariants(token, out, minLen: 2);
+      final stripped = _stripHonorificsIteratively(token);
+      if (stripped != token) {
+        _addKanaVariants(stripped, out, minLen: 2);
+      }
+    }
+  }
+
+  /// プロフィール文章等からの抽出向け：助詞（「の」含む）と記号で分割し 2 文字以上の語幹を登録する。
+  static void _collectFuzzyNameVariants(String raw, Set<String> out) {
+    void addToken(String candidate) {
       final c = candidate.trim();
       if (c.isEmpty) {
         return;
       }
-      // 敬称・語尾を剥がした語幹も併せて登録
-      final stripped = c.replaceAll(_jpHonorificSuffix, '').trim();
-      for (final item in {c, if (stripped.isNotEmpty) stripped}) {
-        if (item.runes.length >= minLen) {
-          out.add(item);
-          final hira = _toHiragana(item);
-          if (hira != item) {
-            out.add(hira);
-          }
-          final kata = _toKatakana(item);
-          if (kata != item) {
-            out.add(kata);
-          }
-        }
+      _addKanaVariants(c, out, minLen: 2);
+      final stripped = _stripHonorificsIteratively(c);
+      if (stripped != c) {
+        _addKanaVariants(stripped, out, minLen: 2);
       }
     }
 
-    addIfValid(raw);
+    addToken(raw);
     final spaceless = raw.replaceAll(RegExp(r'[\s　]+'), '');
-    addIfValid(spaceless);
+    addToken(spaceless);
     raw
-        .split(RegExp(r'[\s　・,、。:：/()（）「」『』ともはがをにで]+'))
-        .forEach(addIfValid);
+        .split(RegExp(r'[\s　・,、。:：/()（）「」『』のともはがをにで]+'))
+        .forEach(addToken);
   }
 
   static String _toHiragana(String input) {

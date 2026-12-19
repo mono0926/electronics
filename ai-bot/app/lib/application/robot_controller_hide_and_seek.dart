@@ -317,24 +317,26 @@ extension RobotControllerHideAndSeek on RobotController {
       return;
     }
     _cancelHideAndSeekSync(stopSpatial: false);
+    final stopEpoch = _hideAndSeekEpoch;
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     await sendMotor(0, 0);
+    if (!_ref.mounted || stopEpoch != _hideAndSeekEpoch) {
+      return;
+    }
     if (_ui.spatial.isActive) {
       await stopSpatialExploration(
         updateStatusBanner: false,
         preserveHideAndSeek: true,
       );
     }
-    if (!_ref.mounted) {
+    if (!_ref.mounted || stopEpoch != _hideAndSeekEpoch) {
       return;
     }
     _ui = _ui.copyWith(
-      mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
+      mood: _restingMood(),
       hideAndSeek: const HideAndSeekState(),
-      statusBanner: _ui.liveConnected
-          ? _connectedBanner(_ui.settings)
-          : _defaultBanner(_ui.settings),
+      statusBanner: _restingBanner(),
     );
   }
 

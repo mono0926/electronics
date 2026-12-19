@@ -285,7 +285,7 @@ import UIKit
   private func startInternal(keywords: [String], localeId: String) -> Bool {
     stopInternal(deactivateSession: false)
 
-    guard AudioSessionCoordinator.shared.acquire(.wakeWord) else {
+    guard AudioSessionCoordinator.shared.currentOwner != .liveAudio else {
       return false
     }
 
@@ -293,7 +293,6 @@ import UIKit
       recognizer.isAvailable,
       recognizer.supportsOnDeviceRecognition
     else {
-      _ = AudioSessionCoordinator.shared.release(.wakeWord)
       return false
     }
 
@@ -313,8 +312,7 @@ import UIKit
   private func beginRecognitionSession() -> Bool {
     guard isListening,
       let recognizer = speechRecognizer,
-      recognizer.isAvailable,
-      AudioSessionCoordinator.shared.acquire(.wakeWord)
+      recognizer.isAvailable
     else {
       return false
     }
@@ -325,13 +323,18 @@ import UIKit
     let epoch = listeningEpoch
 
     do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(
-        .playAndRecord,
-        mode: .measurement,
-        options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
-      )
-      try session.setActive(true, options: [])
+      let acquired = try AudioSessionCoordinator.shared.acquireAndConfigure(.wakeWord) {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(
+          .playAndRecord,
+          mode: .measurement,
+          options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
+        )
+        try session.setActive(true, options: [])
+      }
+      guard acquired else {
+        return false
+      }
       sessionActive = true
 
       let request = SFSpeechAudioBufferRecognitionRequest()
@@ -479,13 +482,17 @@ import UIKit
     isListening = false
     cancelRecognitionTaskOnly()
     AmbientSoundClassifier.shared.reset()
-    let released = AudioSessionCoordinator.shared.release(.wakeWord)
-    if deactivateSession && sessionActive && released {
+    let shouldDeactivate = deactivateSession && sessionActive
+    if shouldDeactivate {
       sessionActive = false
-      try? AVAudioSession.sharedInstance().setActive(
-        false,
-        options: [.notifyOthersOnDeactivation]
-      )
+      _ = AudioSessionCoordinator.shared.releaseAndDeactivate(.wakeWord) {
+        try? AVAudioSession.sharedInstance().setActive(
+          false,
+          options: [.notifyOthersOnDeactivation]
+        )
+      }
+    } else {
+      _ = AudioSessionCoordinator.shared.release(.wakeWord)
     }
   }
 
