@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/domain/ja_text_normalizer.dart';
 import 'package:flutter/services.dart';
 
 /// オンデバイス音声認識でウェイクワードを検知したイベント。
@@ -11,34 +12,7 @@ class const WakeWordHit({
 
 /// 日本語カタカナ・ひらがな・小文字ゆらぎを吸収してウェイクワードを照合する純粋ロジック。
 class const WakeWordMatcher._() {
-  static final RegExp _stripChars = RegExp(
-    r'[\s、。．，,.!！?？\-ー・〜~♪★☆「」『』()（）\[\]【】]',
-  );
-
-  static String normalizeJa(String input) {
-    final buf = StringBuffer();
-    for (final rune in input.runes) {
-      final ch = String.fromCharCode(rune);
-      if (_stripChars.hasMatch(ch)) {
-        continue;
-      }
-      var code = rune;
-      // 全角カタカナ (ァ..ヶ) -> ひらがな (ぁ..ゖ)
-      if (code >= 0x30A1 && code <= 0x30F6) {
-        code -= 0x60;
-      }
-      final mapped = switch (code) {
-        0x3041 => 'あ',
-        0x3043 => 'い',
-        0x3045 => 'う',
-        0x3047 => 'え',
-        0x3049 => 'お',
-        _ => String.fromCharCode(code).toLowerCase(),
-      };
-      buf.write(mapped);
-    }
-    return buf.toString();
-  }
+  static String normalizeJa(String input) => JaTextNormalizer.normalize(input);
 
   static WakeWordHit? match(String transcript, List<String> keywords) {
     final normChars = <String>[];
@@ -85,24 +59,14 @@ class const WakeWordMatcher._() {
     }
 
     final rawCut = rawEndOffsets[bestEndPos - 1];
-    final trailing = _trimEdgePunctuation(transcript.substring(rawCut));
+    final trailing = JaTextNormalizer.trimEdgePunctuation(
+      transcript.substring(rawCut),
+    );
     return WakeWordHit(
       keyword: matchedKeyword,
       transcript: transcript,
       trailingText: trailing,
     );
-  }
-
-  static String _trimEdgePunctuation(String text) {
-    var start = 0;
-    var end = text.length;
-    while (start < end && _stripChars.hasMatch(text[start])) {
-      start++;
-    }
-    while (end > start && _stripChars.hasMatch(text[end - 1])) {
-      end--;
-    }
-    return text.substring(start, end);
   }
 }
 

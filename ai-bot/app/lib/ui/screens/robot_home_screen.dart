@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:ai_bot_app/application/robot_controller.dart';
+import 'package:ai_bot_app/domain/hide_and_seek.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/screens/vision_monitor_screen.dart';
 import 'package:ai_bot_app/ui/widgets/dog_face_painter.dart';
+import 'package:ai_bot_app/ui/widgets/hide_and_seek_overlay.dart';
 import 'package:ai_bot_app/ui/widgets/illustrated_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kaomoji_face_view.dart';
 import 'package:ai_bot_app/ui/widgets/kawaii_cat_face_view.dart';
@@ -42,6 +44,7 @@ class _RobotHomeScreenState() extends State<RobotHomeScreen> {
             showOverlay: _showOverlay,
             onToggleOverlay: _toggleOverlay,
           ),
+          const _HideAndSeekOverlayLayer(),
           const _SpatialOverlayLayer(),
           if (_showOverlay)
             const Positioned(
@@ -104,13 +107,10 @@ class _RobotFaceLayerState() extends ConsumerState<_RobotFaceLayer> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        final hasCreds = ref
-            .read(robotControllerProvider)
-            .settings
-            .hasGeminiCredentials;
-        if (hasCreds) {
+        final uiState = ref.read(robotControllerProvider);
+        if (uiState.settings.hasGeminiCredentials) {
           unawaited(ctrl.toggleLiveSession());
-        } else {
+        } else if (!uiState.hideAndSeek.isActive) {
           unawaited(ctrl.doHappyDance());
         }
       },
@@ -282,6 +282,7 @@ class const _TopStatusBar() extends ConsumerWidget {
           rearLidarDisplay: ui.face.rearLidarDisplay,
           dualCameraActive: ui.face.dualCameraActive,
           spatialActive: ui.spatial.isActive,
+          hidePhase: ui.hideAndSeek.phase,
           lidarMeshActive: ui.spatial.lidarMeshActive,
           isNavigating: ui.spatial.isNavigating,
           followMode: ui.followMode,
@@ -356,6 +357,20 @@ class const _TopStatusBar() extends ConsumerWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (bar.hidePhase != HideAndSeekPhase.inactive) ...[
+                        _StatusPill(
+                          icon: Icons.visibility_off,
+                          label: switch (bar.hidePhase) {
+                            HideAndSeekPhase.counting => 'かくれんぼ待機',
+                            HideAndSeekPhase.searching => 'かくれんぼ探索',
+                            HideAndSeekPhase.found => 'みーつけた！',
+                            HideAndSeekPhase.returningHome => '帰還中',
+                            HideAndSeekPhase.inactive => '',
+                          },
+                          color: Colors.pink,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       if (bar.spatialActive) ...[
                         _StatusPill(
                           icon: Icons.explore,
@@ -530,6 +545,42 @@ class const _BottomActionButtons({
   }
 }
 
+class const _HideAndSeekOverlayLayer() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final data = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          hideAndSeek: ui.hideAndSeek,
+          isDemoMode: ui.settings.demoMode,
+          isSpatialActive: ui.spatial.isActive,
+        ),
+      ),
+    );
+    if (!data.hideAndSeek.isActive) {
+      return const SizedBox.shrink();
+    }
+    final ctrl = ref.read(robotControllerProvider.notifier);
+    return Positioned(
+      left: 14,
+      top: 48,
+      child: SafeArea(
+        child: HideAndSeekOverlay(
+          hideAndSeek: data.hideAndSeek,
+          isDemoMode: data.isDemoMode,
+          isSpatialActive: data.isSpatialActive,
+          onReadyNow: () => unawaited(ctrl.startHideAndSeekSearchNow()),
+          onExtendCountdown: ctrl.extendHideAndSeekCountdown,
+          onSimulateFound: () => unawaited(ctrl.simulateHideAndSeekFound()),
+          onReturnHome: () => unawaited(ctrl.returnHomeFromHideAndSeek()),
+          onPlayAgain: () => unawaited(ctrl.startHideAndSeek()),
+          onStop: () => unawaited(ctrl.stopHideAndSeek()),
+        ),
+      ),
+    );
+  }
+}
+
 class const _SpatialOverlayLayer() extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -617,6 +668,7 @@ class const _ControlDrawer() extends ConsumerWidget {
         (ui) => (
           followMode: ui.followMode,
           spatialActive: ui.spatial.isActive,
+          hideAndSeekActive: ui.hideAndSeek.isActive,
           cameraMode: ui.cameraMode,
           leftMotorPct: ui.leftMotorPct,
           rightMotorPct: ui.rightMotorPct,
@@ -700,6 +752,14 @@ class const _ControlDrawer() extends ConsumerWidget {
                       v
                           ? ctrl.startSpatialExploration()
                           : ctrl.stopSpatialExploration(),
+                    ),
+                  ),
+                  ChoiceChip(
+                    key: const Key('hide_and_seek_chip'),
+                    label: const Text('かくれんぼ'),
+                    selected: drawer.hideAndSeekActive,
+                    onSelected: (v) => unawaited(
+                      v ? ctrl.startHideAndSeek() : ctrl.stopHideAndSeek(),
                     ),
                   ),
                   if (drawer.spatialActive) ...[

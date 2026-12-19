@@ -93,6 +93,10 @@ class const GeminiLiveProtocol._() {
             'navigate_to_waypoint(waypoint_id: 番号) で移動してください。\n'
             '- 「戻って」「元の場所へ」と言われたら return_home、探索を終えるときは '
             'stop_spatial_exploration を使ってください。\n'
+            '- 「かくれんぼしよう」「かくれんぼする」と言われたら start_hide_and_seek を呼び、'
+            'カウントダウン中は絶対に振り向いたりズルせず「もーいいかい？」の掛け合いをしてください。'
+            '探索中に隠れている人を見つけたらすぐ report_hide_and_seek_found を呼び、'
+            '「おわり」「やめる」と言われたら stop_hide_and_seek を呼んでください。\n'
             '- 遠くの文字や絵本・おもちゃをアップで詳しく見たいときは '
             'inspect_detail（背面2x望遠スポット撮影）を使ってください。\n'
             '- 会話の区切りでは set_expression / do_happy_dance / turn_angle / switch_camera_view / stop_robot も活用してください。';
@@ -391,6 +395,53 @@ class const GeminiLiveProtocol._() {
                     'auto_turn_180': {
                       'type': 'BOOLEAN',
                       'description': '撮影前に180度旋回して背面望遠カメラを対象へ向けるか（既定 false）。',
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'start_hide_and_seek',
+                'description':
+                    'かくれんぼモード（AI Bot＝鬼 / 自律探索）を開始します。'
+                    '開始直後はズル防止で視覚を閉じてカウントダウンを行い、'
+                    '「もういいよ」またはカウント終了後に自動で部屋を探索します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'countdown_sec': {
+                      'type': 'INTEGER',
+                      'description': '待機カウントダウン秒数（既定 10、5〜20 秒）。',
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'report_hide_and_seek_found',
+                'description':
+                    'かくれんぼ探索中のカメラ映像で隠れている人を見つけたときに即座に呼び出し、'
+                    '喜びのダンスと発見タイム計測を確定させます。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'location_note': {
+                      'type': 'STRING',
+                      'description': '見つけた場所の短いメモ（例: ソファの裏、カーテンの影）。',
+                    },
+                  },
+                },
+              },
+              {
+                'name': 'stop_hide_and_seek',
+                'description': 'かくれんぼモードを終了します（必要に応じてホーム原点へ帰還）。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'return_home': {
+                      'type': 'BOOLEAN',
+                      'description': '終了前にホーム原点へ戻るか（既定 false）。',
                     },
                   },
                 },

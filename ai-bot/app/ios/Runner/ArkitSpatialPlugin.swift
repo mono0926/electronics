@@ -2,11 +2,13 @@ import ARKit
 import CoreImage
 import Flutter
 import UIKit
+import Vision
 import simd
 
 final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, ARSessionDelegate {
   private let spatialQueue = DispatchQueue(label: "ai_bot.spatial.worker")
   private let encodeQueue = DispatchQueue(label: "ai_bot.spatial.encode", qos: .userInitiated)
+  private let visionQueue = DispatchQueue(label: "ai_bot.spatial.vision", qos: .userInitiated)
   private let spatialQueueKey = DispatchSpecificKey<UInt8>()
   private let stateLock = NSLock()
   private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -46,6 +48,30 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private var latestViewportSize = CGSize(width: 640, height: 480)
   private var latestFloorY: Float = -0.11
   private var latestLidarMeshActive = false
+
+  // かくれんぼ探索中のみ有効化される ARKit 映像上での Apple Vision 人/顔検出キャッシュ
+  private var personDetectionEnabled = false
+  private var visionBusy = false
+  private var lastVisionTime: CFAbsoluteTime = 0
+  private var latestPersonDetected = false
+  private var latestFaceDetected = false
+  private var latestTargetCx = 0.5
+  private var latestTargetCy = 0.5
+  private var latestTargetWidth = 0.0
+  private var latestTargetHeight = 0.0
+
+  // visionQueue 専用（単一シリアルキュー上でのみ参照し毎フレーム再生成を抑制）
+  private lazy var reusableFaceRectRequest = VNDetectFaceRectanglesRequest()
+  private lazy var reusableHumanRectRequest: VNDetectHumanRectanglesRequest? = {
+    if #available(iOS 13.0, *) {
+      let req = VNDetectHumanRectanglesRequest()
+      if #available(iOS 15.0, *) {
+        req.upperBodyOnly = false
+      }
+      return req
+    }
+    return nil
+  }()
 
   override init() {
     self.grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
@@ -150,6 +176,16 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         self?.gridMinIntervalSec = gridSec
         DispatchQueue.main.async { result(nil) }
       }
+    case "setPersonDetectionEnabled":
+      let args = call.arguments as? [String: Any]
+      let enabled = args?["enabled"] as? Bool ?? false
+      stateLock.lock()
+      personDetectionEnabled = enabled
+      if !enabled {
+        clearCachedVisionLocked()
+      }
+      stateLock.unlock()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -231,6 +267,9 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       self.streamEpoch &+= 1
       self.latestSnapshotImage = nil
       self.latestLidarMeshActive = false
+      self.personDetectionEnabled = false
+      self.visionBusy = false
+      self.clearCachedVisionLocked()
       self.stateLock.unlock()
       DispatchQueue.main.async { result(nil) }
     }
@@ -272,6 +311,8 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     latestSnapshotImage = nil
     latestFloorY = -0.11
     latestLidarMeshActive = lidarActive
+    visionBusy = false
+    clearCachedVisionLocked()
     stateLock.unlock()
   }
 
@@ -343,7 +384,18 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
             latestProjectionMatrix = pMat
             latestViewportSize = viewportSize
             latestFloorY = estimatedFloorY
+            let shouldRunVision =
+              personDetectionEnabled && !visionBusy && (now - lastVisionTime >= 0.40)
+            if shouldRunVision {
+              visionBusy = true
+              lastVisionTime = now
+            }
             stateLock.unlock()
+            if shouldRunVision {
+              visionQueue.async { [weak self] in
+                self?.runSpatialVisionDetection(on: cgImg)
+              }
+            }
           }
         }
       }
@@ -418,6 +470,73 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     }
   }
 
+  private func clearCachedVisionLocked() {
+    latestPersonDetected = false
+    latestFaceDetected = false
+    latestTargetCx = 0.5
+    latestTargetCy = 0.5
+    latestTargetWidth = 0.0
+    latestTargetHeight = 0.0
+  }
+
+  private func runSpatialVisionDetection(on cgImage: CGImage) {
+    defer {
+      stateLock.lock()
+      visionBusy = false
+      stateLock.unlock()
+    }
+    stateLock.lock()
+    let stillEnabled = personDetectionEnabled
+    stateLock.unlock()
+    guard stillEnabled else { return }
+
+    autoreleasepool {
+      let faceRequest = reusableFaceRectRequest
+      var requests: [VNRequest] = [faceRequest]
+      let humanRequest = reusableHumanRectRequest
+      if let hReq = humanRequest {
+        requests.append(hReq)
+      }
+
+      let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+      do {
+        try handler.perform(requests)
+        let largestFace = (faceRequest.results ?? []).max(by: {
+          ($0.boundingBox.width * $0.boundingBox.height)
+            < ($1.boundingBox.width * $1.boundingBox.height)
+        })
+        var largestHuman: VNHumanObservation?
+        if #available(iOS 13.0, *), let hReq = humanRequest {
+          largestHuman = (hReq.results ?? []).max(by: {
+            ($0.boundingBox.width * $0.boundingBox.height)
+              < ($1.boundingBox.width * $1.boundingBox.height)
+          })
+        }
+
+        let faceDetected = largestFace != nil
+        let personDetected = largestHuman != nil
+        let targetBox = largestFace?.boundingBox ?? largestHuman?.boundingBox
+        let cx = targetBox.map { Double($0.midX) } ?? 0.5
+        let cy = targetBox.map { Double(1.0 - $0.midY) } ?? 0.5
+        let width = targetBox.map { Double($0.width) } ?? 0.0
+        let height = targetBox.map { Double($0.height) } ?? 0.0
+
+        stateLock.lock()
+        if personDetectionEnabled {
+          latestFaceDetected = faceDetected
+          latestPersonDetected = personDetected
+          latestTargetCx = cx
+          latestTargetCy = cy
+          latestTargetWidth = width
+          latestTargetHeight = height
+        }
+        stateLock.unlock()
+      } catch {
+        // 1フレーム失敗時はスキップ
+      }
+    }
+  }
+
   private func buildSpatialPayload(
     x: Double,
     y: Double,
@@ -426,7 +545,16 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     rearYawRad: Double,
     trackingState: String
   ) -> [String: Any] {
-    [
+    stateLock.lock()
+    let personDetected = personDetectionEnabled && latestPersonDetected
+    let faceDetected = personDetectionEnabled && latestFaceDetected
+    let targetCx = latestTargetCx
+    let targetCy = latestTargetCy
+    let targetWidth = latestTargetWidth
+    let targetHeight = latestTargetHeight
+    stateLock.unlock()
+
+    return [
       "x": x,
       "y": y,
       "z": z,
@@ -441,6 +569,12 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       "cellSizeM": Double(cellSizeM),
       "originX": Double(originX),
       "originZ": Double(originZ),
+      "personDetected": personDetected,
+      "faceDetected": faceDetected,
+      "targetCx": targetCx,
+      "targetCy": targetCy,
+      "targetWidth": targetWidth,
+      "targetHeight": targetHeight,
     ]
   }
 

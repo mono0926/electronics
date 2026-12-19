@@ -16,6 +16,7 @@ import 'package:ai_bot_app/data/wake_word_service.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
+import 'package:ai_bot_app/domain/hide_and_seek.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/path_planner.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
@@ -28,6 +29,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+part 'robot_controller_hide_and_seek.dart';
 part 'robot_controller_live.dart';
 part 'robot_controller_motion.dart';
 part 'robot_controller_spatial.dart';
@@ -90,6 +92,18 @@ final liveIdleTimeoutProvider = Provider<Duration>(
   (ref) => const Duration(seconds: 180),
 );
 
+final hideAndSeekTickDurationProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 1),
+);
+
+final hideAndSeekHintIntervalProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 25),
+);
+
+final hideAndSeekMaxSearchDurationProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 120),
+);
+
 final robotControllerProvider = NotifierProvider<RobotController, RobotUiState>(
   RobotController.new,
 );
@@ -140,9 +154,21 @@ class RobotController() extends Notifier<RobotUiState> {
   int _sequenceEpoch = 0;
   int _navEpoch = 0;
   int _spatialEpoch = 0;
+  int _hideAndSeekEpoch = 0;
   bool _isNavigating = false;
   bool _isStartingSpatial = false;
   OccupancyGrid? _latestSpatialGrid;
+  Completer<bool>? _activeNavCompleter;
+
+  Timer? _hideAndSeekTimer;
+  final HideAndSeekDetectionFilter _hideAndSeekDetectionFilter =
+      HideAndSeekDetectionFilter();
+  final List<SpatialPoint> _hideAndSeekVisited = [];
+  final List<SpatialPoint> _hideAndSeekFailed = [];
+  DateTime? _hideAndSeekLastHintAt;
+  int _hideAndSeekReadyGraceTicks = 0;
+  bool _hideAndSeekUsesSpatial = false;
+  final StringBuffer _hideAndSeekVoiceBuffer = StringBuffer();
 
   final Queue<_QueuedAction> _actionQueue = Queue<_QueuedAction>();
   bool _isDrainingQueue = false;
@@ -497,6 +523,7 @@ class RobotController() extends Notifier<RobotUiState> {
           state.liveConnected ||
           state.followMode != FollowMode.off ||
           state.spatial.isActive ||
+          state.hideAndSeek.isActive ||
           _isDrainingQueue) {
         return;
       }
@@ -544,7 +571,8 @@ class RobotController() extends Notifier<RobotUiState> {
 
   void _onFaceUpdated(FaceDetectionResult face) {
     if (face.sessionInterrupted) {
-      // カメラ中断時は盲目走行を防ぐため進行中の駆動・追従を即座に安全停止する
+      // カメラ中断時は盲目走行を防ぐため進行中の駆動・追従・かくれんぼを即座に安全停止する
+      _cancelHideAndSeekSync(stopSpatial: true);
       _cancelQueuedActions();
       _cancelSpatialNavigation();
       unawaited(sendMotor(0, 0));
@@ -552,11 +580,28 @@ class RobotController() extends Notifier<RobotUiState> {
         face: face,
         followMode: FollowMode.off,
         isSearchingTarget: false,
+        hideAndSeek: const HideAndSeekState(),
         statusBanner: '熱保護等でカメラが一時中断したため停止しました（省電力シングル切替推奨）',
       );
       return;
     }
+
+    // かくれんぼカウントダウン中（ズル防止）は Vision 検出を完全に遮断する
+    if (state.hideAndSeek.isAntiCheatBlind) {
+      return;
+    }
+
     state = state.copyWith(face: face);
+
+    if (state.hideAndSeek.phase == HideAndSeekPhase.searching) {
+      _handleHideAndSeekVision(
+        faceDetected: face.detected,
+        personDetected: face.personDetected,
+        faceWidth: face.width,
+        personHeight: face.height,
+        seenFromRear: !face.sourceIsFront,
+      );
+    }
 
     if (face.detected || face.personDetected) {
       _lastActivityAt = DateTime.now();
@@ -601,8 +646,9 @@ class RobotController() extends Notifier<RobotUiState> {
       }
     }
 
-    // 追従操舵は前面カメラの検出結果のときのみ実行（アクションキュー実行中・旋回中は譲る）
-    if (!face.sourceIsFront ||
+    // かくれんぼ中や追従操舵は前面カメラの検出結果のときのみ実行（アクションキュー実行中・旋回中は譲る）
+    if (state.hideAndSeek.isActive ||
+        !face.sourceIsFront ||
         state.followMode == FollowMode.off ||
         _isDrainingQueue ||
         state.isTurning) {
@@ -691,8 +737,11 @@ class RobotController() extends Notifier<RobotUiState> {
     );
   }
 
-  /// 手動操作ボタン用：追従・AI連続動作キューを中断して即座に手動駆動する。
+  /// 手動操作ボタン用：追従・AI連続動作キュー・かくれんぼを中断して即座に手動駆動する。
   Future<void> manualDrive(int leftPct, int rightPct) async {
+    if (state.hideAndSeek.isActive) {
+      await stopHideAndSeek();
+    }
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     _clearFollowState();
@@ -701,6 +750,7 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> emergencyStop() async {
     unawaited(_haptics.play(PetHapticPattern.shiver));
+    _cancelHideAndSeekSync(stopSpatial: true);
     _cancelLiveIdleTimer();
     _cancelQueuedActions();
     _cancelSpatialNavigation();
@@ -709,6 +759,7 @@ class RobotController() extends Notifier<RobotUiState> {
       mode: RobotMode.idle,
       followMode: FollowMode.off,
       isSearchingTarget: false,
+      hideAndSeek: const HideAndSeekState(),
       mood: RobotMood.surprised,
       statusBanner: '緊急停止しました',
     );
@@ -716,6 +767,9 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> setFollowMode(FollowMode nextMode) async {
     if (nextMode != FollowMode.off) {
+      if (state.hideAndSeek.isActive) {
+        await stopHideAndSeek();
+      }
       if (state.spatial.isActive) {
         await stopSpatialExploration();
       }
@@ -835,6 +889,10 @@ class RobotController() extends Notifier<RobotUiState> {
 
   /// BLE 切断・デモ切替などのトランスポート遷移時に、全ての自律走行ループ・キュー・追従を即座に停止する。
   void _haltActiveMotion() {
+    _cancelHideAndSeekSync(stopSpatial: false);
+    if (state.hideAndSeek.isActive) {
+      state = state.copyWith(hideAndSeek: const HideAndSeekState());
+    }
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     _clearFollowState(clearModeToIdle: true);
@@ -859,8 +917,11 @@ class RobotController() extends Notifier<RobotUiState> {
     _liveSessionEpoch++;
     _wakeWordEpoch++;
     _navEpoch++;
+    _hideAndSeekEpoch++;
     _isNavigating = false;
     _wantsLiveSession = false;
+    _hideAndSeekTimer?.cancel();
+    _completeActiveNav(false);
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();
     _petResetTimer?.cancel();

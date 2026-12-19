@@ -103,6 +103,10 @@ extension RobotControllerSpatial on RobotController {
       _thermalForcedSingleCam = true;
     }
 
+    if (profile.pauseSpatialExploration && _ui.hideAndSeek.isActive) {
+      _cancelHideAndSeekSync(stopSpatial: false);
+      _ui = _ui.copyWith(hideAndSeek: const HideAndSeekState());
+    }
     var restartedCameraBySpatialStop = false;
     if (profile.pauseSpatialExploration &&
         (_ui.spatial.isActive || _isStartingSpatial)) {
@@ -190,10 +194,23 @@ extension RobotControllerSpatial on RobotController {
         meshAnchorCount: update.meshAnchorCount,
       ),
     );
+    if (_ui.hideAndSeek.phase == HideAndSeekPhase.searching &&
+        (update.faceDetected || update.personDetected)) {
+      _handleHideAndSeekVision(
+        faceDetected: update.faceDetected,
+        personDetected: update.personDetected,
+        faceWidth: update.targetWidth,
+        personHeight: update.targetHeight,
+        seenFromRear: true,
+      );
+    }
   }
 
   /// ARKit + LiDAR 空間マップ探索モードを開始する（MultiCam とは排他切替）。
-  Future<bool> startSpatialExploration({bool autoTurn180 = true}) async {
+  Future<bool> startSpatialExploration({
+    bool autoTurn180 = true,
+    bool updateStatusBanner = true,
+  }) async {
     if (!_ref.mounted) {
       return false;
     }
@@ -271,9 +288,11 @@ extension RobotControllerSpatial on RobotController {
             isNavigating: false,
             meshAnchorCount: 0,
           ),
-          statusBanner: started.lidarMeshActive
-              ? 'ARKit LiDAR 空間探索モード稼働中'
-              : 'ARKit 空間探索モード稼働中',
+          statusBanner: updateStatusBanner
+              ? (started.lidarMeshActive
+                    ? 'ARKit LiDAR 空間探索モード稼働中'
+                    : 'ARKit 空間探索モード稼働中')
+              : null,
         );
         _restartLiveVideoTimer();
         if (autoTurn180) {
@@ -307,15 +326,19 @@ extension RobotControllerSpatial on RobotController {
             isNavigating: false,
             meshAnchorCount: 0,
           ),
-          statusBanner: 'デモ空間探索モード稼働中（マップタップで自律移動テスト可）',
+          statusBanner: updateStatusBanner
+              ? 'デモ空間探索モード稼働中（マップタップで自律移動テスト可）'
+              : null,
         );
         _restartLiveVideoTimer();
         return true;
       }
 
-      _ui = _ui.copyWith(
-        statusBanner: 'この端末は ARKit 空間認識に非対応です（デモモードで試行可）',
-      );
+      if (updateStatusBanner) {
+        _ui = _ui.copyWith(
+          statusBanner: 'この端末は ARKit 空間認識に非対応です（デモモードで試行可）',
+        );
+      }
       return false;
     } finally {
       _isStartingSpatial = false;
@@ -323,7 +346,10 @@ extension RobotControllerSpatial on RobotController {
   }
 
   /// 空間マップ探索モードを終了し、通常の前背面 2 眼カメラへ復帰する。
-  Future<void> stopSpatialExploration({bool autoTurnBack = false}) async {
+  Future<void> stopSpatialExploration({
+    bool autoTurnBack = false,
+    bool updateStatusBanner = true,
+  }) async {
     _spatialEpoch++;
     _cancelQueuedActions();
     _cancelSpatialNavigation();
@@ -332,7 +358,9 @@ extension RobotControllerSpatial on RobotController {
     final wasActive = _ui.spatial.isActive || _isStartingSpatial;
     final wasDemoSim = _ui.spatial.isDemoSimulated;
     _ui = _ui.copyWith(
-      mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
+      mood: updateStatusBanner
+          ? (_ui.liveConnected ? RobotMood.listening : RobotMood.neutral)
+          : null,
       face: FaceDetectionResult.none,
       spatial: _ui.spatial.copyWith(
         isActive: false,
@@ -345,9 +373,11 @@ extension RobotControllerSpatial on RobotController {
         isNavigating: false,
         meshAnchorCount: 0,
       ),
-      statusBanner: _ui.liveConnected
-          ? _connectedBanner(_ui.settings)
-          : _defaultBanner(_ui.settings),
+      statusBanner: updateStatusBanner
+          ? (_ui.liveConnected
+                ? _connectedBanner(_ui.settings)
+                : _defaultBanner(_ui.settings))
+          : null,
     );
     _restartLiveVideoTimer();
     if (wasActive && !wasDemoSim && !kIsWeb) {
@@ -427,15 +457,24 @@ extension RobotControllerSpatial on RobotController {
     double x,
     double z, {
     String? label,
+    bool manageUiFeedback = true,
+    Completer<bool>? completion,
   }) async {
     if (!_ui.spatial.isActive) {
-      final started = await startSpatialExploration(autoTurn180: false);
+      final started = await startSpatialExploration(
+        autoTurn180: false,
+        updateStatusBanner: manageUiFeedback,
+      );
       if (!started || !_ref.mounted) {
+        if (completion != null && !completion.isCompleted) {
+          completion.complete(false);
+        }
         return false;
       }
     }
     _cancelQueuedActions();
     final epoch = ++_navEpoch;
+    _completeActiveNav(false);
     final grid = _ui.spatial.grid ?? OccupancyGrid.empty();
     final pose = _ui.spatial.pose;
     final goal = SpatialPoint(x, z);
@@ -447,34 +486,79 @@ extension RobotControllerSpatial on RobotController {
     if (path.isEmpty) {
       _isNavigating = false;
       _ui = _ui.copyWith(
-        mood: RobotMood.surprised,
+        mood: manageUiFeedback ? RobotMood.surprised : null,
         spatial: _ui.spatial.copyWith(
           isNavigating: false,
           plannedPath: const [],
           clearGoal: true,
         ),
-        statusBanner: '${label ?? "指定地点"} への安全な経路が見つかりませんでした',
+        statusBanner: manageUiFeedback
+            ? '${label ?? "指定地点"} への安全な経路が見つかりませんでした'
+            : null,
       );
+      if (completion != null && !completion.isCompleted) {
+        completion.complete(false);
+      }
       return false;
     }
 
+    _activeNavCompleter = completion;
     _isNavigating = true;
     _ui = _ui.copyWith(
-      mood: RobotMood.curious,
+      mood: manageUiFeedback ? RobotMood.curious : null,
       spatial: _ui.spatial.copyWith(
         plannedPath: path,
         activeGoal: goal,
         isNavigating: true,
       ),
-      statusBanner: '${label ?? "目的地"} へ A* ナビ開始 (${path.length}点)...',
+      statusBanner: manageUiFeedback
+          ? '${label ?? "目的地"} へ A* ナビ開始 (${path.length}点)...'
+          : null,
     );
-    unawaited(_followPlannedPath(epoch, goal, path, label: label));
+    unawaited(
+      _followPlannedPath(
+        epoch,
+        goal,
+        path,
+        label: label,
+        manageUiFeedback: manageUiFeedback,
+      ),
+    );
     return true;
+  }
+
+  /// かくれんぼ探索用: A* 経路追従の到着（または中断）を完了まで待機する。
+  Future<bool> _navigateToWorldPointAndAwait(
+    double x,
+    double z, {
+    String? label,
+  }) async {
+    final completer = Completer<bool>();
+    final started = await navigateToWorldPoint(
+      x,
+      z,
+      label: label,
+      manageUiFeedback: false,
+      completion: completer,
+    );
+    if (!started) {
+      return false;
+    }
+    return await completer.future;
+  }
+
+  void _completeActiveNav(bool arrived) {
+    final c = _activeNavCompleter;
+    _activeNavCompleter = null;
+    if (c != null && !c.isCompleted) {
+      c.complete(arrived);
+    }
   }
 
   void _cancelSpatialNavigation() {
     _navEpoch++;
     _isNavigating = false;
+    _completeActiveNav(false);
     if (_ui.spatial.isNavigating ||
         _ui.spatial.plannedPath.isNotEmpty ||
         _ui.spatial.activeGoal != null) {
@@ -493,6 +577,7 @@ extension RobotControllerSpatial on RobotController {
     SpatialPoint goal,
     List<SpatialPoint> initialPath, {
     String? label,
+    bool manageUiFeedback = true,
   }) async {
     const stepMs = 50;
     const dt = stepMs / 1000.0;
@@ -619,7 +704,9 @@ extension RobotControllerSpatial on RobotController {
           wpIdx = 0;
           _ui = _ui.copyWith(
             spatial: _ui.spatial.copyWith(plannedPath: path),
-            statusBanner: '障害物を回避し経路を再探索中 ($replanCount/3)...',
+            statusBanner: manageUiFeedback
+                ? '障害物を回避し経路を再探索中 ($replanCount/3)...'
+                : null,
           );
         }
       } else {
@@ -668,17 +755,25 @@ extension RobotControllerSpatial on RobotController {
       await sendMotor(0, 0);
       _isNavigating = false;
       _ui = _ui.copyWith(
-        mood: arrived ? RobotMood.happy : RobotMood.surprised,
+        mood: manageUiFeedback
+            ? (arrived ? RobotMood.happy : RobotMood.surprised)
+            : null,
         spatial: _ui.spatial.copyWith(
           isNavigating: false,
           plannedPath: const [],
           clearGoal: true,
         ),
-        statusBanner: arrived
-            ? '${label ?? "目的地"} に到着しました'
-            : '${label ?? "目的地"} への移動を中断しました'
-                  '${abortReason.isNotEmpty ? "（$abortReason）" : ""}',
+        statusBanner: manageUiFeedback
+            ? (arrived
+                  ? '${label ?? "目的地"} に到着しました'
+                  : '${label ?? "目的地"} への移動を中断しました'
+                        '${abortReason.isNotEmpty ? "（$abortReason）" : ""}')
+            : null,
       );
+      _completeActiveNav(arrived);
+    } else if (_activeNavCompleter != null &&
+        !_activeNavCompleter!.isCompleted) {
+      _completeActiveNav(false);
     }
   }
 

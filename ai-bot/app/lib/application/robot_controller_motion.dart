@@ -44,6 +44,9 @@ extension RobotControllerMotion on RobotController {
 
   /// 会話接続を切らずに追従モード（off / face / person）だけを独立切替する。
   Future<void> setCameraMode(CameraCaptureMode mode) async {
+    if (_ui.hideAndSeek.isActive) {
+      await stopHideAndSeek();
+    }
     if (_ui.spatial.isActive) {
       await stopSpatialExploration();
     }
@@ -62,16 +65,23 @@ extension RobotControllerMotion on RobotController {
     await _performGyroTurn(_sequenceEpoch, degrees);
   }
 
-  Future<void> _performGyroTurn(int epoch, double degrees) async {
+  Future<void> _performGyroTurn(
+    int epoch,
+    double degrees, {
+    bool updateBanner = true,
+  }) async {
     if (epoch != _sequenceEpoch) {
       return;
     }
     _finishGyroTurn();
 
+    final allowBanner = updateBanner && !_ui.hideAndSeek.isActive;
     _ui = _ui.copyWith(
       isTurning: true,
-      mood: RobotMood.curious,
-      statusBanner: '${degrees.round()}° ターン中...',
+      mood: _ui.hideAndSeek.phase == HideAndSeekPhase.found
+          ? RobotMood.happy
+          : RobotMood.curious,
+      statusBanner: allowBanner ? '${degrees.round()}° ターン中...' : null,
     );
 
     if (_ui.settings.demoMode) {
@@ -82,11 +92,14 @@ extension RobotControllerMotion on RobotController {
       await Future<void>.delayed(
         Duration(milliseconds: (degrees.abs() * 5).round().clamp(300, 1400)),
       );
-      if (epoch == _sequenceEpoch) {
+      if (epoch == _sequenceEpoch && _ref.mounted) {
         await sendMotor(0, 0);
+        if (!_ref.mounted || epoch != _sequenceEpoch) {
+          return;
+        }
         _ui = _ui.copyWith(
           isTurning: false,
-          statusBanner: _defaultBanner(_ui.settings),
+          statusBanner: allowBanner ? _defaultBanner(_ui.settings) : null,
         );
       }
       return;
@@ -113,7 +126,10 @@ extension RobotControllerMotion on RobotController {
     );
 
     await completer.future;
-    if (_turnTimedOut && epoch == _sequenceEpoch && _ref.mounted) {
+    if (_turnTimedOut &&
+        epoch == _sequenceEpoch &&
+        _ref.mounted &&
+        allowBanner) {
       _ui = _ui.copyWith(
         statusBanner:
             '${degrees.round()}° 旋回がタイムアウトしました'
@@ -147,10 +163,13 @@ extension RobotControllerMotion on RobotController {
 
   Future<void> _performHappyDance(int epoch) async {
     final profile = _ui.settings.faceStyle.profile;
+    final preserveBanner = _ui.hideAndSeek.isActive;
     unawaited(_haptics.play(PetHapticPattern.dance));
     _ui = _ui.copyWith(
       mood: RobotMood.happy,
-      statusBanner: 'わーい！うれしいダンス中 ${profile.avatarEmoji}✨',
+      statusBanner: preserveBanner
+          ? null
+          : 'わーい！うれしいダンス中 ${profile.avatarEmoji}✨',
     );
     const steps = <(int, int, int)>[
       (50, -50, 220),
@@ -160,13 +179,13 @@ extension RobotControllerMotion on RobotController {
       (0, 0, 50),
     ];
     for (final (l, r, ms) in steps) {
-      if (epoch != _sequenceEpoch) {
+      if (epoch != _sequenceEpoch || !_ref.mounted) {
         return;
       }
       await sendMotor(l, r);
       await Future<void>.delayed(Duration(milliseconds: ms));
     }
-    if (epoch == _sequenceEpoch) {
+    if (epoch == _sequenceEpoch && _ref.mounted && !preserveBanner) {
       _ui = _ui.copyWith(statusBanner: _defaultBanner(_ui.settings));
     }
   }

@@ -6,6 +6,50 @@ enum CharacterPersona() {
   kaomoji,
 }
 
+/// キャラクターごとの「かくれんぼモード」専用セリフ＆ Live 音声指示。
+class const HideAndSeekPersonaCopy({
+  required final String countdownStartBanner,
+  required final String countdownStartCueTemplate,
+  required final String readyCheckBanner,
+  required final String readyCheckLiveCue,
+  required final String extendBannerTemplate,
+  required final String extendCueTemplate,
+  required final String searchStartBanner,
+  required final String searchStartLiveCue,
+  required final String hintBanner,
+  required final String hintLiveCue,
+  required final String foundBannerPrefix,
+  required final String foundCueTemplate,
+  required final String giveUpBanner,
+  required final String giveUpLiveCue,
+  required final String returnHomeBanner,
+  required final String returnHomeDoneBanner,
+}) {
+  String countdownStartLiveCue(int sec) =>
+      countdownStartCueTemplate.replaceAll('{sec}', '$sec');
+
+  String extendBanner(int addSec) =>
+      extendBannerTemplate.replaceAll('{addSec}', '$addSec');
+
+  String extendLiveCue(int addSec) =>
+      extendCueTemplate.replaceAll('{addSec}', '$addSec');
+
+  String foundBanner(String timeText, String? note) {
+    final trimmed = note?.trim() ?? '';
+    return trimmed.isEmpty
+        ? '$foundBannerPrefix（タイム: $timeText）'
+        : '$foundBannerPrefix（タイム: $timeText / $trimmed）';
+  }
+
+  String foundLiveCue(String timeText, String? note) {
+    final trimmed = note?.trim() ?? '';
+    final locPart = trimmed.isEmpty ? '' : '（隠れていた場所: $trimmed）';
+    return foundCueTemplate
+        .replaceAll('{time}', timeText)
+        .replaceAll('{loc}', locPart);
+  }
+}
+
 /// キャラクターごとの最適な声（Prebuilt Voice）と話し方・ペルソナ設定。
 class const CharacterProfile({
   required final CharacterPersona persona,
@@ -22,6 +66,7 @@ class const CharacterProfile({
   required final String wakePrimaryWord,
   required final List<String> wakeWords,
   required final String wakeLiveCue,
+  required final HideAndSeekPersonaCopy hideAndSeek,
 }) {
   static const cat = CharacterProfile(
     persona: CharacterPersona.cat,
@@ -59,6 +104,36 @@ class const CharacterProfile({
     wakeLiveCue:
         '[ウェイクワード検知] 「みみちゃん」と呼びかけられて目が覚めました！'
         '「なあに？どうしたのにゃ？」のように可愛く短くおへんじしてね。',
+    hideAndSeek: HideAndSeekPersonaCopy(
+      countdownStartBanner: '🙈 かくれんぼスタート！目を閉じて10びょう数えるにゃ♪',
+      countdownStartCueTemplate:
+          '[かくれんぼ] みみちゃんが鬼になってかくれんぼを始めます！'
+          'おめめをつぶって{sec}びょう数えるから、そのあいだに隠れてねとワクワク伝えてね。',
+      readyCheckBanner: '🙈 もーいいかい？（「もういいよ」か「まあだだよ」って言ってね）',
+      readyCheckLiveCue:
+          '[かくれんぼ] カウントが0になりました。まだ振り向かずに'
+          '「もーいいかーい？」と楽しく声をかけてね。',
+      extendBannerTemplate: '🙈 わかったにゃん！あと{addSec}びょう待ってるにゃ♪',
+      extendCueTemplate:
+          '[かくれんぼ] 相手が「まあだだよ」と言いました。'
+          '「はーいにゃ、あと{addSec}びょう待ってるにゃ！」と明るく返してね。',
+      searchStartBanner: '🔍 もういいよ！みみちゃん、いまから探しにいくにゃ！',
+      searchStartLiveCue:
+          '[かくれんぼ] 探索スタートです！「よおし、みみちゃんが探しにいくにゃん！」と言って探し始めよう。',
+      hintBanner: '🐾 どこ〜？ヒントちょうだいにゃ〜！',
+      hintLiveCue:
+          '[かくれんぼ] なかなか見つからないので「どこにいるのかにゃ〜？ちょっとだけヒントちょうだいにゃ！」と甘えて聞いてみてね。',
+      foundBannerPrefix: '🎉 みーつけたにゃん！',
+      foundCueTemplate:
+          '[かくれんぼ] ついに見つけました！{loc}'
+          'タイムは{time}でした！「みーつけたにゃん！じょうずに隠れたね、{time}だったよ！」と大喜びで褒めてね。',
+      giveUpBanner: '⏰ 時間ぎれにゃ〜！どこに隠れていたのかにゃ？',
+      giveUpLiveCue:
+          '[かくれんぼ] 時間切れで見つけられませんでした。'
+          '「降参だにゃ〜！とってもじょうずだったね、出てきておしえてほしいにゃ！」と悔し楽しそうに言ってね。',
+      returnHomeBanner: '🏠 スタート地点へおうち帰りするにゃ…',
+      returnHomeDoneBanner: '🏠 おうちに帰ってきたにゃ！もう一回あそぶ？',
+    ),
   );
 
   static const oneesan = CharacterProfile(
@@ -90,6 +165,36 @@ class const CharacterProfile({
     wakeLiveCue:
         '[ウェイクワード検知] 「ここねお姉さん」と呼ばれて会話が始まりました！'
         '「はーい、呼んだかな？どうしたの？」と優しく短くおへんじしてね。',
+    hideAndSeek: HideAndSeekPersonaCopy(
+      countdownStartBanner: '🙈 かくれんぼしようね！お姉さん、10秒かぞえるよ♪',
+      countdownStartCueTemplate:
+          '[かくれんぼ] ここねお姉さんが鬼になってかくれんぼを始めます！'
+          '「目を閉じて{sec}秒かぞえるから、そっと隠れてね」と優しく伝えてね。',
+      readyCheckBanner: '🙈 もーいいかい？（準備できたら「もういいよ」って教えてね）',
+      readyCheckLiveCue:
+          '[かくれんぼ] カウントが0になりました。まだ見ないで'
+          '「もーいいかい？」と優しく呼びかけてね。',
+      extendBannerTemplate: '🙈 はーい、あと{addSec}秒まっててあげるね♪',
+      extendCueTemplate:
+          '[かくれんぼ] 相手が「まあだだよ」と言いました。'
+          '「いいよ、あわてないでね。あと{addSec}秒まってるね」と優しく返してね。',
+      searchStartBanner: '🔍 もういいよ！ここねお姉さん、探しにいくね！',
+      searchStartLiveCue:
+          '[かくれんぼ] 探索開始です！「それじゃあ、今から探しにいくね！」と微笑みながら探し始めよう。',
+      hintBanner: '🎀 どこかな〜？ヒントを少しだけちょうだい♪',
+      hintLiveCue:
+          '[かくれんぼ] なかなか見つからないので「じょうずに隠れたね！どこかな〜？ヒントちょうだい！」と楽しそうに聞いてね。',
+      foundBannerPrefix: '🎉 みーつけたっ！',
+      foundCueTemplate:
+          '[かくれんぼ] ついに見つけました！{loc}'
+          'タイムは{time}でした！「みーつけたっ！とってもじょうずに隠れてたね、タイムは{time}だよ！」と笑顔で褒めてね。',
+      giveUpBanner: '⏰ 時間ぎれだよ〜！とってもお上手だったね♪',
+      giveUpLiveCue:
+          '[かくれんぼ] 時間切れで見つかりませんでした。'
+          '「お姉さんの負けかな？とってもお上手だね、どこにいたか教えて！」と優しく笑って話しかけてね。',
+      returnHomeBanner: '🏠 スタートの場所へ戻るね…',
+      returnHomeDoneBanner: '🏠 元の場所へ戻ったよ！もう一回あそぶ？',
+    ),
   );
 
   static const dog = CharacterProfile(
@@ -129,6 +234,36 @@ class const CharacterProfile({
     wakeLiveCue:
         '[ウェイクワード検知] 「ラブさん」と呼ばれて元気いっぱい起き上がったよ！'
         '「ワン！呼んだ？いっしょに遊ぼうワン！」と元気よく短くおへんじしてね。',
+    hideAndSeek: HideAndSeekPersonaCopy(
+      countdownStartBanner: '🙈 かくれんぼだワン！ぼくが鬼になって数えるワン！',
+      countdownStartCueTemplate:
+          '[かくれんぼ] ラブさんが鬼になってかくれんぼを始めます！'
+          '「目を閉じて{sec}秒数えるワン！今のうちに隠れてね！」と元気いっぱいに伝えてね。',
+      readyCheckBanner: '🙈 もーいいかーい？（「もういいよ」「まあだだよ」で教えてね）',
+      readyCheckLiveCue:
+          '[かくれんぼ] カウントが0になったよ。まだ振り返らずに'
+          '「もーいいかーい！」と元気よく声をかけてね。',
+      extendBannerTemplate: '🙈 りょうかいだワン！あと{addSec}秒まつワン！',
+      extendCueTemplate:
+          '[かくれんぼ] 相手が「まあだだよ」と言いました。'
+          '「わかったワン！あと{addSec}秒だけ待ってるワン！」と元気よく返してね。',
+      searchStartBanner: '🔍 よーし、探しにいくワン！どこかな〜？',
+      searchStartLiveCue:
+          '[かくれんぼ] 探索スタート！「よーし、ぼくが見つけちゃうワン！」と言って元気に探し始めよう。',
+      hintBanner: '🐶 どこだワン〜？ヒントちょうだいワン！',
+      hintLiveCue:
+          '[かくれんぼ] なかなか見つからないので「どこに隠れてるワン〜？ヒントちょうだいワン！」と元気に聞いてみてね。',
+      foundBannerPrefix: '🎉 みーつけたワン！',
+      foundCueTemplate:
+          '[かくれんぼ] ついに発見しました！{loc}'
+          'タイムは{time}でした！「みーつけたワン！すごくじょうずだったワン、タイムは{time}だワン！」と大はしゃぎしてね。',
+      giveUpBanner: '⏰ 時間ぎれだワン！みんなの勝ちだワン〜！',
+      giveUpLiveCue:
+          '[かくれんぼ] 時間切れで見つけられませんでした。'
+          '「まいったワン！どこに隠れてたか教えてワン！」と楽しそうに降参してね。',
+      returnHomeBanner: '🏠 スタート地点へ駆け戻るワン…',
+      returnHomeDoneBanner: '🏠 おうちに戻ったワン！もう一回あそぶ？',
+    ),
   );
 
   static const kaomoji = CharacterProfile(
@@ -159,5 +294,35 @@ class const CharacterProfile({
     wakeLiveCue:
         '[ウェイクワード検知] 呼びかけを受けてスタンバイから復帰しました！'
         '「ピピッ、お呼びですか？お話しましょう」とゆるく短くおへんじしてね。',
+    hideAndSeek: HideAndSeekPersonaCopy(
+      countdownStartBanner: '🙈 ピピッ、かくれんぼモード起動！目をつむって数えるよ〜',
+      countdownStartCueTemplate:
+          '[かくれんぼ] カオモジボットが鬼になってかくれんぼを始めます！'
+          '「ピピッ、かくれんぼ開始！{sec}秒センサーを止めて待つよ〜」とゆるく伝えてね。',
+      readyCheckBanner: '🙈 もーいいかい？（「もういいよ」か「まあだだよ」で応答してね）',
+      readyCheckLiveCue:
+          '[かくれんぼ] カウントが0になりました。'
+          '「ピピッ、もーいいかーい？」と楽しく声をかけてね。',
+      extendBannerTemplate: '🙈 ピピッ、了解！あと{addSec}秒おまけで待つよ〜',
+      extendCueTemplate:
+          '[かくれんぼ] 相手が「まあだだよ」と言いました。'
+          '「ピピッ、りょうかいなのです！あと{addSec}秒待つよ〜」とゆるく返してね。',
+      searchStartBanner: '🔍 スキャン開始！ピピッ、いまから探しにいくのです！',
+      searchStartLiveCue:
+          '[かくれんぼ] 探索開始です！「ピピッ、探知センサーオン！いまから見つけにいくのです！」と宣言して探し始めよう。',
+      hintBanner: '🤖 ピピッ、反応なし…どこ〜？ヒントちょうだいなのです！',
+      hintLiveCue:
+          '[かくれんぼ] なかなか見つからないので「ピピッ、どこ〜？ヒントをちょっとだけちょうだいなのです！」と聞いてみてね。',
+      foundBannerPrefix: '🎉 ピピッ、みーつけた！',
+      foundCueTemplate:
+          '[かくれんぼ] ターゲットを発見しました！{loc}'
+          'タイムは{time}でした！「ピピッ、みーつけたのです！ナイス隠れ場所、タイムは{time}だよ〜！」と嬉しそうに伝えてね。',
+      giveUpBanner: '⏰ ピピッ、探索タイムアップ！ステルス能力すごすぎなのです…',
+      giveUpLiveCue:
+          '[かくれんぼ] 時間切れで見つかりませんでした。'
+          '「ピピッ、見つからなかったのです！降参だから出てきて〜」とほのぼの言ってね。',
+      returnHomeBanner: '🏠 ベースポイントへ自動帰還中なのです…',
+      returnHomeDoneBanner: '🏠 ベースへ帰還完了！もう一回あそぶ？',
+    ),
   );
 }

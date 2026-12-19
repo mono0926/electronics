@@ -98,7 +98,10 @@ extension RobotControllerLive on RobotController {
     if (!_ref.mounted || !_live.isConnected || !_wantsLiveSession) {
       return;
     }
-    if (_ui.spatial.isActive || _isDrainingQueue || _isNavigating) {
+    if (_ui.spatial.isActive ||
+        _ui.hideAndSeek.isActive ||
+        _isDrainingQueue ||
+        _isNavigating) {
       _armLiveIdleTimer();
       return;
     }
@@ -406,6 +409,10 @@ extension RobotControllerLive on RobotController {
         if (!_ref.mounted || !_live.isConnected) {
           return;
         }
+        // かくれんぼカウントダウン中（ズル防止）は映像フレームを撮影・送信しない
+        if (_ui.hideAndSeek.isAntiCheatBlind) {
+          return;
+        }
         final jpeg = _ui.spatial.isActive && !_ui.spatial.isDemoSimulated
             ? await _spatial.captureAnnotatedJpeg(
                 waypoints: _ui.spatial.candidateWaypoints,
@@ -507,7 +514,12 @@ extension RobotControllerLive on RobotController {
         hasConversationActivity = true;
       }
       _pendingUserTranscript.write(event.inputTranscription);
-      _ui = _ui.copyWith(userTranscript: _pendingUserTranscript.toString());
+      final currentUserTx = _pendingUserTranscript.toString();
+      _ui = _ui.copyWith(userTranscript: currentUserTx);
+      if (_ui.hideAndSeek.isActive) {
+        _hideAndSeekVoiceBuffer.write(event.inputTranscription);
+        _onHideAndSeekVoiceTranscript(_hideAndSeekVoiceBuffer.toString());
+      }
     }
     if (event.outputTranscription != null) {
       _pendingAiTranscript.write(event.outputTranscription);
@@ -519,6 +531,7 @@ extension RobotControllerLive on RobotController {
     }
 
     if (event.turnComplete && !event.interrupted) {
+      _hideAndSeekVoiceBuffer.clear();
       unawaited(_flushPendingTranscripts());
       if (_ui.speechLevel > 0.01) {
         _pendingTurnComplete = true;
@@ -828,6 +841,14 @@ extension RobotControllerLive on RobotController {
           },
         };
       case 'return_home':
+        if (_ui.hideAndSeek.phase == HideAndSeekPhase.found) {
+          final ok = await returnHomeFromHideAndSeek();
+          result = {
+            'returning_home': ok,
+            'waypoint_count': _ui.spatial.plannedPath.length,
+          };
+          break;
+        }
         final ok = await returnHome();
         result = {
           'returning_home': ok,
@@ -843,6 +864,25 @@ extension RobotControllerLive on RobotController {
           'optical_telephoto': res?.opticalTelephoto ?? false,
           'source': res?.source ?? 'none',
         };
+      case 'start_hide_and_seek':
+        final sec = _asNum(call.args['countdown_sec'])?.toInt() ?? 10;
+        final started = await startHideAndSeek(countdownSec: sec);
+        result = {
+          'started': started,
+          'countdown_sec': _ui.hideAndSeek.countdownTotalSec,
+          'anti_cheat_blind': _ui.hideAndSeek.isAntiCheatBlind,
+        };
+      case 'report_hide_and_seek_found':
+        final note = _asString(call.args['location_note'])?.trim();
+        final confirmed = await reportHideAndSeekFoundByAi(locationNote: note);
+        result = {
+          'found_confirmed': confirmed,
+          'elapsed_time': _ui.hideAndSeek.formattedElapsedTime,
+        };
+      case 'stop_hide_and_seek':
+        final returnHomeFirst = _asBool(call.args['return_home']) ?? false;
+        await stopHideAndSeek(returnHomeFirst: returnHomeFirst);
+        result = {'stopped': true, 'returned_home': returnHomeFirst};
       default:
         result = {'error': 'unknown tool ${call.name}'};
     }

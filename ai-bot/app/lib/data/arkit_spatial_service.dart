@@ -3,11 +3,17 @@ import 'dart:async';
 import 'package:ai_bot_app/domain/spatial_map.dart';
 import 'package:flutter/services.dart';
 
-/// ARKit 空間認識ストリームから届く 6-DoF 姿勢と（更新時のみの）占有格子マップ。
+/// ARKit 空間認識ストリームから届く 6-DoF 姿勢と（更新時のみの）占有格子マップ・人検出結果。
 class const ArkitSpatialUpdate({
   required final SpatialPose pose,
   final OccupancyGrid? grid,
   final int meshAnchorCount = 0,
+  final bool personDetected = false,
+  final bool faceDetected = false,
+  final double targetCenterX = 0.5,
+  final double targetCenterY = 0.5,
+  final double targetWidth = 0.0,
+  final double targetHeight = 0.0,
 });
 
 /// iOS ネイティブ (`ArkitSpatialPlugin.swift`) と連携し、
@@ -79,6 +85,12 @@ class ArkitSpatialService() {
       pose: pose,
       grid: _cachedGrid,
       meshAnchorCount: (event['meshAnchorCount'] as num?)?.toInt() ?? 0,
+      personDetected: event['personDetected'] == true,
+      faceDetected: event['faceDetected'] == true,
+      targetCenterX: (event['targetCx'] as num?)?.toDouble() ?? 0.5,
+      targetCenterY: (event['targetCy'] as num?)?.toDouble() ?? 0.5,
+      targetWidth: (event['targetWidth'] as num?)?.toDouble() ?? 0.0,
+      targetHeight: (event['targetHeight'] as num?)?.toDouble() ?? 0.0,
     );
   }
 
@@ -150,6 +162,18 @@ class ArkitSpatialService() {
       await _methodChannel.invokeMethod<void>('setThrottle', {
         'eventIntervalSec': eventIntervalSec,
         'gridIntervalSec': gridIntervalSec,
+      });
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
+
+  Future<void> setPersonDetectionEnabled({required bool enabled}) async {
+    try {
+      await _methodChannel.invokeMethod<void>('setPersonDetectionEnabled', {
+        'enabled': enabled,
       });
     } on MissingPluginException {
       // noop

@@ -1,6 +1,7 @@
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
+import 'package:ai_bot_app/domain/hide_and_seek.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
 
@@ -239,6 +240,7 @@ class const RobotUiState({
   required final bool isBeingPetted,
   final double speechLevel = 0.0,
   final SpatialNavigationState spatial = const SpatialNavigationState(),
+  final HideAndSeekState hideAndSeek = const HideAndSeekState(),
   final DeviceThermalLevel thermalLevel = DeviceThermalLevel.nominal,
   required final List<MemoryFact> memories,
   required final String userTranscript,
@@ -286,6 +288,7 @@ class const RobotUiState({
     bool? isBeingPetted,
     double? speechLevel,
     SpatialNavigationState? spatial,
+    HideAndSeekState? hideAndSeek,
     DeviceThermalLevel? thermalLevel,
     List<MemoryFact>? memories,
     String? userTranscript,
@@ -311,6 +314,7 @@ class const RobotUiState({
       isBeingPetted: isBeingPetted ?? this.isBeingPetted,
       speechLevel: speechLevel ?? this.speechLevel,
       spatial: spatial ?? this.spatial,
+      hideAndSeek: hideAndSeek ?? this.hideAndSeek,
       thermalLevel: thermalLevel ?? this.thermalLevel,
       memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
