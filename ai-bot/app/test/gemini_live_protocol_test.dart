@@ -30,7 +30,7 @@ void main() {
     });
 
     test(
-      'builds setup message with memory, compression, and 25 tools',
+      'builds setup message with memory, compression, and 31 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
@@ -65,6 +65,9 @@ void main() {
         expect(sysText, contains('みみちゃん'));
         expect(sysText, contains('言語厳守'));
         expect(sysText, contains('音声発話ルール'));
+        expect(sysText, contains('Hardware Body Schema'));
+        expect(sysText, contains('compose_custom_behavior'));
+        expect(sysText, contains('report_capability_gap'));
         expect(sysText, contains('犬が大好き'));
         expect(sysText, contains('時間帯:ひる'));
         expect(setup['proactivity'], {
@@ -149,7 +152,7 @@ void main() {
         final decls =
             (tools.first as Map<String, dynamic>)['functionDeclarations']
                 as List<dynamic>;
-        expect(decls.length, 25);
+        expect(decls.length, 31);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -178,6 +181,12 @@ void main() {
             'remember_place',
             'go_to_place',
             'verify_hide_and_seek_target',
+            'compose_custom_behavior',
+            'perform_learned_skill',
+            'save_world_map',
+            'enroll_family_face',
+            'generate_daily_diary',
+            'report_capability_gap',
           ]),
         );
       },

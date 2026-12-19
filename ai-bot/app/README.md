@@ -25,14 +25,18 @@
    - **`WakeWordPlugin.swift`（API コスト ¥0 待機）**: Apple Speech（`SFSpeechRecognizer` + `requiresOnDeviceRecognition = true`）でキャラクター名（「みみちゃん」「ここね」「ラブさん」「カオモジ」）を完全オンデバイスで聞き取り、呼びかけだけでマイクを排他解放して Gemini Live を自動起動・後続発話文も引き継ぎます（無会話アイドル切断後は自動で待機へ復帰）。
    - `ios/Runner/LiveAudioPlugin.swift`（`AVAudioEngine` `.voiceChat`）でハードウェアエコーキャンセル付きの 16kHz マイク送信 / 24kHz 再生を実現。
    - 会話中の大事な情報（名前・好み・約束など）や直近会話のあらすじを端末 Keychain（`flutter_secure_storage`）へ暗号化保存し、次回セッション起動時に自動注入（設定画面から一覧・個別削除・全消去、および保存/忘却時のバナー通知に対応）。`contextWindowCompression` と `sessionResumption`（`GoAway` 時自動引き継ぎ）も備えています。
-   - 会話しながら AI が基本動作・追従・長期記憶・カメラ・ARKit 空間ナビ・スポット記憶（`remember_place` / `go_to_place`）・表現モーション（`perform_behavior`）・効果音（`play_sound_effect`）・遊び（`start_play_activity` / `stop_play_activity`）・かくれんぼ 2.0（`start_hide_and_seek` / `verify_hide_and_seek_target` / `report_hide_and_seek_found` / `stop_hide_and_seek`）など計 **25 ツール** を自律実行し、**Proactive Video**（`VisualChangeGate` で変化時のみ高頻度送信）で笑顔・手振り・近づきにも自発的に声をかけます。
-   - **3ゾーン LiDAR リアクティブ回避**: 通常移動時も背面 LiDAR（左・中央・右の3ゾーン）の近接障害物を検知すると、より広い方向へ滑らかに操舵バイアスを掛けながら走行します。
-5. **RoBart 流 ARKit + LiDAR 空間マップ探索 ＆ インタラクティブ遊び ＆ 絆システム**
-   - `ios/Runner/ArkitSpatialPlugin.swift` により、`AVCaptureMultiCamSession` とハードウェア排他切替で `ARSession` を起動し、iPhone 12 Pro の **`ARMeshAnchor`（LiDAR メッシュ）**（および未取得時の平面・特徴点補完）から `80×80`（0.10m 刻み）の 2D 占有格子マップをオンデバイス生成します。
-   - 探索中は背面空間映像へ移動候補ピン `[1], [2]...` を透視投影重畳（**AnnotatingCamera**）して Gemini Live へ送信し、UI 右上の `SpatialMapOverlay`（探索中のみ表示）からマップタップでの A* 経路計画・20Hz P 制御追従・障害物再探索・**ホーム帰還** をテストできます（実機 ARKit 非対応環境でも仮想リビング `demoLivingRoom` で動作確認可能）。
-   - **自律ライフ・12種表現モーション・身体感覚・非言語サウンド**: 操作しない時間にも `AutonomousLifePlanner` が好奇心・甘え・時間帯に応じてきょろきょろ・あいさつ・居眠りを演じ、IMU 加速度で「抱っこ／揺らし」に即応、Vision 手姿勢で `✋ストップ / 👋手振り / ✌️ピース / ✊グー` へ即反応、`LiveAudioPlugin` がペルソナ別の非言語チャープ効果音を VoiceProcessingIO に相乗り再生します。
-   - **5 大インタラクティブ遊び ＆ かくれんぼ 2.0**: **じゃんけん**（カメラ手認識＋HUDボタン）、**だるまさんがころんだ**（`StillnessMotionDetector` 静止監視）、**見せて！クイズ**、**ダンスパーティー** に加え、ターゲット指定による **人物区別確認（`verify_hide_and_seek_target`）** と **複数人（最大 3 人）探索** に対応した **かくれんぼ 2.0** を搭載しています。
-   - **絆＆お気に入りスポット＆感情オーラ UI**: 画面外周の呼吸オーラ・タッチ追従パーティクル（`AmbientAuraOverlay`）・思考ふきだし、なでなで/遊びで深まる **絆レベル**、およびお気に入りスポット記憶を端末内に暗号化保存します。
+   - 会話しながら AI が基本動作・追従・長期記憶・カメラ・ARKit 空間ナビ・スポット記憶・永続マップ保存（`save_world_map`）・家族顔登録（`enroll_family_face`）・表現モーション・効果音・遊び・かくれんぼ 2.0・**動的アクション合成（`compose_custom_behavior` / `perform_learned_skill`）**・**思い出日記生成（`generate_daily_diary`）**・**未対応アクション自己進化起票（`report_capability_gap`）** など計 **31 ツール** を自律実行し、**Proactive Video**（`VisualChangeGate` で変化時のみ高頻度送信）で笑顔・手振り・近づきにも自発的に声をかけます。
+   - **3ゾーン LiDAR リアクティブ回避 ＆ 滑らか閉ループ運動制御**: 通常移動時も背面 LiDAR（左・中央・右の3ゾーン）の近接障害物を検知すると、より広い方向へ滑らかに操舵バイアスを掛けながら走行します。さらに `SmoothVelocityRamper`（スルーレート加減速）＋ `PathPlanner.computePurePursuitCommand`（Pure Pursuit 曲線追従）によりコマ送り感のない滑らかな移動を実現します。
+5. **RoBart 流 ARKit + LiDAR 意味理解＆永続マップ ＆ オンデバイス知覚（音・姿勢・顔識別）＆ 3 層脳**
+   - `ios/Runner/ArkitSpatialPlugin.swift` により、`AVCaptureMultiCamSession` とハードウェア排他切替で `ARSession` を起動し、iPhone 12 Pro の **`.meshWithClassification`（床・壁・テーブル・椅子/ソファ・ドア分類）** と **`ARWorldMap` 永続保存＆自動再ローカライズ** に対応します（`SpatialMapOverlay` で家具種別を色分け表示）。
+   - **オンデバイス環境音認識（`SoundAnalysis` / `SNClassifySoundRequest`）＆ 体調・環境連動**: 既存のマイクタップに相乗りして `AVAudioSession` 競合ゼロで拍手・笑い声・泣き声・くしゃみ・音楽・チャイムを ¥0 検知。さらに `UIDevice.batteryState` による充電（「ごはんありがとう！」）とカメラ照度による暗所ナイトモードへ自動連動します。
+   - **全身姿勢推定（`VNDetectHumanBodyPoseRequest`）＆ オンデバイス家族顔登録・識別（`VNGenerateImageFeaturePrintRequest`）**: バンザイ・しゃがみ・挙手に反応し、設定画面または音声で登録した家族の顔を外部モデル不要・オフラインで識別して名前呼び＆かくれんぼ本人確認へ活かします。
+   - **3 層脳アーキテクチャ ＋ 動的アクション合成＆特技学習 ＋ GitHub 自己進化起票**:
+     - 第 1 層（脊髄 / Swift オンデバイス）：視線・環境音・姿勢・手振り・抱っこ即時反射
+     - 第 2 層（会話脳 / `gemini-4-live`）：ハードウェア能力マニフェストを踏まえて、未対応アクション要求にも **`compose_custom_behavior`**（任意曲線・旋回・表情・触覚・24kHz カスタム音階作曲）でアドリブ実演＆ **`LearnedSkill`** として記憶・再利用
+     - 第 3 層（熟考脳 / `gemini-4-hydrogen`）：会話ログ・遊び・絆を裏で整理し、構造化記憶と **「今日の思い出日記」** を生成（オフライン時はローカルフォールバック）
+     - **自己進化フィードバック**: 設定画面で GitHub Personal Access Token（Keychain 暗号化保存）と対象リポジトリを設定しておくと、専用化すべき未対応アクション要求を PII 自動サニタイズの上で GitHub Issue へ自動起票できます（未設定時はローカルキューへ蓄積し後からワンタップ起票可能）。
+   - **自律ライフ・12種表現モーション・5大遊び ＆ かくれんぼ 2.0**: `AutonomousLifePlanner`・IMU 持ち上げ/揺らし検知・じゃんけん・だるまさんがころんだ・見せて！クイズ・ダンスパーティー・ターゲット識別＆複数人かくれんぼ 2.0・呼吸オーラ UI・絆レベルを備えています。
 6. **ESP32 BLE 制御 ＋ パーツ不要のデモモード**
    - 部品到着前でも「デモモード ON」のまま顔アニメーション・ジャイロ・カメラ・Gemini Live API 会話テストが可能。
    - 画面向きは物理クレードルに合わせて **`landscapeRight` 固定（画面側から見て左＝ノッチ、右＝L字Lightning）** になっています。

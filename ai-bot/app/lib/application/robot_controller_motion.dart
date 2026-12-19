@@ -220,6 +220,8 @@ extension RobotControllerMotion on RobotController {
             await Future<void>.delayed(
               Duration(milliseconds: action.durationMs),
             );
+          case _MoodAction():
+            _ui = _ui.copyWith(mood: action.mood);
         }
       }
     } finally {
@@ -240,10 +242,15 @@ extension RobotControllerMotion on RobotController {
     final startZ = _ui.spatial.pose.z;
     final targetDistM = (drive.distanceCm ?? 0) / 100.0;
 
-    var lastLeft = drive.leftPct;
-    var lastRight = drive.rightPct;
-    await sendMotor(lastLeft, lastRight);
     const pollMs = 50;
+    const dtSec = pollMs / 1000.0;
+    final targetCmd = MotorCommand(drive.leftPct, drive.rightPct);
+    var ramped = drive.durationMs <= 160
+        ? targetCmd
+        : _velocityRamper.step(targetCmd, dtSec: dtSec);
+    var lastLeft = ramped.leftPct;
+    var lastRight = ramped.rightPct;
+    await sendMotor(lastLeft, lastRight);
     var elapsedMs = 0;
     var lastRefreshMs = 0;
     while (elapsedMs < drive.durationMs &&
@@ -254,6 +261,7 @@ extension RobotControllerMotion on RobotController {
           _ui.telemetry.isEstopActive ||
           (!drive.checkRear && _ui.telemetry.isFrontBlocked) ||
           (drive.checkRear && _ui.telemetry.isRearBlocked)) {
+        _velocityRamper.emergencyStop();
         break;
       }
       if (useSpatialDist &&
@@ -269,36 +277,48 @@ extension RobotControllerMotion on RobotController {
             ? _effectiveRearDistanceMm
             : _effectiveFrontDistanceMm;
         if (!sensorOk || dist <= stopMm) {
+          _velocityRamper.emergencyStop();
           break;
         }
       }
-      var refreshedThisTick = false;
+      var desiredL = drive.leftPct;
+      var desiredR = drive.rightPct;
       if (drive.checkRear && _ui.face.hasRearLidarDepth) {
         final bias = MotionController.computeReactiveRearAvoidanceBias(
           leftMm: _ui.face.rearDepthLeftMm,
           centerMm: _ui.face.rearDepthCenterMm,
           rightMm: _ui.face.rearDepthRightMm,
         );
-        final nextL = (drive.leftPct + bias).clamp(-100, 100);
-        final nextR = (drive.rightPct - bias).clamp(-100, 100);
-        if (nextL != lastLeft || nextR != lastRight) {
-          lastLeft = nextL;
-          lastRight = nextR;
-          await sendMotor(nextL, nextR);
-          lastRefreshMs = elapsedMs;
-          refreshedThisTick = true;
-        }
+        desiredL = (drive.leftPct + bias).clamp(-100, 100);
+        desiredR = (drive.rightPct - bias).clamp(-100, 100);
+      }
+      final remainingMs = drive.durationMs - elapsedMs;
+      // 終了直前 120ms は穏やかに減速してガクッと止まらない生き物らしい停止へ
+      final goalCmd = (drive.durationMs > 240 && remainingMs <= 120)
+          ? MotorCommand((desiredL * 0.4).round(), (desiredR * 0.4).round())
+          : MotorCommand(desiredL, desiredR);
+      ramped = drive.durationMs <= 160
+          ? goalCmd
+          : _velocityRamper.step(goalCmd, dtSec: dtSec);
+      var refreshedThisTick = false;
+      if (ramped.leftPct != lastLeft || ramped.rightPct != lastRight) {
+        lastLeft = ramped.leftPct;
+        lastRight = ramped.rightPct;
+        await sendMotor(lastLeft, lastRight);
+        lastRefreshMs = elapsedMs;
+        refreshedThisTick = true;
       }
       // BLE 350ms コマンドリース期限を更新するため 100ms 毎に明示送信する
       if (!refreshedThisTick && elapsedMs - lastRefreshMs >= 100) {
         await sendMotor(lastLeft, lastRight);
         lastRefreshMs = elapsedMs;
       }
-      final slice = (drive.durationMs - elapsedMs).clamp(1, pollMs);
+      final slice = remainingMs.clamp(1, pollMs);
       await Future<void>.delayed(Duration(milliseconds: slice));
       elapsedMs += slice;
     }
     if (epoch == _sequenceEpoch && _ref.mounted) {
+      _velocityRamper.emergencyStop();
       await sendMotor(0, 0);
     }
   }

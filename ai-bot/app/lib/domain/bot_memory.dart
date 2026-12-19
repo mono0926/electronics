@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:ai_bot_app/domain/custom_behavior.dart';
+
 /// ユーザーが共有した好み・家族情報・エピソード等の長期記憶項目。
 class const MemoryFact({
   required final String id,
@@ -152,12 +154,145 @@ class const ConversationTurn({
   };
 }
 
-/// 端末内に暗号化保存される AI Bot の長期記憶・直近会話・お気に入り場所・絆データ。
+/// AI が動的合成して名前を付けて覚えたオリジナル特技。
+class const LearnedSkill({
+  required final String id,
+  required final String name,
+  required final String description,
+  required final CustomBehaviorPlan plan,
+  required final DateTime learnedAt,
+}) {
+  factory fromJson(Map<String, dynamic> json) {
+    final rawPlan = json['plan'];
+    final plan = rawPlan is Map
+        ? CustomBehaviorPlan.fromMap(Map<String, dynamic>.from(rawPlan))
+        : CustomBehaviorPlan.fromMap({'name': json['name'] as String? ?? ''});
+    return LearnedSkill(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? plan.name,
+      description: json['description'] as String? ?? plan.description,
+      plan: plan,
+      learnedAt:
+          DateTime.tryParse(json['learnedAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'description': description,
+    'plan': plan.toJson(),
+    'learnedAt': learnedAt.toIso8601String(),
+  };
+}
+
+/// 熟考脳（Gemini 4 Hydrogen / ローカルフォールバック）が生成した思い出日記エントリ。
+class const DiaryEntry({
+  required final String id,
+  required final String dateKey,
+  required final String title,
+  required final String summary,
+  final String highlightMood = 'happy',
+  final List<String> familyNotes = const [],
+  required final DateTime createdAt,
+}) {
+  factory fromJson(Map<String, dynamic> json) {
+    final rawNotes = json['familyNotes'];
+    return DiaryEntry(
+      id: json['id'] as String? ?? '',
+      dateKey: json['dateKey'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      summary: json['summary'] as String? ?? '',
+      highlightMood: json['highlightMood'] as String? ?? 'happy',
+      familyNotes: rawNotes is List
+          ? List.unmodifiable([
+              for (final n in rawNotes)
+                if (n is String && n.trim().isNotEmpty) n.trim(),
+            ])
+          : const [],
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'dateKey': dateKey,
+    'title': title,
+    'summary': summary,
+    'highlightMood': highlightMood,
+    'familyNotes': familyNotes,
+    'createdAt': createdAt.toIso8601String(),
+  };
+}
+
+/// 未対応アクション要求の記録（GitHub Issue 自動起票・ローカルキュー兼用）。
+class const CapabilityGapRecord({
+  required final String id,
+  required final String title,
+  required final String userRequest,
+  required final String improvisedAction,
+  required final String proposedImplementation,
+  required final DateTime createdAt,
+  final String? issueUrl,
+  final int? issueNumber,
+}) {
+  factory fromJson(Map<String, dynamic> json) {
+    return CapabilityGapRecord(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      userRequest: json['userRequest'] as String? ?? '',
+      improvisedAction: json['improvisedAction'] as String? ?? '',
+      proposedImplementation: json['proposedImplementation'] as String? ?? '',
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      issueUrl: json['issueUrl'] as String?,
+      issueNumber: (json['issueNumber'] as num?)?.toInt(),
+    );
+  }
+
+  bool get isFiled => issueUrl != null && issueUrl!.isNotEmpty;
+
+  CapabilityGapRecord copyWithFiled({
+    required String issueUrl,
+    required int issueNumber,
+  }) {
+    return CapabilityGapRecord(
+      id: id,
+      title: title,
+      userRequest: userRequest,
+      improvisedAction: improvisedAction,
+      proposedImplementation: proposedImplementation,
+      createdAt: createdAt,
+      issueUrl: issueUrl,
+      issueNumber: issueNumber,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'userRequest': userRequest,
+    'improvisedAction': improvisedAction,
+    'proposedImplementation': proposedImplementation,
+    'createdAt': createdAt.toIso8601String(),
+    if (issueUrl != null) 'issueUrl': issueUrl,
+    if (issueNumber != null) 'issueNumber': issueNumber,
+  };
+}
+
+/// 端末内に暗号化保存される AI Bot の長期記憶・直近会話・お気に入り場所・絆・特技・日記・未対応要望データ。
 class const BotMemorySnapshot({
   final List<MemoryFact> facts = const [],
   final List<ConversationTurn> recentTurns = const [],
   final List<SavedPlace> places = const [],
   final CompanionBondProfile bond = const CompanionBondProfile(),
+  final List<LearnedSkill> skills = const [],
+  final List<DiaryEntry> diaryEntries = const [],
+  final List<CapabilityGapRecord> capabilityGaps = const [],
 }) {
   factory fromJsonString(String raw) {
     try {
@@ -169,6 +304,9 @@ class const BotMemorySnapshot({
       final rawTurns = decoded['recentTurns'];
       final rawPlaces = decoded['places'];
       final rawBond = decoded['bond'];
+      final rawSkills = decoded['skills'];
+      final rawDiary = decoded['diaryEntries'];
+      final rawGaps = decoded['capabilityGaps'];
 
       final facts = <MemoryFact>[
         if (rawFacts is List)
@@ -192,6 +330,25 @@ class const BotMemorySnapshot({
           ? CompanionBondProfile.fromJson(rawBond)
           : const CompanionBondProfile();
 
+      final skills = <LearnedSkill>[
+        if (rawSkills is List)
+          for (final item in rawSkills)
+            if (item is Map<String, dynamic>) LearnedSkill.fromJson(item),
+      ].where((s) => s.name.trim().isNotEmpty).toList();
+
+      final diary = <DiaryEntry>[
+        if (rawDiary is List)
+          for (final item in rawDiary)
+            if (item is Map<String, dynamic>) DiaryEntry.fromJson(item),
+      ].where((d) => d.summary.trim().isNotEmpty).toList();
+
+      final gaps = <CapabilityGapRecord>[
+        if (rawGaps is List)
+          for (final item in rawGaps)
+            if (item is Map<String, dynamic>)
+              CapabilityGapRecord.fromJson(item),
+      ].where((g) => g.title.trim().isNotEmpty).toList();
+
       return BotMemorySnapshot(
         facts: List.unmodifiable(
           facts.length > maxFacts
@@ -209,6 +366,21 @@ class const BotMemorySnapshot({
               : places,
         ),
         bond: bond,
+        skills: List.unmodifiable(
+          skills.length > maxSkills
+              ? skills.sublist(skills.length - maxSkills)
+              : skills,
+        ),
+        diaryEntries: List.unmodifiable(
+          diary.length > maxDiaryEntries
+              ? diary.sublist(diary.length - maxDiaryEntries)
+              : diary,
+        ),
+        capabilityGaps: List.unmodifiable(
+          gaps.length > maxCapabilityGaps
+              ? gaps.sublist(gaps.length - maxCapabilityGaps)
+              : gaps,
+        ),
       );
     } on Object catch (_) {
       return empty;
@@ -219,12 +391,38 @@ class const BotMemorySnapshot({
   static const maxFacts = 40;
   static const maxRecentTurns = 16;
   static const maxPlaces = 20;
+  static const maxSkills = 20;
+  static const maxDiaryEntries = 14;
+  static const maxCapabilityGaps = 30;
+
+  BotMemorySnapshot _with({
+    List<MemoryFact>? facts,
+    List<ConversationTurn>? recentTurns,
+    List<SavedPlace>? places,
+    CompanionBondProfile? bond,
+    List<LearnedSkill>? skills,
+    List<DiaryEntry>? diaryEntries,
+    List<CapabilityGapRecord>? capabilityGaps,
+  }) {
+    return BotMemorySnapshot(
+      facts: facts ?? this.facts,
+      recentTurns: recentTurns ?? this.recentTurns,
+      places: places ?? this.places,
+      bond: bond ?? this.bond,
+      skills: skills ?? this.skills,
+      diaryEntries: diaryEntries ?? this.diaryEntries,
+      capabilityGaps: capabilityGaps ?? this.capabilityGaps,
+    );
+  }
 
   String toJsonString() => jsonEncode({
     'facts': [for (final f in facts) f.toJson()],
     'recentTurns': [for (final t in recentTurns) t.toJson()],
     'places': [for (final p in places) p.toJson()],
     'bond': bond.toJson(),
+    'skills': [for (final s in skills) s.toJson()],
+    'diaryEntries': [for (final d in diaryEntries) d.toJson()],
+    'capabilityGaps': [for (final g in capabilityGaps) g.toJson()],
   });
 
   BotMemorySnapshot addFact({
@@ -274,12 +472,7 @@ class const BotMemorySnapshot({
         ? updated.sublist(updated.length - maxFacts)
         : updated;
 
-    return BotMemorySnapshot(
-      facts: List.unmodifiable(capped),
-      recentTurns: recentTurns,
-      places: places,
-      bond: bond,
-    );
+    return _with(facts: List.unmodifiable(capped));
   }
 
   ({BotMemorySnapshot snapshot, int removedCount}) forgetFacts(String query) {
@@ -303,12 +496,7 @@ class const BotMemorySnapshot({
       return (snapshot: this, removedCount: 0);
     }
     return (
-      snapshot: BotMemorySnapshot(
-        facts: List.unmodifiable(kept),
-        recentTurns: recentTurns,
-        places: places,
-        bond: bond,
-      ),
+      snapshot: _with(facts: List.unmodifiable(kept)),
       removedCount: removed,
     );
   }
@@ -318,12 +506,7 @@ class const BotMemorySnapshot({
     if (kept.length == facts.length) {
       return this;
     }
-    return BotMemorySnapshot(
-      facts: List.unmodifiable(kept),
-      recentTurns: recentTurns,
-      places: places,
-      bond: bond,
-    );
+    return _with(facts: List.unmodifiable(kept));
   }
 
   BotMemorySnapshot savePlace({
@@ -373,12 +556,7 @@ class const BotMemorySnapshot({
     final capped = updated.length > maxPlaces
         ? updated.sublist(updated.length - maxPlaces)
         : updated;
-    return BotMemorySnapshot(
-      facts: facts,
-      recentTurns: recentTurns,
-      places: List.unmodifiable(capped),
-      bond: bond,
-    );
+    return _with(places: List.unmodifiable(capped));
   }
 
   SavedPlace? findPlaceByName(String query) {
@@ -405,12 +583,164 @@ class const BotMemorySnapshot({
     if (kept.length == places.length) {
       return this;
     }
-    return BotMemorySnapshot(
-      facts: facts,
-      recentTurns: recentTurns,
-      places: List.unmodifiable(kept),
-      bond: bond,
-    );
+    return _with(places: List.unmodifiable(kept));
+  }
+
+  BotMemorySnapshot saveSkill(
+    CustomBehaviorPlan plan, {
+    DateTime? now,
+  }) {
+    final trimmed = plan.name.trim();
+    if (trimmed.isEmpty) {
+      return this;
+    }
+    final ts = now ?? DateTime.now();
+    final lowerTarget = trimmed.toLowerCase();
+    final updated = <LearnedSkill>[];
+    var replaced = false;
+    for (final s in skills) {
+      if (s.name.trim().toLowerCase() == lowerTarget) {
+        updated.add(
+          LearnedSkill(
+            id: s.id,
+            name: trimmed,
+            description: plan.description.isNotEmpty
+                ? plan.description
+                : s.description,
+            plan: plan,
+            learnedAt: ts,
+          ),
+        );
+        replaced = true;
+      } else {
+        updated.add(s);
+      }
+    }
+    if (!replaced) {
+      updated.add(
+        LearnedSkill(
+          id: 'skill_${ts.microsecondsSinceEpoch}',
+          name: trimmed,
+          description: plan.description,
+          plan: plan,
+          learnedAt: ts,
+        ),
+      );
+    }
+    final capped = updated.length > maxSkills
+        ? updated.sublist(updated.length - maxSkills)
+        : updated;
+    return _with(skills: List.unmodifiable(capped));
+  }
+
+  LearnedSkill? findSkillByName(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) {
+      return null;
+    }
+    for (final s in skills) {
+      if (s.name.trim().toLowerCase() == q) {
+        return s;
+      }
+    }
+    for (final s in skills) {
+      final nameLower = s.name.trim().toLowerCase();
+      if (nameLower.contains(q) || q.contains(nameLower)) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  BotMemorySnapshot removeSkillById(String id) {
+    final kept = skills.where((s) => s.id != id).toList();
+    if (kept.length == skills.length) {
+      return this;
+    }
+    return _with(skills: List.unmodifiable(kept));
+  }
+
+  BotMemorySnapshot addDiaryEntry(DiaryEntry entry) {
+    if (entry.summary.trim().isEmpty) {
+      return this;
+    }
+    final updated = <DiaryEntry>[
+      for (final d in diaryEntries)
+        if (d.id != entry.id && d.dateKey != entry.dateKey) d,
+      entry,
+    ];
+    final capped = updated.length > maxDiaryEntries
+        ? updated.sublist(updated.length - maxDiaryEntries)
+        : updated;
+    return _with(diaryEntries: List.unmodifiable(capped));
+  }
+
+  BotMemorySnapshot recordCapabilityGap({
+    required String title,
+    required String userRequest,
+    required String improvisedAction,
+    required String proposedImplementation,
+    String? issueUrl,
+    int? issueNumber,
+    DateTime? now,
+  }) {
+    final trimmedTitle = title.trim();
+    if (trimmedTitle.isEmpty) {
+      return this;
+    }
+    final ts = now ?? DateTime.now();
+    final lowerTarget = trimmedTitle.toLowerCase();
+    for (final existing in capabilityGaps) {
+      if (existing.title.trim().toLowerCase() == lowerTarget) {
+        if (issueUrl != null && !existing.isFiled) {
+          return markCapabilityGapFiled(
+            id: existing.id,
+            issueUrl: issueUrl,
+            issueNumber: issueNumber ?? 0,
+          );
+        }
+        return this;
+      }
+    }
+    final next = [
+      ...capabilityGaps,
+      CapabilityGapRecord(
+        id: 'gap_${ts.microsecondsSinceEpoch}',
+        title: trimmedTitle,
+        userRequest: userRequest.trim(),
+        improvisedAction: improvisedAction.trim(),
+        proposedImplementation: proposedImplementation.trim(),
+        createdAt: ts,
+        issueUrl: issueUrl,
+        issueNumber: issueNumber,
+      ),
+    ];
+    final capped = next.length > maxCapabilityGaps
+        ? next.sublist(next.length - maxCapabilityGaps)
+        : next;
+    return _with(capabilityGaps: List.unmodifiable(capped));
+  }
+
+  BotMemorySnapshot markCapabilityGapFiled({
+    required String id,
+    required String issueUrl,
+    required int issueNumber,
+  }) {
+    final updated = [
+      for (final g in capabilityGaps)
+        g.id == id
+            ? g.copyWithFiled(issueUrl: issueUrl, issueNumber: issueNumber)
+            : g,
+    ];
+    return _with(capabilityGaps: List.unmodifiable(updated));
+  }
+
+  BotMemorySnapshot removeCapabilityGapById(String id) {
+    final kept = capabilityGaps.where((g) => g.id != id).toList();
+    if (kept.length == capabilityGaps.length) {
+      return this;
+    }
+    return _with(capabilityGaps: List.unmodifiable(kept));
   }
 
   BotMemorySnapshot recordInteraction({
@@ -421,10 +751,7 @@ class const BotMemorySnapshot({
     int showAndTellDelta = 0,
     DateTime? now,
   }) {
-    return BotMemorySnapshot(
-      facts: facts,
-      recentTurns: recentTurns,
-      places: places,
+    return _with(
       bond: bond.addInteraction(
         xpDelta: xpDelta,
         petDelta: petDelta,
@@ -453,12 +780,7 @@ class const BotMemorySnapshot({
     final capped = next.length > maxRecentTurns
         ? next.sublist(next.length - maxRecentTurns)
         : next;
-    return BotMemorySnapshot(
-      facts: facts,
-      recentTurns: List.unmodifiable(capped),
-      places: places,
-      bond: bond,
-    );
+    return _with(recentTurns: List.unmodifiable(capped));
   }
 
   String buildPromptMemoryBlock({String assistantName = 'AI Bot'}) {
@@ -466,6 +788,8 @@ class const BotMemorySnapshot({
         facts.isNotEmpty ||
         recentTurns.isNotEmpty ||
         places.isNotEmpty ||
+        skills.isNotEmpty ||
+        diaryEntries.isNotEmpty ||
         bond.xp > 0;
     if (!hasAny) {
       return '';
@@ -498,6 +822,25 @@ class const BotMemorySnapshot({
           '(${place.x.toStringAsFixed(2)}m, ${place.z.toStringAsFixed(2)}m)',
         );
       }
+    }
+    if (skills.isNotEmpty) {
+      if (buf.isNotEmpty) {
+        buf.writeln();
+      }
+      buf.writeln('【覚えているオリジナル特技（perform_learned_skill で即実演可能）】');
+      for (final skill in skills) {
+        final desc = skill.description.isEmpty ? '' : '（${skill.description}）';
+        buf.writeln('- ${skill.name}$desc');
+      }
+    }
+    if (diaryEntries.isNotEmpty) {
+      if (buf.isNotEmpty) {
+        buf.writeln();
+      }
+      final latest = diaryEntries.last;
+      buf
+        ..writeln('【直近の思い出日記 (${latest.dateKey})】')
+        ..writeln('- ${latest.title}: ${latest.summary}');
     }
     if (recentTurns.isNotEmpty) {
       if (buf.isNotEmpty) {

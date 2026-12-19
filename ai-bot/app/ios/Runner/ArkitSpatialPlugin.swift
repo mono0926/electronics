@@ -19,6 +19,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
   private var isRunningSession = false
   private var lidarMeshActive = false
+  private var meshClassificationActive = false
+  private var loadedInitialWorldMap = false
+  private var relocalizedFromSavedMap = false
+  private var latestWorldMappingStatus = "notAvailable"
 
   private let gridWidth = 80
   private let gridHeight = 80
@@ -26,6 +30,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private let originX: Float = -4.0
   private let originZ: Float = -4.0
   private var grid: [UInt8]
+  private var semanticGrid: [UInt8]
   private var gridDirty = false
 
   private var estimatedFloorY: Float = -0.11
@@ -75,6 +80,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
   override init() {
     self.grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
+    self.semanticGrid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
     super.init()
     spatialQueue.setSpecific(key: spatialQueueKey, value: 1)
     let nc = NotificationCenter.default
@@ -112,8 +118,9 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private func resumeSessionIfNeeded() {
     spatialQueue.async { [weak self] in
       guard let self = self, self.isRunningSession, let arSession = self.session else { return }
-      let (config, hasLiDAR) = self.buildConfiguration()
+      let (config, hasLiDAR, hasClassification, _) = self.buildConfiguration(loadSavedMap: false)
       self.lidarMeshActive = hasLiDAR
+      self.meshClassificationActive = hasClassification
       arSession.run(config, options: [])
     }
   }
@@ -157,11 +164,19 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     case "isLiDARMeshSupported":
       result(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh))
     case "start":
-      startSession(result: result)
+      let args = call.arguments as? [String: Any]
+      let loadSavedMap = args?["loadSavedMap"] as? Bool ?? true
+      startSession(loadSavedMap: loadSavedMap, result: result)
     case "stop":
       stopSession(result: result)
     case "resetMap":
       resetMap(result: result)
+    case "saveWorldMap":
+      saveWorldMap(result: result)
+    case "hasSavedWorldMap":
+      result(FileManager.default.fileExists(atPath: Self.worldMapFileURL().path))
+    case "clearSavedWorldMap":
+      clearSavedWorldMap(result: result)
     case "captureAnnotatedJpeg":
       let args = call.arguments as? [String: Any]
       let waypoints = args?["waypoints"] as? [[String: Any]] ?? []
@@ -210,25 +225,73 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     }
   }
 
-  private func buildConfiguration() -> (ARWorldTrackingConfiguration, Bool) {
+  private static func appSupportDir() -> URL {
+    let base =
+      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      ?? FileManager.default.temporaryDirectory
+    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    return base
+  }
+
+  private static func worldMapFileURL() -> URL {
+    appSupportDir().appendingPathComponent("ai_bot_world_map.arworldmap")
+  }
+
+  private static func worldGridFileURL() -> URL {
+    appSupportDir().appendingPathComponent("ai_bot_world_grid.bin")
+  }
+
+  private func buildConfiguration(
+    loadSavedMap: Bool
+  ) -> (ARWorldTrackingConfiguration, Bool, Bool, Bool) {
     let config = ARWorldTrackingConfiguration()
     config.worldAlignment = .gravity
     config.planeDetection = [.horizontal]
     var hasLiDAR = false
-    if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
+    var hasClassification = false
+    if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+      config.sceneReconstruction = .meshWithClassification
+      hasLiDAR = true
+      hasClassification = true
+    } else if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
       config.sceneReconstruction = .mesh
       hasLiDAR = true
     }
+    var loadedMap = false
+    if loadSavedMap {
+      let mapUrl = Self.worldMapFileURL()
+      if let data = try? Data(contentsOf: mapUrl),
+        let worldMap = try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: data)
+      {
+        config.initialWorldMap = worldMap
+        loadedMap = true
+      }
+    }
     // sceneDepth は未使用のため無効化し、LiDAR 深度フレーム生成による発熱・電力を削減
-    return (config, hasLiDAR)
+    return (config, hasLiDAR, hasClassification, loadedMap)
   }
 
-  private func startSession(result: @escaping FlutterResult) {
+  private func loadSavedGridSidecarIfAvailableLocked() {
+    let expected = gridWidth * gridHeight
+    guard let raw = try? Data(contentsOf: Self.worldGridFileURL()), raw.count == expected * 2 else {
+      return
+    }
+    grid = Array(raw[0..<expected])
+    semanticGrid = Array(raw[expected..<(expected * 2)])
+    gridDirty = true
+  }
+
+  private func startSession(loadSavedMap: Bool, result: @escaping FlutterResult) {
     spatialQueue.async { [weak self] in
       guard let self = self else { return }
       guard ARWorldTrackingConfiguration.isSupported else {
         DispatchQueue.main.async {
-          result(["started": false, "lidarMeshActive": false])
+          result([
+            "started": false,
+            "lidarMeshActive": false,
+            "meshClassificationActive": false,
+            "loadedSavedMap": false,
+          ])
         }
         return
       }
@@ -239,16 +302,79 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       arSession.delegate = self
       arSession.delegateQueue = self.spatialQueue
 
-      let (config, hasLiDAR) = self.buildConfiguration()
+      let (config, hasLiDAR, hasClassification, loadedMap) = self.buildConfiguration(
+        loadSavedMap: loadSavedMap
+      )
       self.resetGridStateLocked(lidarActive: hasLiDAR)
+      if loadedMap {
+        self.loadSavedGridSidecarIfAvailableLocked()
+      }
       self.isRunningSession = true
       self.lidarMeshActive = hasLiDAR
+      self.meshClassificationActive = hasClassification
+      self.loadedInitialWorldMap = loadedMap
+      self.relocalizedFromSavedMap = false
+      self.latestWorldMappingStatus = "notAvailable"
       self.session = arSession
       arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
 
       DispatchQueue.main.async {
-        result(["started": true, "lidarMeshActive": hasLiDAR])
+        result([
+          "started": true,
+          "lidarMeshActive": hasLiDAR,
+          "meshClassificationActive": hasClassification,
+          "loadedSavedMap": loadedMap,
+        ])
       }
+    }
+  }
+
+  private func saveWorldMap(result: @escaping FlutterResult) {
+    spatialQueue.async { [weak self] in
+      guard let self = self, self.isRunningSession, let arSession = self.session else {
+        DispatchQueue.main.async {
+          result(["saved": false, "reason": "session_not_running"])
+        }
+        return
+      }
+      let gridCopy = self.grid
+      let semCopy = self.semanticGrid
+      arSession.getCurrentWorldMap { worldMap, error in
+        guard let map = worldMap else {
+          DispatchQueue.main.async {
+            result(["saved": false, "reason": error?.localizedDescription ?? "world_map_unavailable"])
+          }
+          return
+        }
+        do {
+          let mapData = try NSKeyedArchiver.archivedData(
+            withRootObject: map,
+            requiringSecureCoding: true
+          )
+          try mapData.write(to: Self.worldMapFileURL(), options: [.atomic])
+          var sidecar = Data(capacity: gridCopy.count + semCopy.count)
+          sidecar.append(contentsOf: gridCopy)
+          sidecar.append(contentsOf: semCopy)
+          try sidecar.write(to: Self.worldGridFileURL(), options: [.atomic])
+          DispatchQueue.main.async {
+            result(["saved": true])
+          }
+        } catch {
+          DispatchQueue.main.async {
+            result(["saved": false, "reason": error.localizedDescription])
+          }
+        }
+      }
+    }
+  }
+
+  private func clearSavedWorldMap(result: @escaping FlutterResult) {
+    spatialQueue.async { [weak self] in
+      try? FileManager.default.removeItem(at: Self.worldMapFileURL())
+      try? FileManager.default.removeItem(at: Self.worldGridFileURL())
+      self?.loadedInitialWorldMap = false
+      self?.relocalizedFromSavedMap = false
+      DispatchQueue.main.async { result(nil) }
     }
   }
 
@@ -282,9 +408,12 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         return
       }
       self.resetGridStateLocked(lidarActive: self.lidarMeshActive)
+      self.loadedInitialWorldMap = false
+      self.relocalizedFromSavedMap = false
       if self.isRunningSession, let arSession = self.session {
-        let (config, hasLiDAR) = self.buildConfiguration()
+        let (config, hasLiDAR, hasClassification, _) = self.buildConfiguration(loadSavedMap: false)
         self.lidarMeshActive = hasLiDAR
+        self.meshClassificationActive = hasClassification
         self.stateLock.lock()
         self.latestLidarMeshActive = hasLiDAR
         self.stateLock.unlock()
@@ -296,6 +425,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
   private func resetGridStateLocked(lidarActive: Bool) {
     grid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
+    semanticGrid = [UInt8](repeating: 0, count: gridWidth * gridHeight)
     gridDirty = true
     hasFloorAnchor = false
     floorAnchorId = nil
@@ -408,12 +538,28 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     switch frame.camera.trackingState {
     case .normal:
       trackingStr = "normal"
+      if loadedInitialWorldMap {
+        relocalizedFromSavedMap = true
+      }
     case .limited:
       trackingStr = "limited"
     case .notAvailable:
       trackingStr = "notAvailable"
     @unknown default:
       trackingStr = "limited"
+    }
+
+    switch frame.worldMappingStatus {
+    case .notAvailable:
+      latestWorldMappingStatus = "notAvailable"
+    case .limited:
+      latestWorldMappingStatus = "limited"
+    case .extending:
+      latestWorldMappingStatus = "extending"
+    case .mapped:
+      latestWorldMappingStatus = "mapped"
+    @unknown default:
+      latestWorldMappingStatus = "limited"
     }
 
     var payload = buildSpatialPayload(
@@ -429,6 +575,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       lastGridEmitTime = now
       gridDirty = false
       payload["gridBytes"] = FlutterStandardTypedData(bytes: Data(grid))
+      payload["semanticGridBytes"] = FlutterStandardTypedData(bytes: Data(semanticGrid))
     }
 
     emitPayload(payload, epoch: currentEpoch())
@@ -563,6 +710,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       "floorY": Double(estimatedFloorY),
       "trackingState": trackingState,
       "lidarMeshActive": lidarMeshActive,
+      "meshClassificationActive": meshClassificationActive,
+      "worldMappingStatus": latestWorldMappingStatus,
+      "relocalizedFromSavedMap": relocalizedFromSavedMap,
+      "hasSavedWorldMap": FileManager.default.fileExists(atPath: Self.worldMapFileURL().path),
       "meshAnchorCount": meshAnchorIds.count,
       "gridWidth": gridWidth,
       "gridHeight": gridHeight,
@@ -671,6 +822,75 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     meshAnchorOccupiedCells[anchor.identifier] = newOccupied
     let released = prevOccupied.subtracting(newOccupied)
     clearReleasedOccupiedCellsLocked(released)
+
+    // ARMeshClassification（床・壁・テーブル・椅子/ソファ・ドア）をセマンティック格子へ反映
+    if let classification = geometry.classification,
+      classification.format == .uchar,
+      classification.count > 0
+    {
+      let faces = geometry.faces
+      let faceCount = min(classification.count, faces.count)
+      let idxPerFace = faces.indexCountPerPrimitive
+      let bytesPerIdx = faces.bytesPerIndex
+      if idxPerFace >= 3 && (bytesPerIdx == 2 || bytesPerIdx == 4) {
+        let faceBufBase = faces.buffer.contents()
+        let faceBufLen = faces.buffer.length
+        let classBufBase = classification.buffer.contents()
+        let classBufLen = classification.buffer.length
+        for f in stride(from: 0, to: faceCount, by: 2) {
+          let cOff = classification.offset + classification.stride * f
+          guard cOff < classBufLen else { break }
+          let rawClass = classBufBase.advanced(by: cOff).load(as: UInt8.self)
+          guard let meshClass = ARMeshClassification(rawValue: Int(rawClass)) else { continue }
+          let semCode: UInt8
+          switch meshClass {
+          case .floor:
+            semCode = 1
+          case .wall:
+            semCode = 2
+          case .table:
+            semCode = 3
+          case .seat:
+            semCode = 4
+          case .door:
+            semCode = 5
+          case .ceiling, .window, .none:
+            continue
+          @unknown default:
+            semCode = 6
+          }
+
+          let faceByteOff = f * idxPerFace * bytesPerIdx
+          guard faceByteOff + bytesPerIdx <= faceBufLen else { break }
+          let vIdx: Int
+          if bytesPerIdx == 4 {
+            vIdx = Int(faceBufBase.advanced(by: faceByteOff).loadUnaligned(as: UInt32.self))
+          } else {
+            vIdx = Int(faceBufBase.advanced(by: faceByteOff).loadUnaligned(as: UInt16.self))
+          }
+          guard vIdx >= 0 && vIdx < vertices.count else { continue }
+          let vPtr = rawBase.advanced(by: vertices.offset + vertices.stride * vIdx)
+          let lx = vPtr.loadUnaligned(as: Float.self)
+          let ly = vPtr.advanced(by: floatSize).loadUnaligned(as: Float.self)
+          let lz = vPtr.advanced(by: floatSize * 2).loadUnaligned(as: Float.self)
+          let worldPos = anchor.transform * SIMD4<Float>(lx, ly, lz, 1.0)
+          let relY = worldPos.y - estimatedFloorY
+          guard relY >= -0.08 && relY <= 1.65 else { continue }
+          let gx = Int(floor((worldPos.x - originX) / cellSizeM))
+          let gz = Int(floor((worldPos.z - originZ) / cellSizeM))
+          guard gx >= 0 && gx < gridWidth && gz >= 0 && gz < gridHeight else { continue }
+          let idx = gz * gridWidth + gx
+          // 家具・ドア（3..5）は床（1）や壁（2）より優先して表示
+          let cur = semanticGrid[idx]
+          if cur == 0 || cur == 1 || (semCode >= 3 && semCode <= 5) {
+            if cur != semCode {
+              semanticGrid[idx] = semCode
+              gridDirty = true
+            }
+          }
+        }
+      }
+    }
   }
 
   private func markCellLocked(

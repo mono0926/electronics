@@ -261,11 +261,9 @@ extension RobotControllerLive on RobotController {
         aiTranscript: '',
       );
 
-      final dayPhase = DayPhase.fromDateTime(DateTime.now());
       _live.configureSessionOptions(
         proactiveVideoEnabled: _ui.settings.proactiveVideoEnabled,
-        liveContextBlock: '【現在のコンテキスト】'
-            '${_ui.drives.buildPromptSummary(dayPhase)}',
+        liveContextBlock: _buildRichLiveContextBlock(),
       );
       _visualGate.reset();
 
@@ -951,6 +949,69 @@ extension RobotControllerLive on RobotController {
           locationNote: loc,
         );
         result = {'resolved': resolved, 'is_target': isTarget};
+      case 'compose_custom_behavior':
+        final plan = CustomBehaviorPlan.fromMap(call.args);
+        final ok = await performCustomBehavior(plan);
+        result = {
+          'performed': ok,
+          'name': plan.name,
+          'step_count': plan.steps.length,
+          'note_count': plan.soundNotes.length,
+          'saved_as_skill': plan.saveAsSkill,
+        };
+      case 'perform_learned_skill':
+        final name = _asString(call.args['name'])?.trim() ?? '';
+        if (name.isEmpty) {
+          result = {'performed': false, 'error': 'missing skill name'};
+          break;
+        }
+        final ok = await performLearnedSkill(name);
+        result = {
+          'performed': ok,
+          'name': name,
+          'available_skills': [for (final s in _ui.learnedSkills) s.name],
+        };
+      case 'save_world_map':
+        final savedRes = await saveCurrentWorldMap();
+        result = {'saved': savedRes.saved, 'message': savedRes.message};
+      case 'enroll_family_face':
+        final name = _asString(call.args['name'])?.trim() ?? '';
+        final enrollRes = await enrollCurrentFace(name);
+        result = {
+          'enrolled': enrollRes.enrolled,
+          'name': name,
+          'sample_count': enrollRes.sampleCount,
+          'message': enrollRes.message,
+        };
+      case 'generate_daily_diary':
+        final entry = await runBackgroundReflection();
+        result = {
+          'generated': entry != null,
+          if (entry != null) ...{
+            'title': entry.title,
+            'summary': entry.summary,
+            'date_key': entry.dateKey,
+          },
+        };
+      case 'report_capability_gap':
+        final title = _asString(call.args['title'])?.trim() ?? '';
+        final userReq = _asString(call.args['user_request'])?.trim() ?? '';
+        final improvised =
+            _asString(call.args['improvised_action'])?.trim() ?? '';
+        final proposed =
+            _asString(call.args['proposed_implementation'])?.trim() ?? '';
+        final gapRes = await recordAndMaybeFileCapabilityGap(
+          title: title,
+          userRequest: userReq,
+          improvisedAction: improvised,
+          proposedImplementation: proposed,
+        );
+        result = {
+          'recorded': gapRes.recorded,
+          'filed_to_github': gapRes.filed,
+          if (gapRes.issueUrl != null) 'issue_url': gapRes.issueUrl,
+          'message': gapRes.message,
+        };
       default:
         result = {'error': 'unknown tool ${call.name}'};
     }
@@ -970,6 +1031,9 @@ extension RobotControllerLive on RobotController {
     _ui = _ui.copyWith(
       memories: const [],
       savedPlaces: const [],
+      learnedSkills: const [],
+      diaryEntries: const [],
+      capabilityGaps: const [],
       bond: const CompanionBondProfile(),
     );
   }

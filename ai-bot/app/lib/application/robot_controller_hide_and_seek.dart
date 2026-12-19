@@ -563,11 +563,29 @@ extension RobotControllerHideAndSeek on RobotController {
     if (source == HideAndSeekFoundSource.none) {
       return;
     }
-    if (_ui.hideAndSeek.requiresTargetVerification && _live.isConnected) {
-      unawaited(
-        _beginHideAndSeekTargetVerification(seenFromRear: seenFromRear),
-      );
-      return;
+    if (_ui.hideAndSeek.requiresTargetVerification) {
+      final recognized = _ui.face.recognizedPersonName?.trim() ?? '';
+      final targetDesc = _ui.hideAndSeek.targetDescription?.trim() ?? '';
+      if (recognized.isNotEmpty && targetDesc.isNotEmpty) {
+        final recLower = recognized.toLowerCase();
+        final tgtLower = targetDesc.toLowerCase();
+        if (tgtLower.contains(recLower) || recLower.contains(tgtLower)) {
+          unawaited(
+            _onHideAndSeekTargetFound(
+              source: source,
+              seenFromRear: seenFromRear,
+              locationNote: '$recognized（オンデバイス顔認識）',
+            ),
+          );
+          return;
+        }
+      }
+      if (_live.isConnected) {
+        unawaited(
+          _beginHideAndSeekTargetVerification(seenFromRear: seenFromRear),
+        );
+        return;
+      }
     }
     unawaited(
       _onHideAndSeekTargetFound(source: source, seenFromRear: seenFromRear),

@@ -635,8 +635,20 @@ class _FakeHideSpatialService({
   Future<bool> isLiDARMeshSupported() async => lidarMeshSupported;
 
   @override
-  Future<({bool started, bool lidarMeshActive})> start() async =>
-      (started: supported, lidarMeshActive: lidarMeshSupported);
+  Future<
+    ({
+      bool started,
+      bool lidarMeshActive,
+      bool meshClassificationActive,
+      bool loadedSavedMap,
+    })
+  >
+  start({bool loadSavedMap = true}) async => (
+    started: supported,
+    lidarMeshActive: lidarMeshSupported,
+    meshClassificationActive: false,
+    loadedSavedMap: false,
+  );
 
   @override
   Future<void> stop() async {}

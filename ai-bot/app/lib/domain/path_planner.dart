@@ -253,6 +253,122 @@ class const PathPlanner._() {
     );
   }
 
+  /// Pure Pursuit 曲線追従コントローラ：
+  /// 経路ポリライン上の前方注視点（lookahead）への曲率 $\kappa = 2 \sin(\alpha) / L_d$ から
+  /// 経由点ごとの一時停止を排した滑らかなカーブ走行指令を算出する。
+  static WaypointDriveResult computePurePursuitCommand({
+    required SpatialPose pose,
+    required List<SpatialPoint> path,
+    required int maxSpeedPct,
+    double lookaheadM = 0.38,
+    double wheelbaseM = 0.16,
+    bool driveRearFirst = true,
+    int frontDistanceMm = 0xFFFF,
+    int rearDistanceMm = 0xFFFF,
+    int rearLeftMm = 0xFFFF,
+    int rearCenterMm = 0xFFFF,
+    int rearRightMm = 0xFFFF,
+    bool? leadingSensorHealthy,
+    double arrivalToleranceM = 0.14,
+  }) {
+    if (path.isEmpty) {
+      return const WaypointDriveResult.idle();
+    }
+    final finalGoal = path.last;
+    final distToGoal = pose.distanceTo(finalGoal.x, finalGoal.z);
+    if (distToGoal <= arrivalToleranceM) {
+      return WaypointDriveResult(
+        command: MotorCommand.stop,
+        arrived: true,
+        distanceM: distToGoal,
+        headingErrorDeg: 0,
+      );
+    }
+
+    // 経路ポリライン上で現在位置から lookaheadM 以上先の最初の中間点（または交点）を選択
+    var lookaheadPt = finalGoal;
+    for (final pt in path) {
+      if (pose.distanceTo(pt.x, pt.z) >= lookaheadM) {
+        lookaheadPt = pt;
+        break;
+      }
+    }
+
+    final dx = lookaheadPt.x - pose.x;
+    final dz = lookaheadPt.z - pose.z;
+    final ld = math.max(0.12, math.sqrt(dx * dx + dz * dz));
+    final activeYaw = driveRearFirst ? pose.rearYawRad : pose.frontYawRad;
+    final desiredYaw = headingRadForDelta(dx, dz);
+    final alpha = normalizeAngleRad(desiredYaw - activeYaw);
+    final headingErrDeg = alpha * 180.0 / math.pi;
+
+    // 大きく後ろ向き（55°超）の場合はその場旋回で向きを揃える
+    if (alpha.abs() > 55.0 * math.pi / 180.0) {
+      final spin = MotionController.computeTurnVelocity(
+        headingErrDeg,
+        maxSpeedPct: maxSpeedPct,
+      );
+      return WaypointDriveResult(
+        command: spin,
+        arrived: false,
+        distanceM: distToGoal,
+        headingErrorDeg: headingErrDeg,
+      );
+    }
+
+    // 進行方向側の近接障害物停止ガード（fail-closed）
+    final leadingDistMm = driveRearFirst ? rearDistanceMm : frontDistanceMm;
+    if (leadingSensorHealthy == false ||
+        (leadingDistMm > 0 && leadingDistMm < 200)) {
+      return WaypointDriveResult(
+        command: MotorCommand.stop,
+        arrived: false,
+        distanceM: distToGoal,
+        headingErrorDeg: headingErrDeg,
+      );
+    }
+
+    // ゴール近傍での穏やかな減速＋曲率に応じた自動コーナリング減速
+    final curvature = (2.0 * math.sin(alpha)) / ld;
+    final curveSlowdown = (1.0 / (1.0 + curvature.abs() * 0.25)).clamp(
+      0.42,
+      1.0,
+    );
+    final goalSlowdown = (distToGoal / 0.50).clamp(0.30, 0.82);
+    final v = goalSlowdown * curveSlowdown * maxSpeedPct;
+    final forwardSign = driveRearFirst ? -1.0 : 1.0;
+
+    final reactiveBias = driveRearFirst
+        ? MotionController.computeReactiveRearAvoidanceBias(
+            leftMm: rearLeftMm,
+            centerMm: rearCenterMm,
+            rightMm: rearRightMm,
+          )
+        : 0;
+    // 差動2輪: ω = v * curvature -> Δv = (wheelbase/2) * ω にゲイン調整＋障害物回避バイアス
+    final deltaTurn =
+        (v * curvature * wheelbaseM * 1.8) + reactiveBias * 0.45;
+    final cappedTurn = deltaTurn.clamp(
+      -maxSpeedPct * 0.52,
+      maxSpeedPct * 0.52,
+    );
+
+    final left = (forwardSign * v + cappedTurn).round().clamp(
+      -maxSpeedPct,
+      maxSpeedPct,
+    );
+    final right = (forwardSign * v - cappedTurn).round().clamp(
+      -maxSpeedPct,
+      maxSpeedPct,
+    );
+    return WaypointDriveResult(
+      command: MotorCommand(left, right),
+      arrived: false,
+      distanceM: distToGoal,
+      headingErrorDeg: headingErrDeg,
+    );
+  }
+
   static ({int gx, int gz})? _nearestWalkableCell(
     OccupancyGrid safe,
     ({int gx, int gz}) center, {

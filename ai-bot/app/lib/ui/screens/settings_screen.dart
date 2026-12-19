@@ -17,9 +17,17 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
   late TextEditingController _tokenCtrl;
   late TextEditingController _modelCtrl;
   late TextEditingController _blePinCtrl;
+  late TextEditingController _enrollFaceNameCtrl;
+  late TextEditingController _githubTokenCtrl;
+  late TextEditingController _githubRepoCtrl;
   bool _showApiKey = false;
   bool _showToken = false;
   bool _showBlePin = false;
+  bool _showGithubToken = false;
+  bool _enrollingFace = false;
+  bool _testingGitHub = false;
+  String? _githubTestMessage;
+  bool? _githubTestOk;
 
   @override
   void initState() {
@@ -29,6 +37,11 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     _tokenCtrl = TextEditingController(text: s.ephemeralToken);
     _modelCtrl = TextEditingController(text: s.modelName);
     _blePinCtrl = TextEditingController(text: s.blePin);
+    _enrollFaceNameCtrl = TextEditingController();
+    _githubTokenCtrl = TextEditingController(text: s.githubToken);
+    _githubRepoCtrl = TextEditingController(
+      text: s.githubRepo.isEmpty ? 'mono0926/electronics' : s.githubRepo,
+    );
   }
 
   @override
@@ -37,6 +50,9 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     _tokenCtrl.dispose();
     _modelCtrl.dispose();
     _blePinCtrl.dispose();
+    _enrollFaceNameCtrl.dispose();
+    _githubTokenCtrl.dispose();
+    _githubRepoCtrl.dispose();
     super.dispose();
   }
 
@@ -44,6 +60,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     final ctrl = ref.read(robotControllerProvider.notifier);
     final current = ref.read(robotControllerProvider).settings;
     final nextPin = _blePinCtrl.text.trim();
+    final nextRepo = _githubRepoCtrl.text.trim();
     await ctrl.updateSettings(
       current.copyWith(
         apiKey: _apiKeyCtrl.text.trim(),
@@ -52,12 +69,73 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             ? 'gemini-4-live'
             : _modelCtrl.text.trim(),
         blePin: nextPin.length >= 4 ? nextPin : BleProtocol.defaultBlePin,
+        githubToken: _githubTokenCtrl.text.trim(),
+        githubRepo: nextRepo.isEmpty ? 'mono0926/electronics' : nextRepo,
       ),
     );
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('設定を保存しました')),
       );
+    }
+  }
+
+  Future<void> _enrollFace(RobotController ctrl) async {
+    if (_enrollingFace) {
+      return;
+    }
+    setState(() => _enrollingFace = true);
+    try {
+      final res = await ctrl.enrollCurrentFace(_enrollFaceNameCtrl.text);
+      if (!mounted) {
+        return;
+      }
+      if (res.enrolled) {
+        _enrollFaceNameCtrl.clear();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _enrollingFace = false);
+      }
+    }
+  }
+
+  Future<void> _testGitHub(RobotController ctrl) async {
+    if (_testingGitHub) {
+      return;
+    }
+    setState(() {
+      _testingGitHub = true;
+      _githubTestMessage = null;
+      _githubTestOk = null;
+    });
+    try {
+      final current = ref.read(robotControllerProvider).settings;
+      final nextRepo = _githubRepoCtrl.text.trim();
+      await ctrl.updateSettings(
+        current.copyWith(
+          githubToken: _githubTokenCtrl.text.trim(),
+          githubRepo: nextRepo.isEmpty ? 'mono0926/electronics' : nextRepo,
+        ),
+      );
+      final res = await ctrl.testGitHubConnection();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _githubTestOk = res.ok;
+        _githubTestMessage = res.message;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _testingGitHub = false);
+      }
     }
   }
 
@@ -128,6 +206,24 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
       robotControllerProvider.select(
         (u) => u.statusBanner.startsWith('BLE') ? u.statusBanner : '',
       ),
+    );
+    final enrolledFaces = ref.watch(
+      robotControllerProvider.select((u) => u.enrolledFaceNames),
+    );
+    final learnedSkills = ref.watch(
+      robotControllerProvider.select((u) => u.learnedSkills),
+    );
+    final diaryEntries = ref.watch(
+      robotControllerProvider.select((u) => u.diaryEntries),
+    );
+    final isReflecting = ref.watch(
+      robotControllerProvider.select((u) => u.isReflecting),
+    );
+    final spatial = ref.watch(
+      robotControllerProvider.select((u) => u.spatial),
+    );
+    final capabilityGaps = ref.watch(
+      robotControllerProvider.select((u) => u.capabilityGaps),
     );
     final ctrl = ref.read(robotControllerProvider.notifier);
     final ble = ref.read(bleServiceProvider);
@@ -406,6 +502,42 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 ctrl.updateSettings(s.copyWith(showTelemetryHud: v)),
               ),
             ),
+            SwitchListTile(
+              key: const Key('ambient_sound_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('環境音リアクション（拍手・くしゃみ・音楽等）'),
+              subtitle: const Text(
+                'オンデバイス SoundAnalysis で拍手や笑い声などに反応します',
+              ),
+              value: s.ambientSoundEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(ambientSoundEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('night_mode_auto_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('暗所ナイトモード自動切替'),
+              subtitle: const Text(
+                'お部屋が暗くなると自動で優しいナイトライト表示と小声トーンに切り替えます',
+              ),
+              value: s.nightModeAutoEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(nightModeAutoEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('reflection_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('熟考脳の思い出日記（Gemini 4 Hydrogen）'),
+              subtitle: const Text(
+                '会話や遊びを振り返って記憶の整理と今日の思い出日記を作成します',
+              ),
+              value: s.reflectionEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(reflectionEnabled: v)),
+              ),
+            ),
             const Divider(),
             Text(
               '絆＆お気に入りスポット（Lv.${bond.level} / ${bond.rankTitle}）',
@@ -531,6 +663,298 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                 );
               },
             ),
+            const Divider(),
+            Text(
+              '家族の顔登録（オンデバイス識別）',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('enroll_face_name_field'),
+                    controller: _enrollFaceNameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '登録する名前',
+                      hintText: '例: パパ、ママ',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  key: const Key('enroll_face_btn'),
+                  onPressed: _enrollingFace
+                      ? null
+                      : () => unawaited(_enrollFace(ctrl)),
+                  icon: _enrollingFace
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.face_retouching_natural),
+                  label: const Text('今の顔を登録'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (enrolledFaces.isEmpty)
+              Text(
+                '登録済みの顔はまだありません。前面カメラに顔が映る状態で名前を入力して登録できます。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final name in enrolledFaces)
+                    InputChip(
+                      avatar: const Icon(Icons.person, size: 16),
+                      label: Text(name),
+                      onDeleted: () => unawaited(ctrl.deleteEnrolledFace(name)),
+                    ),
+                ],
+              ),
+            const Divider(),
+            Text(
+              '覚えた特技（${learnedSkills.length}件）',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (learnedSkills.isEmpty)
+              Text(
+                'まだ覚えた特技はありません。会話で新しい動きを教えてあげるとここに並びます。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final skill in learnedSkills)
+                    InputChip(
+                      avatar: Text(skill.plan.thoughtEmoji),
+                      label: Text(skill.name),
+                      tooltip: skill.description.isEmpty
+                          ? 'タップして実演'
+                          : skill.description,
+                      onPressed: () => unawaited(
+                        ctrl.performLearnedSkill(skill.name).then((ok) {
+                          if (!context.mounted) {
+                            return;
+                          }
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? '特技「${skill.name}」を実演します'
+                                    : '「${skill.name}」を実行できませんでした',
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                      onDeleted: () =>
+                          unawaited(ctrl.deleteLearnedSkillById(skill.id)),
+                    ),
+                ],
+              ),
+            const Divider(),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '思い出日記（${diaryEntries.length}件）',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                FilledButton.tonalIcon(
+                  key: const Key('generate_diary_btn'),
+                  onPressed: isReflecting
+                      ? null
+                      : () => unawaited(ctrl.runBackgroundReflection()),
+                  icon: isReflecting
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.menu_book),
+                  label: Text(isReflecting ? '執筆中...' : '今すぐ日記を書く'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (diaryEntries.isEmpty)
+              Text(
+                'まだ日記はありません。「今すぐ日記を書く」で今日の思い出を振り返ります。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              for (final entry in diaryEntries.reversed)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Text(
+                    entry.dateKey,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  title: Text(entry.title),
+                  subtitle: Text(
+                    entry.summary,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            const Divider(),
+            Text(
+              '永続空間マップ（ARWorldMap）& 自己進化・GitHub 自動起票',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(
+                  spatial.hasSavedWorldMap ? Icons.map : Icons.map_outlined,
+                  size: 18,
+                  color: spatial.hasSavedWorldMap ? Colors.green : Colors.grey,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    spatial.hasSavedWorldMap
+                        ? (spatial.relocalizedFromSavedMap
+                              ? 'お部屋マップ: 保存済み（再ローカライズ済）'
+                              : 'お部屋マップ: 保存済み')
+                        : 'お部屋マップ: 未保存',
+                  ),
+                ),
+                if (spatial.hasSavedWorldMap)
+                  TextButton.icon(
+                    onPressed: () => unawaited(ctrl.clearSavedWorldMap()),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('マップを削除'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _buildSecretField(
+              fieldKey: const Key('github_token_field'),
+              controller: _githubTokenCtrl,
+              labelText: 'GitHub PAT（Issues: Read and write）',
+              visible: _showGithubToken,
+              onToggleVisibility: () =>
+                  setState(() => _showGithubToken = !_showGithubToken),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('github_repo_field'),
+              controller: _githubRepoCtrl,
+              decoration: const InputDecoration(
+                labelText: 'GitHub リポジトリ（owner/repo）',
+                hintText: 'mono0926/electronics',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('auto_file_gap_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('未対応アクションを自動起票'),
+              subtitle: const Text(
+                'できなかった要望を記録し、認証設定済みなら GitHub Issue へ自動起票します',
+              ),
+              value: s.autoFileCapabilityGap,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(autoFileCapabilityGap: v)),
+              ),
+            ),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('github_test_btn'),
+                  onPressed: _testingGitHub
+                      ? null
+                      : () => unawaited(_testGitHub(ctrl)),
+                  icon: _testingGitHub
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.verified_outlined),
+                  label: const Text('接続テスト'),
+                ),
+                if (_githubTestMessage != null) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _githubTestMessage!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _githubTestOk == true
+                            ? Colors.green
+                            : Colors.redAccent,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (capabilityGaps.isEmpty)
+              Text(
+                '未対応アクションの進化メモはまだありません。',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              for (final gap in capabilityGaps.reversed)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: gap.isFiled
+                      ? Chip(
+                          label: Text('#${gap.issueNumber ?? 0}'),
+                          visualDensity: VisualDensity.compact,
+                        )
+                      : const Icon(Icons.pending_actions_outlined),
+                  title: Text(gap.title),
+                  subtitle: gap.userRequest.isEmpty
+                      ? null
+                      : Text(
+                          gap.userRequest,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!gap.isFiled)
+                        TextButton(
+                          onPressed: () => unawaited(
+                            ctrl.filePendingCapabilityGap(gap.id).then((res) {
+                              if (!context.mounted) {
+                                return;
+                              }
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(res.message)),
+                              );
+                            }),
+                          ),
+                          child: const Text('起票'),
+                        ),
+                      IconButton(
+                        tooltip: '削除',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () =>
+                            unawaited(ctrl.deleteCapabilityGapById(gap.id)),
+                      ),
+                    ],
+                  ),
+                ),
           ],
         ),
       ),

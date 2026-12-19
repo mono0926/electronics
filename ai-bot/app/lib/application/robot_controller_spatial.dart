@@ -185,9 +185,17 @@ extension RobotControllerSpatial on RobotController {
             update.pose.trackingState != SpatialTrackingState.notAvailable
         ? grid.generateCandidateWaypoints(update.pose)
         : _ui.spatial.candidateWaypoints;
+    final landmarks = grid != null
+        ? grid.extractLandmarks()
+        : _ui.spatial.semanticLandmarks;
     _ui = _ui.copyWith(
       spatial: _ui.spatial.copyWith(
         lidarMeshActive: update.pose.lidarMeshActive,
+        meshClassificationActive: update.meshClassificationActive,
+        worldMappingStatus: update.worldMappingStatus,
+        relocalizedFromSavedMap: update.relocalizedFromSavedMap,
+        hasSavedWorldMap: update.hasSavedWorldMap,
+        semanticLandmarks: landmarks,
         pose: update.pose,
         grid: grid,
         candidateWaypoints: waypoints,
@@ -278,6 +286,10 @@ extension RobotControllerSpatial on RobotController {
             isSupported: true,
             isDemoSimulated: false,
             lidarMeshActive: started.lidarMeshActive,
+            meshClassificationActive: started.meshClassificationActive,
+            hasSavedWorldMap:
+                started.loadedSavedMap || _ui.spatial.hasSavedWorldMap,
+            relocalizedFromSavedMap: false,
             pose: SpatialPose(
               lidarMeshActive: started.lidarMeshActive,
             ),
@@ -289,9 +301,13 @@ extension RobotControllerSpatial on RobotController {
             meshAnchorCount: 0,
           ),
           statusBanner: updateStatusBanner
-              ? (started.lidarMeshActive
-                    ? 'ARKit LiDAR 空間探索モード稼働中'
-                    : 'ARKit 空間探索モード稼働中')
+              ? (started.loadedSavedMap
+                    ? '保存済みマップを再ローカライズ中（LiDAR SLAM）...'
+                    : (started.meshClassificationActive
+                          ? 'LiDAR 家具意味認識 SLAM 稼働中'
+                          : (started.lidarMeshActive
+                                ? 'ARKit LiDAR 空間探索モード稼働中'
+                                : 'ARKit 空間探索モード稼働中')))
               : null,
         );
         _restartLiveVideoTimer();
@@ -312,12 +328,15 @@ extension RobotControllerSpatial on RobotController {
           trackingState: SpatialTrackingState.normal,
         );
         final waypoints = demoGrid.generateCandidateWaypoints(demoPose);
+        final demoLandmarks = demoGrid.extractLandmarks();
         _ui = _ui.copyWith(
           mood: RobotMood.curious,
           spatial: _ui.spatial.copyWith(
             isActive: true,
             isDemoSimulated: true,
             lidarMeshActive: false,
+            meshClassificationActive: true,
+            semanticLandmarks: demoLandmarks,
             pose: demoPose,
             grid: demoGrid,
             plannedPath: const [],
@@ -357,6 +376,18 @@ extension RobotControllerSpatial on RobotController {
     _latestSpatialGrid = null;
     final wasActive = _ui.spatial.isActive || _isStartingSpatial;
     final wasDemoSim = _ui.spatial.isDemoSimulated;
+    final mappingStatus = _ui.spatial.worldMappingStatus;
+    var autoSavedWorldMap = _ui.spatial.hasSavedWorldMap;
+    if (wasActive &&
+        !wasDemoSim &&
+        !kIsWeb &&
+        (mappingStatus == WorldMappingStatus.mapped ||
+            mappingStatus == WorldMappingStatus.extending)) {
+      final savedRes = await _spatial.saveWorldMap();
+      if (savedRes.saved) {
+        autoSavedWorldMap = true;
+      }
+    }
     _ui = _ui.copyWith(
       mood: updateStatusBanner
           ? (_ui.liveConnected ? RobotMood.listening : RobotMood.neutral)
@@ -366,6 +397,10 @@ extension RobotControllerSpatial on RobotController {
         isActive: false,
         isDemoSimulated: false,
         lidarMeshActive: false,
+        meshClassificationActive: false,
+        hasSavedWorldMap: autoSavedWorldMap,
+        relocalizedFromSavedMap: false,
+        worldMappingStatus: WorldMappingStatus.notAvailable,
         pose: SpatialPose.origin,
         plannedPath: const [],
         candidateWaypoints: const [],
@@ -629,10 +664,11 @@ extension RobotControllerSpatial on RobotController {
         break;
       }
 
-      final isFinal = wpIdx == path.length - 1;
-      final res = PathPlanner.computeWaypointDriveCommand(
+      // Pure Pursuit 曲線追従：経由点ごとの一時停止を避け滑らかなカーブ走行を実現
+      final remainingPath = path.sublist(wpIdx);
+      final res = PathPlanner.computePurePursuitCommand(
         pose: pose,
-        target: path[wpIdx],
+        path: remainingPath,
         maxSpeedPct: _ui.settings.maxSpeedPercent,
         rearDistanceMm: _effectiveRearDistanceMm,
         frontDistanceMm: _effectiveFrontDistanceMm,
@@ -647,19 +683,17 @@ extension RobotControllerSpatial on RobotController {
             : 0xFFFF,
         leadingSensorHealthy:
             _ui.spatial.isDemoSimulated || _rearSensorHealthy,
-        arrivalToleranceM: isFinal ? 0.12 : 0.18,
       );
 
-      if (res.arrived) {
+      // 通過済みの中間経由点を前進させて経路ポリラインを常に最新化
+      while (wpIdx < path.length - 1 &&
+          pose.distanceTo(path[wpIdx].x, path[wpIdx].z) <= 0.22) {
         wpIdx++;
-        blockedTicks = 0;
-        stallTicks = 0;
-        stallRefPose = pose;
-        if (wpIdx >= path.length) {
-          arrived = true;
-          break;
-        }
-        continue;
+      }
+
+      if (res.arrived) {
+        arrived = true;
+        break;
       }
 
       final firmwareBlocked = _ui.telemetry.isRearBlocked;
@@ -711,11 +745,12 @@ extension RobotControllerSpatial on RobotController {
         }
       } else {
         blockedTicks = 0;
-        await sendMotor(res.command.leftPct, res.command.rightPct);
+        final smoothCmd = _velocityRamper.step(res.command, dtSec: dt);
+        await sendMotor(smoothCmd.leftPct, smoothCmd.rightPct);
 
         if (_ui.spatial.isDemoSimulated && _ref.mounted) {
-          final vNorm = (res.command.leftPct + res.command.rightPct) / 200.0;
-          final wNorm = (res.command.leftPct - res.command.rightPct) / 200.0;
+          final vNorm = (smoothCmd.leftPct + smoothCmd.rightPct) / 200.0;
+          final wNorm = (smoothCmd.leftPct - smoothCmd.rightPct) / 200.0;
           final speedMps = vNorm * 0.72;
           final omegaRadPerSec = wNorm * 2.8;
           final nextFrontYaw = PathPlanner.normalizeAngleRad(

@@ -219,11 +219,41 @@ private enum RobotSoundSynthesizer {
     persona: String,
     format: AVAudioFormat
   ) -> (buffer: AVAudioPCMBuffer, totalDurationSec: Double)? {
+    return renderNotes(notesForEffect(effect), persona: persona, format: format)
+  }
+
+  static func renderCustomBuffer(
+    rawNotes: [[String: Any]],
+    persona: String,
+    format: AVAudioFormat
+  ) -> (buffer: AVAudioPCMBuffer, totalDurationSec: Double)? {
+    var notes: [ToneNote] = []
+    for item in rawNotes.prefix(12) {
+      let rawStart = (item["startHz"] as? NSNumber)?.doubleValue ?? 523.25
+      let rawEnd = (item["endHz"] as? NSNumber)?.doubleValue ?? rawStart
+      let rawDur = (item["durationSec"] as? NSNumber)?.doubleValue ?? 0.12
+      let rawGain = (item["gain"] as? NSNumber)?.doubleValue ?? 0.85
+      let startHz = rawStart <= 1.0 ? 0.0 : max(120.0, min(2400.0, rawStart))
+      let endHz = startHz <= 1.0 ? 0.0 : max(120.0, min(2400.0, rawEnd))
+      let durSec = max(0.025, min(1.0, rawDur))
+      let gain = max(0.0, min(1.0, rawGain))
+      notes.append(
+        ToneNote(startHz: startHz, endHz: endHz, durationSec: durSec, gain: gain)
+      )
+    }
+    guard !notes.isEmpty else { return nil }
+    return renderNotes(notes, persona: persona, format: format)
+  }
+
+  private static func renderNotes(
+    _ notes: [ToneNote],
+    persona: String,
+    format: AVAudioFormat
+  ) -> (buffer: AVAudioPCMBuffer, totalDurationSec: Double)? {
     let sampleRate = format.sampleRate
     guard sampleRate > 0 else { return nil }
 
     let (pitchScale, harmonic2, harmonic3) = personaVoiceColor(persona)
-    let notes = notesForEffect(effect)
     let totalDuration = notes.reduce(0.0) { $0 + $1.durationSec }
     let frameCount = Int((totalDuration * sampleRate).rounded())
     guard frameCount > 0,
@@ -540,6 +570,11 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       let effect = args?["effect"] as? String ?? "happy"
       let persona = args?["persona"] as? String ?? "cat"
       playSoundEffect(effect: effect, persona: persona, result: result)
+    case "playCustomMelody":
+      let args = call.arguments as? [String: Any]
+      let rawNotes = args?["notes"] as? [[String: Any]] ?? []
+      let persona = args?["persona"] as? String ?? "cat"
+      playCustomMelody(rawNotes: rawNotes, persona: persona, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -706,9 +741,9 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       try ObjCGuard.run("installInputTap") { [weak self, tapConverter] in
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) {
           buffer, _ in
-          guard let self = self, self.isCapturing,
-            let pcmData = tapConverter.convertToPcm16k(buffer)
-          else { return }
+          guard let self = self, self.isCapturing else { return }
+          AmbientSoundClassifier.shared.analyze(buffer: buffer)
+          guard let pcmData = tapConverter.convertToPcm16k(buffer) else { return }
           self.eventSink.sendOnMain(FlutterStandardTypedData(bytes: pcmData))
         }
       }
@@ -871,6 +906,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         }
         let expectedEpoch = self.playbackScheduleEpoch
         self.pendingScheduledBuffers += 1
+        AmbientSoundClassifier.shared.setSuppressed(true)
         do {
           try ObjCGuard.run("schedulePcmBuffer") {
             if !player.isPlaying {
@@ -880,12 +916,18 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
               self?.audioQueue.async {
                 guard let self = self, self.playbackScheduleEpoch == expectedEpoch else { return }
                 self.pendingScheduledBuffers = max(0, self.pendingScheduledBuffers - 1)
+                if self.pendingScheduledBuffers == 0 {
+                  AmbientSoundClassifier.shared.setSuppressed(false)
+                }
               }
             }
           }
         } catch {
           if self.playbackScheduleEpoch == expectedEpoch {
             self.pendingScheduledBuffers = max(0, self.pendingScheduledBuffers - 1)
+            if self.pendingScheduledBuffers == 0 {
+              AmbientSoundClassifier.shared.setSuppressed(false)
+            }
           }
         }
       }
@@ -901,6 +943,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       }
       self.playbackScheduleEpoch &+= 1
       self.pendingScheduledBuffers = 0
+      AmbientSoundClassifier.shared.setSuppressed(false)
       try? ObjCGuard.run("clearPlayback") {
         player.stop()
       }
@@ -921,16 +964,13 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     result: @escaping FlutterResult
   ) {
     audioQueue.async { [weak self] in
-      guard let self = self else {
-        DispatchQueue.main.async { result(nil) }
-        return
-      }
-      guard let fmt = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: 24000,
-        channels: 1,
-        interleaved: false
-      ),
+      guard let self = self,
+        let fmt = AVAudioFormat(
+          commonFormat: .pcmFormatFloat32,
+          sampleRate: 24000,
+          channels: 1,
+          interleaved: false
+        ),
         let rendered = RobotSoundSynthesizer.renderBuffer(
           effect: effect,
           persona: persona,
@@ -940,7 +980,42 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         DispatchQueue.main.async { result(nil) }
         return
       }
+      self.playRenderedSynthLocked(rendered, format: fmt, result: result)
+    }
+  }
 
+  private func playCustomMelody(
+    rawNotes: [[String: Any]],
+    persona: String,
+    result: @escaping FlutterResult
+  ) {
+    audioQueue.async { [weak self] in
+      guard let self = self,
+        !rawNotes.isEmpty,
+        let fmt = AVAudioFormat(
+          commonFormat: .pcmFormatFloat32,
+          sampleRate: 24000,
+          channels: 1,
+          interleaved: false
+        ),
+        let rendered = RobotSoundSynthesizer.renderCustomBuffer(
+          rawNotes: rawNotes,
+          persona: persona,
+          format: fmt
+        )
+      else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      self.playRenderedSynthLocked(rendered, format: fmt, result: result)
+    }
+  }
+
+  private func playRenderedSynthLocked(
+    _ rendered: (buffer: AVAudioPCMBuffer, totalDurationSec: Double),
+    format fmt: AVAudioFormat,
+    result: @escaping FlutterResult
+  ) {
       // Case A: Live Audio 稼働中は既存 VoiceProcessingIO の sfxPlayerNode へ相乗り再生
       if self.isCapturing,
         let engine = self.audioEngine,
@@ -1000,6 +1075,5 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         }
       }
       DispatchQueue.main.async { result(nil) }
-    }
   }
 }

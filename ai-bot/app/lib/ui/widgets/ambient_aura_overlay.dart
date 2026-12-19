@@ -34,6 +34,8 @@ class const AmbientAuraOverlay({
   required final bool isPickedUp,
   required final CompanionThought? activeThought,
   required final ValueListenable<TouchPulseEvent?> touchPulse,
+  final bool isNightMode = false,
+  final bool isCharging = false,
   super.key,
 }) extends StatefulWidget {
   @override
@@ -147,21 +149,29 @@ class _AmbientAuraOverlayState()
   }
 
   Color _auraColor() {
+    Color base;
     if (widget.isPickedUp) {
-      return const Color(0xFFFFB703);
+      base = const Color(0xFFFFB703);
+    } else if (widget.isBeingPetted || widget.mood == RobotMood.happy) {
+      base = const Color(0xFFFF6BA8);
+    } else {
+      base = switch (widget.mood) {
+        RobotMood.speaking => const Color(0xFF4CC9F0),
+        RobotMood.listening => const Color(0xFF2EC4B6),
+        RobotMood.curious => const Color(0xFFA78BFA),
+        RobotMood.surprised => const Color(0xFFFF9F1C),
+        RobotMood.sleepy => const Color(0xFF64748B),
+        RobotMood.neutral => const Color(0xFF93C5FD),
+        RobotMood.happy => const Color(0xFFFF6BA8),
+      };
     }
-    if (widget.isBeingPetted || widget.mood == RobotMood.happy) {
-      return const Color(0xFFFF6BA8);
+    if (widget.isNightMode) {
+      base = Color.lerp(base, const Color(0xFFF59E0B), 0.62) ?? base;
     }
-    return switch (widget.mood) {
-      RobotMood.speaking => const Color(0xFF4CC9F0),
-      RobotMood.listening => const Color(0xFF2EC4B6),
-      RobotMood.curious => const Color(0xFFA78BFA),
-      RobotMood.surprised => const Color(0xFFFF9F1C),
-      RobotMood.sleepy => const Color(0xFF64748B),
-      RobotMood.neutral => const Color(0xFF93C5FD),
-      RobotMood.happy => const Color(0xFFFF6BA8),
-    };
+    if (widget.isCharging) {
+      base = Color.lerp(base, const Color(0xFFA3E635), 0.38) ?? base;
+    }
+    return base;
   }
 
   @override
@@ -171,13 +181,25 @@ class _AmbientAuraOverlayState()
       widget.isBeingPetted ? 0.85 : 0.20,
       widget.speechLevel.clamp(0.0, 1.0),
     );
-    final ringAlpha = (0.08 + breath * 0.08 + energy * 0.22).clamp(0.0, 0.42);
+    final nightBonus = widget.isNightMode ? 0.05 : 0.0;
+    final chargeBonus = widget.isCharging ? 0.04 : 0.0;
+    final ringAlpha = (0.08 +
+            breath * 0.08 +
+            energy * 0.22 +
+            nightBonus +
+            chargeBonus)
+        .clamp(0.0, 0.44);
     final thought = widget.activeThought;
 
     return IgnorePointer(
       child: Stack(
         fit: StackFit.expand,
         children: [
+          if (widget.isNightMode)
+            ColoredBox(
+              key: const Key('ambient_night_scrim'),
+              color: const Color(0xFF0E0A1C).withValues(alpha: 0.32),
+            ),
           CustomPaint(
             painter: _AuraAndParticlePainter(
               auraColor: _auraColor(),

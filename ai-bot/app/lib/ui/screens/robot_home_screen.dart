@@ -101,6 +101,8 @@ class const _AmbientAuraLayer({
           isBeingPetted: ui.isBeingPetted,
           isPickedUp: ui.isPickedUp,
           activeThought: ui.activeThought,
+          isNightMode: ui.isNightMode,
+          isCharging: ui.deviceEnv.isCharging,
         ),
       ),
     );
@@ -111,6 +113,8 @@ class const _AmbientAuraLayer({
       isPickedUp: aura.isPickedUp,
       activeThought: aura.activeThought,
       touchPulse: touchPulse,
+      isNightMode: aura.isNightMode,
+      isCharging: aura.isCharging,
     );
   }
 }
@@ -388,6 +392,9 @@ class const _TopStatusBar({required final bool showOverlay})
           liveConnected: ui.liveConnected,
           wakeWordListening: ui.wakeWordListening,
           wakeWord: ui.settings.faceStyle.profile.wakePrimaryWord,
+          activePersonName: ui.activePersonName,
+          isNightMode: ui.isNightMode,
+          isCharging: ui.deviceEnv.isCharging,
         ),
       ),
     );
@@ -458,6 +465,32 @@ class const _TopStatusBar({required final bool showOverlay})
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (bar.showTelemetryHud &&
+                          bar.activePersonName != null &&
+                          bar.activePersonName!.isNotEmpty) ...[
+                        _CompactHudChip(
+                          key: const Key('hud_active_person_chip'),
+                          label: '💖 ${bar.activePersonName}',
+                          color: Colors.pink.shade400,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (bar.showTelemetryHud && bar.isNightMode) ...[
+                        _CompactHudChip(
+                          key: const Key('hud_night_mode_chip'),
+                          label: '🌙',
+                          color: Colors.indigo.shade600,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (bar.showTelemetryHud && bar.isCharging) ...[
+                        _CompactHudChip(
+                          key: const Key('hud_charging_chip'),
+                          label: '⚡',
+                          color: Colors.green.shade700,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                       if (bar.isPickedUp) ...[
                         _StatusPill(
                           icon: Icons.pan_tool_alt,
@@ -760,6 +793,7 @@ class const _SpatialOverlayLayer() extends ConsumerWidget {
           onNavigateToPoint: (x, z) =>
               unawaited(ctrl.navigateToWorldPoint(x, z)),
           onReturnHome: () => unawaited(ctrl.returnHome()),
+          onSaveWorldMap: () => unawaited(ctrl.saveCurrentWorldMap()),
           onClose: () => unawaited(ctrl.stopSpatialExploration()),
         ),
       ),
@@ -794,6 +828,31 @@ class const _StatusPill({
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class const _CompactHudChip({
+  required final String label,
+  required final Color color,
+  super.key,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }
@@ -868,6 +927,7 @@ class const _ControlDrawer() extends ConsumerWidget {
           cameraMode: ui.cameraMode,
           leftMotorPct: ui.leftMotorPct,
           rightMotorPct: ui.rightMotorPct,
+          isReflecting: ui.isReflecting,
         ),
       ),
     );
@@ -1050,6 +1110,20 @@ class const _ControlDrawer() extends ConsumerWidget {
                   ActionChip(
                     label: const Text('ダンス'),
                     onPressed: () => unawaited(ctrl.doHappyDance()),
+                  ),
+                  ActionChip(
+                    key: const Key('drawer_diary_btn'),
+                    avatar: drawer.isReflecting
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 1.8),
+                          )
+                        : null,
+                    label: Text(drawer.isReflecting ? '執筆中' : '📖 日記'),
+                    onPressed: drawer.isReflecting
+                        ? null
+                        : () => unawaited(ctrl.runBackgroundReflection()),
                   ),
                   Builder(
                     builder: (drawerCtx) => ActionChip(

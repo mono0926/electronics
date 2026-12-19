@@ -1,3 +1,4 @@
+import 'package:ai_bot_app/domain/ambient_senses.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
@@ -112,6 +113,10 @@ class const FaceDetectionResult({
   final double handCenterX = 0.5,
   final double handCenterY = 0.5,
   final double handConfidence = 0.0,
+  final BodyPoseAction bodyPose = BodyPoseAction.none,
+  final double ambientBrightness = 0.5,
+  final String? recognizedPersonName,
+  final double recognizedPersonConfidence = 0.0,
 }) {
   static const none = FaceDetectionResult(
     detected: false,
@@ -176,6 +181,10 @@ class const FaceDetectionResult({
       handCenterX: handCenterX,
       handCenterY: handCenterY,
       handConfidence: handConfidence,
+      bodyPose: bodyPose,
+      ambientBrightness: ambientBrightness,
+      recognizedPersonName: recognizedPersonName,
+      recognizedPersonConfidence: recognizedPersonConfidence,
     );
   }
 }
@@ -195,10 +204,19 @@ class const RobotSettings({
   final bool proactiveVideoEnabled = true,
   final bool soundEffectsEnabled = true,
   final bool showTelemetryHud = true,
+  final bool ambientSoundEnabled = true,
+  final bool nightModeAutoEnabled = true,
+  final bool reflectionEnabled = true,
+  final String githubToken = '',
+  final String githubRepo = 'mono0926/electronics',
+  final bool autoFileCapabilityGap = true,
   final FaceStyle faceStyle = FaceStyle.catRive,
 }) {
   bool get hasGeminiCredentials =>
       apiKey.trim().isNotEmpty || ephemeralToken.trim().isNotEmpty;
+
+  bool get hasGitHubCredentials =>
+      githubToken.trim().isNotEmpty && githubRepo.trim().contains('/');
 
   RobotSettings copyWith({
     String? apiKey,
@@ -215,6 +233,12 @@ class const RobotSettings({
     bool? proactiveVideoEnabled,
     bool? soundEffectsEnabled,
     bool? showTelemetryHud,
+    bool? ambientSoundEnabled,
+    bool? nightModeAutoEnabled,
+    bool? reflectionEnabled,
+    String? githubToken,
+    String? githubRepo,
+    bool? autoFileCapabilityGap,
     FaceStyle? faceStyle,
   }) {
     return RobotSettings(
@@ -234,6 +258,13 @@ class const RobotSettings({
           proactiveVideoEnabled ?? this.proactiveVideoEnabled,
       soundEffectsEnabled: soundEffectsEnabled ?? this.soundEffectsEnabled,
       showTelemetryHud: showTelemetryHud ?? this.showTelemetryHud,
+      ambientSoundEnabled: ambientSoundEnabled ?? this.ambientSoundEnabled,
+      nightModeAutoEnabled: nightModeAutoEnabled ?? this.nightModeAutoEnabled,
+      reflectionEnabled: reflectionEnabled ?? this.reflectionEnabled,
+      githubToken: githubToken ?? this.githubToken,
+      githubRepo: githubRepo ?? this.githubRepo,
+      autoFileCapabilityGap:
+          autoFileCapabilityGap ?? this.autoFileCapabilityGap,
       faceStyle: faceStyle ?? this.faceStyle,
     );
   }
@@ -268,6 +299,15 @@ class const RobotUiState({
   final bool isPickedUp = false,
   final HandGesture latestHandGesture = HandGesture.none,
   final int cachedLiveTokens = 0,
+  final DeviceEnvironmentState deviceEnv = DeviceEnvironmentState.unknown,
+  final AmbientSoundEvent? latestAmbientSound,
+  final bool isNightMode = false,
+  final String? activePersonName,
+  final List<LearnedSkill> learnedSkills = const [],
+  final List<DiaryEntry> diaryEntries = const [],
+  final List<CapabilityGapRecord> capabilityGaps = const [],
+  final List<String> enrolledFaceNames = const [],
+  final bool isReflecting = false,
   required final List<MemoryFact> memories,
   required final String userTranscript,
   required final String aiTranscript,
@@ -325,6 +365,17 @@ class const RobotUiState({
     bool? isPickedUp,
     HandGesture? latestHandGesture,
     int? cachedLiveTokens,
+    DeviceEnvironmentState? deviceEnv,
+    AmbientSoundEvent? latestAmbientSound,
+    bool clearLatestAmbientSound = false,
+    bool? isNightMode,
+    String? activePersonName,
+    bool clearActivePersonName = false,
+    List<LearnedSkill>? learnedSkills,
+    List<DiaryEntry>? diaryEntries,
+    List<CapabilityGapRecord>? capabilityGaps,
+    List<String>? enrolledFaceNames,
+    bool? isReflecting,
     List<MemoryFact>? memories,
     String? userTranscript,
     String? aiTranscript,
@@ -361,6 +412,19 @@ class const RobotUiState({
       isPickedUp: isPickedUp ?? this.isPickedUp,
       latestHandGesture: latestHandGesture ?? this.latestHandGesture,
       cachedLiveTokens: cachedLiveTokens ?? this.cachedLiveTokens,
+      deviceEnv: deviceEnv ?? this.deviceEnv,
+      latestAmbientSound: clearLatestAmbientSound
+          ? null
+          : (latestAmbientSound ?? this.latestAmbientSound),
+      isNightMode: isNightMode ?? this.isNightMode,
+      activePersonName: clearActivePersonName
+          ? null
+          : (activePersonName ?? this.activePersonName),
+      learnedSkills: learnedSkills ?? this.learnedSkills,
+      diaryEntries: diaryEntries ?? this.diaryEntries,
+      capabilityGaps: capabilityGaps ?? this.capabilityGaps,
+      enrolledFaceNames: enrolledFaceNames ?? this.enrolledFaceNames,
+      isReflecting: isReflecting ?? this.isReflecting,
       memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
       aiTranscript: aiTranscript ?? this.aiTranscript,

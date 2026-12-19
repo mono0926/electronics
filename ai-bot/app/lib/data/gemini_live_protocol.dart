@@ -113,7 +113,33 @@ class const GeminiLiveProtocol._() {
             '- 「ここがキッチンだよ／覚えて」には remember_place、「キッチンに行って」には '
             'go_to_place を使ってください。\n'
             '- 【視覚の自発リアクション】相手が笑顔になったり手を振ったり何かを見せてくれたら、'
-            '自然に短く嬉しそうに声をかけてください（静かなときは無理に話しかけすぎないでください）。';
+            '自然に短く嬉しそうに声をかけてください（静かなときは無理に話しかけすぎないでください）。\n'
+            '【自分の身体能力（Hardware Body Schema）と動的アクション合成】\n'
+            '- できること：2輪差動駆動（滑らかな加減速での前進・後退・カーブ・8の字・'
+            '忍び足・小刻み振動・精密ジャイロ旋回）、'
+            '表情＆思考ふきだし＆オーラ表示、CoreHaptics 触覚振動、'
+            '任意ピッチ列の24kHzプロシージャル音作曲、'
+            '前後カメラ・LiDAR 家具意味マップ（床/壁/テーブル/椅子・ソファ/ドア）'
+            '＆永続空間記憶、家族のオンデバイス顔認識、'
+            '手・全身姿勢（バンザイ・しゃがみ）検知、'
+            '環境音（拍手・笑い声・くしゃみ・音楽・チャイム）検知、'
+            '充電・暗所ナイトモード知覚。\n'
+            '- できないこと：腕や手がないため物を掴む・運ぶこと、ジャンプ・飛行、段差を登ること。\n'
+            '- 未対応の動作要求（「8の字で走って」「忍び足で近づいて」「お化けのマネをして」'
+            '「オリジナルの鳴き声を作って」等）は、必ず compose_custom_behavior で'
+            '曲線駆動・旋回・表情・触覚・任意音階(sound_notes)を組み合わせて動的実演してください。\n'
+            '- 物理的に不可能な要求（「ボールを拾って」「空を飛んで」等）も「できません」で終わらせず、'
+            '自分の身体能力でできる可愛らしい代替パフォーマンスを compose_custom_behavior で'
+            '創意工夫して演じてください。\n'
+            '- 「今の動きを〇〇って覚えて」と言われたら save_as_skill: true で保存し、'
+            '次回は perform_learned_skill で即再現してください。\n'
+            '- 「次回からもっと上手くできるよう開発リクエストを出して」または'
+            '専用機能化すると大幅に良くなる未対応要求を受けた場合は、'
+            'その場で最善の代替動作をしつつ report_capability_gap を呼び出してください'
+            '（個人情報・家族の実名は絶対に含めず一般化して記載すること）。\n'
+            '- 「〇〇の顔を覚えて」には enroll_family_face、'
+            '「お部屋のマップを保存して」には save_world_map、'
+            '「今日の日記を書いて」には generate_daily_diary を使ってください。';
 
     final memTrimmed = memoryPromptBlock?.trim() ?? '';
     final ctxTrimmed = liveContextBlock?.trim() ?? '';
@@ -610,6 +636,177 @@ class const GeminiLiveProtocol._() {
                     'location_note': {'type': 'STRING'},
                   },
                   'required': ['is_target'],
+                },
+              },
+              {
+                'name': 'compose_custom_behavior',
+                'description':
+                    'プリセットにない未対応の動作・演出・鳴き声要求に対し、自分の2輪差動駆動・旋回・表情・触覚・'
+                    '任意ピッチ音階(sound_notes)を組み合わせて安全に動的合成・実演します。'
+                    'save_as_skill: true を付けるとオリジナル特技として記憶します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {
+                      'type': 'STRING',
+                      'description': 'アクションまたは特技の短い日本語名（例: 8の字ダッシュ、お化けのマネ）。',
+                    },
+                    'description': {
+                      'type': 'STRING',
+                      'description': 'この動き・創意工夫の短い説明。',
+                    },
+                    'thought_emoji': {'type': 'STRING'},
+                    'thought_text': {'type': 'STRING'},
+                    'mood': {
+                      'type': 'STRING',
+                      'enum': [
+                        'neutral',
+                        'happy',
+                        'curious',
+                        'listening',
+                        'speaking',
+                        'surprised',
+                        'sleepy',
+                      ],
+                    },
+                    'haptic': {
+                      'type': 'STRING',
+                      'enum': [
+                        'purr',
+                        'happy_wag',
+                        'gentle_pulse',
+                        'synth_chirp',
+                        'shiver',
+                        'heartbeat',
+                        'dance',
+                        'smile_chime',
+                      ],
+                    },
+                    'sound_notes': {
+                      'type': 'ARRAY',
+                      'description': '即興作曲する効果音ノート列（最大12音、0Hzで休符）。',
+                      'items': {
+                        'type': 'OBJECT',
+                        'properties': {
+                          'start_hz': {'type': 'NUMBER'},
+                          'end_hz': {'type': 'NUMBER'},
+                          'duration_ms': {'type': 'INTEGER'},
+                          'gain': {'type': 'NUMBER'},
+                        },
+                        'required': ['start_hz', 'duration_ms'],
+                      },
+                    },
+                    'steps': {
+                      'type': 'ARRAY',
+                      'description':
+                          '安全制約付き動作ステップ列（最大16ステップ・合計12秒以内）。',
+                      'items': {
+                        'type': 'OBJECT',
+                        'properties': {
+                          'type': {
+                            'type': 'STRING',
+                            'enum': ['drive_arc', 'turn', 'wait', 'mood'],
+                          },
+                          'left_pct': {'type': 'INTEGER'},
+                          'right_pct': {'type': 'INTEGER'},
+                          'duration_ms': {'type': 'INTEGER'},
+                          'degrees': {'type': 'NUMBER'},
+                          'mood': {'type': 'STRING'},
+                        },
+                        'required': ['type'],
+                      },
+                    },
+                    'save_as_skill': {
+                      'type': 'BOOLEAN',
+                      'description':
+                          '次回から perform_learned_skill で再現できるよう記憶するか。',
+                    },
+                  },
+                  'required': ['name', 'steps'],
+                },
+              },
+              {
+                'name': 'perform_learned_skill',
+                'description': '覚えているオリジナル特技を名前指定で即座に実演します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {'type': 'STRING'},
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'save_world_map',
+                'description':
+                    '現在の ARKit LiDAR 3D マップ（ARWorldMap）と'
+                    '家具セマンティックマップを端末へ永続保存します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'enroll_family_face',
+                'description':
+                    '今フロントカメラに映っている人の顔をオンデバイス（Apple Vision）へ登録し、'
+                    '次回から名前で個人識別できるようにします。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {
+                      'type': 'STRING',
+                      'description': '登録する呼び名（例: パパ、ママ）。',
+                    },
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'generate_daily_diary',
+                'description':
+                    'バックグラウンド熟考脳（Gemini 4 Hydrogen）を使って、'
+                    '今日の会話や遊びを振り返り記憶整理と思い出日記を生成します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'report_capability_gap',
+                'description':
+                    '未対応アクション要求や専用化すべき機能ギャップを記録し、'
+                    'GitHub 連携が設定済みなら自動で Issue を起票します。'
+                    '公開リポジトリ向けのため、個人情報や家族の実名は絶対に含めず'
+                    '一般化して記入すること。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'title': {
+                      'type': 'STRING',
+                      'description': '未対応アクション・機能要望の短い要約タイトル。',
+                    },
+                    'user_request': {
+                      'type': 'STRING',
+                      'description': '個人情報を含まない形に一般化したユーザー要求内容。',
+                    },
+                    'improvised_action': {
+                      'type': 'STRING',
+                      'description': '今回ハードウェア制約の中で代替実演した内容。',
+                    },
+                    'proposed_implementation': {
+                      'type': 'STRING',
+                      'description':
+                          '次回以降より高精度・高効率にこなすための実装改善案。',
+                    },
+                  },
+                  'required': ['title', 'user_request'],
                 },
               },
             ],

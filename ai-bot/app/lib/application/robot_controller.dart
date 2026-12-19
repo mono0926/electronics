@@ -2,23 +2,29 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 
+import 'package:ai_bot_app/data/ambient_sound_service.dart';
 import 'package:ai_bot_app/data/arkit_spatial_service.dart';
 import 'package:ai_bot_app/data/ble_robot_service.dart';
+import 'package:ai_bot_app/data/capability_gap_service.dart';
+import 'package:ai_bot_app/data/device_env_service.dart';
 import 'package:ai_bot_app/data/dual_camera_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/data/haptics_service.dart';
 import 'package:ai_bot_app/data/live_audio_service.dart';
 import 'package:ai_bot_app/data/memory_repository.dart';
+import 'package:ai_bot_app/data/reflection_brain_service.dart';
 import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/data/thermal_monitor_service.dart';
 import 'package:ai_bot_app/data/wake_word_service.dart';
+import 'package:ai_bot_app/domain/ambient_senses.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
 import 'package:ai_bot_app/domain/choreography.dart';
 import 'package:ai_bot_app/domain/companion_life.dart';
+import 'package:ai_bot_app/domain/custom_behavior.dart';
 import 'package:ai_bot_app/domain/hide_and_seek.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/path_planner.dart';
@@ -39,6 +45,7 @@ part 'robot_controller_hide_and_seek.dart';
 part 'robot_controller_live.dart';
 part 'robot_controller_motion.dart';
 part 'robot_controller_play.dart';
+part 'robot_controller_senses.dart';
 part 'robot_controller_spatial.dart';
 
 final arkitSpatialServiceProvider = Provider<ArkitSpatialService>(
@@ -85,6 +92,22 @@ final settingsRepositoryProvider = Provider<SettingsRepository>(
 
 final memoryRepositoryProvider = Provider<MemoryRepository>(
   (ref) => MemoryRepository(),
+);
+
+final ambientSoundServiceProvider = Provider<AmbientSoundService>(
+  (ref) => AmbientSoundService(),
+);
+
+final deviceEnvServiceProvider = Provider<DeviceEnvService>(
+  (ref) => DeviceEnvService(),
+);
+
+final reflectionBrainServiceProvider = Provider<ReflectionBrainService>(
+  (ref) => ReflectionBrainService(),
+);
+
+final capabilityGapServiceProvider = Provider<CapabilityGapService>(
+  (ref) => CapabilityGapService(),
 );
 
 final petResetDurationProvider = Provider<Duration>(
@@ -140,6 +163,8 @@ final class const _DanceAction() extends _QueuedAction;
 
 final class const _WaitAction(final int durationMs) extends _QueuedAction;
 
+final class const _MoodAction(final RobotMood mood) extends _QueuedAction;
+
 /// ロボットの顔・カメラ・BLE・ジャイロ・Gemini Live AI・永続記憶・追従を統合制御するコントローラ。
 class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<BleConnectionStatus>? _bleStatusSub;
@@ -157,6 +182,8 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<String>? _liveErrSub;
   StreamSubscription<WakeWordHit>? _wakeWordSub;
   StreamSubscription<bool>? _wakeWordStateSub;
+  StreamSubscription<AmbientSoundEvent>? _ambientSoundSub;
+  StreamSubscription<DeviceEnvironmentState>? _deviceEnvSub;
 
   Timer? _videoFrameTimer;
   double _integratedYawDeg = 0;
@@ -193,12 +220,18 @@ class RobotController() extends Notifier<RobotUiState> {
   Timer? _playTimer;
   int _playEpoch = 0;
   final BodySenseDetector _bodySense = BodySenseDetector();
+  final SmoothVelocityRamper _velocityRamper = SmoothVelocityRamper();
   final VisualChangeGate _visualGate = VisualChangeGate();
   final StillnessMotionDetector _darumaMotion = StillnessMotionDetector();
   DateTime _lastLifeTickAt = DateTime.now();
   DateTime? _lastAutonomousActionAt;
   DateTime? _lastProactiveCueAt;
   DateTime? _lastHandGestureAt;
+  DateTime? _lastBodyPoseAt;
+  DateTime? _lastAmbientSoundReactAt;
+  DateTime? _lastRecognizedPersonSeenAt;
+  final Map<String, DateTime> _lastGreetedByPerson = {};
+  bool _lowBatteryNotified = false;
   HandGesture _lastProcessedHandGesture = HandGesture.none;
   bool _wasPersonVisible = false;
   DateTime? _lastCoSpeechAt;
@@ -279,6 +312,13 @@ class RobotController() extends Notifier<RobotUiState> {
   GeminiLiveService get _live => ref.read(geminiLiveServiceProvider);
   SettingsRepository get _settingsRepo => ref.read(settingsRepositoryProvider);
   MemoryRepository get _memoryRepo => ref.read(memoryRepositoryProvider);
+  AmbientSoundService get _ambientSound =>
+      ref.read(ambientSoundServiceProvider);
+  DeviceEnvService get _deviceEnv => ref.read(deviceEnvServiceProvider);
+  ReflectionBrainService get _reflectionBrain =>
+      ref.read(reflectionBrainServiceProvider);
+  CapabilityGapService get _capabilityGapService =>
+      ref.read(capabilityGapServiceProvider);
 
   bool get _isTelemetryFresh {
     if (state.settings.demoMode) {
@@ -366,6 +406,9 @@ class RobotController() extends Notifier<RobotUiState> {
       memories: loadedMemory.facts,
       savedPlaces: loadedMemory.places,
       bond: loadedMemory.bond,
+      learnedSkills: loadedMemory.skills,
+      diaryEntries: loadedMemory.diaryEntries,
+      capabilityGaps: loadedMemory.capabilityGaps,
     );
     final pendingPetCue = _pendingPetLiveCueAfterInit;
     _pendingPetLiveCueAfterInit = null;
@@ -517,6 +560,18 @@ class RobotController() extends Notifier<RobotUiState> {
         }
         unawaited(_enqueueThermalChange(level));
       });
+      _ambientSoundSub = _ambientSound.soundStream.listen(_onAmbientSoundEvent);
+      unawaited(
+        _ambientSound.setEnabled(enabled: loadedSettings.ambientSoundEnabled),
+      );
+      _deviceEnvSub = _deviceEnv.envStream.listen(_onDeviceEnvironmentUpdated);
+      final initialEnv = await _deviceEnv.currentEnvironment();
+      if (ref.mounted) {
+        _onDeviceEnvironmentUpdated(initialEnv);
+      }
+      if (!ref.mounted) {
+        return;
+      }
     }
 
     try {
@@ -548,12 +603,20 @@ class RobotController() extends Notifier<RobotUiState> {
       await Future.wait([
         _syncWakeWordListening(),
         () async {
-          final spatialSupported = await _spatial.isSupported();
+          final (spatialSupported, hasSavedMap, enrolled) = await (
+            _spatial.isSupported(),
+            _spatial.hasSavedWorldMap(),
+            _camera.listEnrolledFaces(),
+          ).wait;
           if (!ref.mounted) {
             return;
           }
           state = state.copyWith(
-            spatial: state.spatial.copyWith(isSupported: spatialSupported),
+            enrolledFaceNames: enrolled,
+            spatial: state.spatial.copyWith(
+              isSupported: spatialSupported,
+              hasSavedWorldMap: hasSavedMap,
+            ),
           );
           await _startCameraIfPermitted(loadedSettings);
         }(),
@@ -722,8 +785,18 @@ class RobotController() extends Notifier<RobotUiState> {
     }
 
     _checkDarumaStillness(face);
-    if (face.sourceIsFront && face.handGesture != HandGesture.none) {
-      _handleHandGesture(face.handGesture);
+    if (face.sourceIsFront) {
+      _updateCameraBrightness(face.ambientBrightness);
+      _handleRecognizedPerson(
+        face.recognizedPersonName,
+        face.recognizedPersonConfidence,
+      );
+      if (face.handGesture != HandGesture.none) {
+        _handleHandGesture(face.handGesture);
+      }
+      if (face.bodyPose != BodyPoseAction.none) {
+        _handleBodyPose(face.bodyPose);
+      }
     }
 
     // かくれんぼ中や遊び中・持ち上げ中や追従操舵は前面カメラの検出結果のときのみ実行
@@ -800,6 +873,9 @@ class RobotController() extends Notifier<RobotUiState> {
     int rightPct, {
     bool emergencyStop = false,
   }) async {
+    if (emergencyStop || (leftPct == 0 && rightPct == 0)) {
+      _velocityRamper.emergencyStop();
+    }
     final limited = emergencyStop
         ? MotorCommand.stop
         : MotionController.applyLimitsAndTrim(
@@ -936,6 +1012,8 @@ class RobotController() extends Notifier<RobotUiState> {
     final prevDual = state.settings.dualCameraEnabled;
     final prevPersona = state.settings.faceStyle.persona;
     final prevPin = state.settings.blePin;
+    final prevAmbientSound = state.settings.ambientSoundEnabled;
+    final prevNightAuto = state.settings.nightModeAutoEnabled;
     state = state.copyWith(settings: next);
 
     _settingsSaveQueue = _settingsSaveQueue.then((_) async {
@@ -970,6 +1048,12 @@ class RobotController() extends Notifier<RobotUiState> {
         !kIsWeb &&
         !state.spatial.isActive) {
       await _startCameraIfPermitted(next);
+    }
+    if (prevAmbientSound != next.ambientSoundEnabled && !kIsWeb) {
+      unawaited(_ambientSound.setEnabled(enabled: next.ambientSoundEnabled));
+    }
+    if (prevNightAuto != next.nightModeAutoEnabled) {
+      _syncNightMode();
     }
     await _syncWakeWordListening();
   }
@@ -1041,6 +1125,8 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_liveErrSub?.cancel());
     unawaited(_wakeWordSub?.cancel());
     unawaited(_wakeWordStateSub?.cancel());
+    unawaited(_ambientSoundSub?.cancel());
+    unawaited(_deviceEnvSub?.cancel());
     unawaited(camera.stop());
     unawaited(audio.stopCapture());
     unawaited(spatial.stop());

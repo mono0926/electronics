@@ -48,6 +48,7 @@ extension RobotControllerCompanion on RobotController {
   /// 表現モーション（表情＋Haptics＋効果音＋思考ふきだし＋安全時身体ステップ）を実行する。
   Future<void> performBehavior(
     ExpressiveBehavior behavior, {
+    String? customEmoji,
     String? customThought,
     bool allowBodyMotion = true,
   }) async {
@@ -59,7 +60,10 @@ extension RobotControllerCompanion on RobotController {
 
     unawaited(_haptics.play(spec.haptic));
     unawaited(_playEffect(spec.sound));
-    _showThought(spec.thoughtEmoji, customThought ?? spec.thoughtText);
+    _showThought(
+      customEmoji ?? spec.thoughtEmoji,
+      customThought ?? spec.thoughtText,
+    );
 
     if (!_ui.isTurning) {
       _ui = _ui.copyWith(mood: spec.mood);

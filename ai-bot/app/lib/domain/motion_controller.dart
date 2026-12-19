@@ -310,3 +310,74 @@ class const MotionController._() {
     return MotorCommand(left, right);
   }
 }
+
+/// 2輪差動駆動の急発進・コマ送り感を抑え、生き物らしい加減速プロファイルを実現する
+/// スルーレート制限器（並進 v と旋回 w を分離ランプし、加速中も障害物回避操舵を損なわない）。
+/// 緊急停止時は 0 遅延で即時ゼロ化する。
+class SmoothVelocityRamper({
+  final double maxAccelPctPerSec = 240.0,
+  final double maxDecelPctPerSec = 360.0,
+  final double maxTurnAccelPctPerSec = 480.0,
+}) {
+  double _currentLinear = 0;
+  double _currentAngular = 0;
+
+  MotorCommand get current => MotorCommand(
+    (_currentLinear + _currentAngular).round().clamp(-100, 100),
+    (_currentLinear - _currentAngular).round().clamp(-100, 100),
+  );
+
+  /// 安全停止（崖・障害物・持ち上げ検知時）はランプを通さず即座に 0 へ落とす。
+  MotorCommand emergencyStop() {
+    _currentLinear = 0;
+    _currentAngular = 0;
+    return MotorCommand.stop;
+  }
+
+  /// 目標 [target] へ [dtSec] 秒だけ滑らかに追従した左右出力を返す。
+  MotorCommand step(MotorCommand target, {required double dtSec}) {
+    if (dtSec <= 0) {
+      return current;
+    }
+    final safeDt = dtSec.clamp(0.005, 0.25);
+    final targetLinear = (target.leftPct + target.rightPct) / 2.0;
+    final targetAngular = (target.leftPct - target.rightPct) / 2.0;
+
+    _currentLinear = _rampAxis(
+      _currentLinear,
+      targetLinear,
+      safeDt,
+      accelRate: maxAccelPctPerSec,
+      decelRate: maxDecelPctPerSec,
+    );
+    _currentAngular = _rampAxis(
+      _currentAngular,
+      targetAngular,
+      safeDt,
+      accelRate: maxTurnAccelPctPerSec,
+      decelRate: maxTurnAccelPctPerSec,
+    );
+    return current;
+  }
+
+  double _rampAxis(
+    double current,
+    double target,
+    double dtSec, {
+    required double accelRate,
+    required double decelRate,
+  }) {
+    final diff = target - current;
+    if (diff.abs() < 0.5) {
+      return target;
+    }
+    final isDecelerating =
+        target.abs() < current.abs() || (target * current < 0);
+    final rate = isDecelerating ? decelRate : accelRate;
+    final maxStep = rate * dtSec;
+    if (diff.abs() <= maxStep) {
+      return target;
+    }
+    return current + (diff > 0 ? maxStep : -maxStep);
+  }
+}

@@ -112,7 +112,14 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private var lastVisionTimestamp: CFAbsoluteTime = 0
   private var lastHandPoseTimestamp: CFAbsoluteTime = 0
   private let handPoseMinIntervalSec: CFAbsoluteTime = 0.20
+  private var lastBodyPoseTimestamp: CFAbsoluteTime = 0
+  private let bodyPoseMinIntervalSec: CFAbsoluteTime = 0.26
+  private var lastFaceIdTimestamp: CFAbsoluteTime = 0
+  private let faceIdMinIntervalSec: CFAbsoluteTime = 1.0
+  private var lastRecognizedPersonName: String = ""
+  private var lastRecognizedPersonConfidence: Double = 0.0
   private var wristXHistory: [(ts: CFAbsoluteTime, x: Double)] = []
+  private let faceIdentityStore = FaceIdentityStore()
   private var lastFrontSnapshotTs: CFAbsoluteTime = 0
   private var lastRearSnapshotTs: CFAbsoluteTime = 0
   private let snapshotMinIntervalSec: CFAbsoluteTime = 0.18
@@ -150,6 +157,12 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       let req = VNDetectHumanHandPoseRequest()
       req.maximumHandCount = 1
       return req
+    }
+    return nil
+  }()
+  private lazy var reusableBodyPoseRequest: AnyObject? = {
+    if #available(iOS 14.0, *) {
+      return VNDetectHumanBodyPoseRequest()
     }
     return nil
   }()
@@ -248,6 +261,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     handCx: Double = 0.5,
     handCy: Double = 0.5,
     handConfidence: Double = 0.0,
+    bodyPose: String = "none",
+    ambientBrightness: Double = 0.5,
+    recognizedPersonName: String = "",
+    recognizedPersonConfidence: Double = 0.0,
     sourceIsFront: Bool = true,
     interrupted: Bool? = nil
   ) -> [String: Any] {
@@ -277,6 +294,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       "handCx": handCx,
       "handCy": handCy,
       "handConfidence": handConfidence,
+      "bodyPose": bodyPose,
+      "ambientBrightness": ambientBrightness,
+      "recognizedPersonName": recognizedPersonName,
+      "recognizedPersonConfidence": recognizedPersonConfidence,
       "activeCamera": preferredCamera,
       "sourceIsFront": sourceIsFront,
     ]
@@ -364,6 +385,20 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       let maxWidth = args?["maxWidth"] as? Int ?? 640
       let quality = args?["quality"] as? Double ?? 0.65
       captureJpeg(mode: mode, maxWidth: maxWidth, quality: quality, result: result)
+    case "enrollFace":
+      let args = call.arguments as? [String: Any]
+      let name = (args?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      enrollCurrentFace(name: name, result: result)
+    case "listEnrolledFaces":
+      result(faceIdentityStore.enrolledNames())
+    case "deleteEnrolledFace":
+      let args = call.arguments as? [String: Any]
+      let name = (args?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let remaining = faceIdentityStore.deletePerson(name: name)
+      result(remaining)
+    case "clearEnrolledFaces":
+      faceIdentityStore.clearAll()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -1114,6 +1149,19 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       activeHandRequest = handReq
     }
 
+    let bodyPoseMinGap = max(bodyPoseMinIntervalSec, visionMinIntervalSec)
+    var activeBodyRequest: VNRequest?
+    if #available(iOS 14.0, *),
+      isFront,
+      visionMinIntervalSec < 0.45,
+      (now - lastBodyPoseTimestamp) >= bodyPoseMinGap,
+      let bodyReq = reusableBodyPoseRequest as? VNDetectHumanBodyPoseRequest
+    {
+      lastBodyPoseTimestamp = now
+      requests.append(bodyReq)
+      activeBodyRequest = bodyReq
+    }
+
     let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
     do {
       try handler.perform(requests)
@@ -1175,6 +1223,34 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         wristXHistory.removeAll()
       }
 
+      var bodyPose = "none"
+      if #available(iOS 14.0, *),
+        let bodyReq = activeBodyRequest as? VNDetectHumanBodyPoseRequest,
+        let bodyObs = bodyReq.results?.first
+      {
+        bodyPose = Self.classifyBodyPose(bodyObs)
+      }
+
+      let ambientBrightness = Self.computeAverageBrightness(from: cgImage)
+
+      if !isFront || largestFace == nil {
+        lastRecognizedPersonName = ""
+        lastRecognizedPersonConfidence = 0.0
+      } else if let face = largestFace,
+        face.boundingBox.width >= 0.12,
+        faceIdentityStore.hasEnrolledPeople,
+        (now - lastFaceIdTimestamp) >= faceIdMinIntervalSec
+      {
+        lastFaceIdTimestamp = now
+        if let match = faceIdentityStore.identifyFace(in: cgImage, faceBox: face.boundingBox) {
+          lastRecognizedPersonName = match.name
+          lastRecognizedPersonConfidence = match.confidence
+        } else {
+          lastRecognizedPersonName = ""
+          lastRecognizedPersonConfidence = 0.0
+        }
+      }
+
       // Vision は左下原点 (0..1) -> UI向けに Y 反転 (0=上, 1=下)
       let payload = buildVisionPayload(
         detected: largestFace != nil,
@@ -1193,6 +1269,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         handCx: handCx,
         handCy: handCy,
         handConfidence: handConfidence,
+        bodyPose: bodyPose,
+        ambientBrightness: ambientBrightness,
+        recognizedPersonName: lastRecognizedPersonName,
+        recognizedPersonConfidence: lastRecognizedPersonConfidence,
         sourceIsFront: isFront
       )
       eventSink.sendOnMain(payload)
@@ -1327,6 +1407,147 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     let widthScore = max(0.0, min(1.0, (width - 0.34) / 0.18))
     let liftScore = max(0.0, min(1.0, (cornerY - midY + 0.005) / 0.045))
     return min(1.0, widthScore * 0.65 + liftScore * 0.35)
+  }
+
+  @available(iOS 14.0, *)
+  private static func classifyBodyPose(_ observation: VNHumanBodyPoseObservation) -> String {
+    guard let pts = try? observation.recognizedPoints(.all) else { return "none" }
+    let leftShoulder = pts[.leftShoulder]
+    let rightShoulder = pts[.rightShoulder]
+    let leftWrist = pts[.leftWrist]
+    let rightWrist = pts[.rightWrist]
+    let nose = pts[.nose]
+    let root = pts[.root]
+    let leftKnee = pts[.leftKnee]
+    let rightKnee = pts[.rightKnee]
+
+    let leftUp: Bool
+    if let lw = leftWrist, lw.confidence >= 0.35, let ls = leftShoulder, ls.confidence >= 0.35 {
+      leftUp = lw.location.y > ls.location.y + 0.10
+    } else {
+      leftUp = false
+    }
+    let rightUp: Bool
+    if let rw = rightWrist, rw.confidence >= 0.35, let rs = rightShoulder, rs.confidence >= 0.35 {
+      rightUp = rw.location.y > rs.location.y + 0.10
+    } else {
+      rightUp = false
+    }
+
+    if leftUp && rightUp {
+      return "arms_raised"
+    }
+    if leftUp {
+      return "left_hand_up"
+    }
+    if rightUp {
+      return "right_hand_up"
+    }
+
+    // しゃがみ判定: 腰(root)と膝の垂直距離が極端に縮んでいる、または頭が画面下部に寄っている
+    if let r = root, r.confidence >= 0.35 {
+      let kneeY = [leftKnee, rightKnee]
+        .compactMap { ($0?.confidence ?? 0) >= 0.30 ? $0?.location.y : nil }
+        .first
+      if let ky = kneeY, abs(r.location.y - ky) < 0.08 {
+        return "crouch"
+      }
+      if let n = nose, n.confidence >= 0.35, n.location.y < 0.36, r.location.y < 0.25 {
+        return "crouch"
+      }
+    }
+    return "none"
+  }
+
+  private static func computeAverageBrightness(from cgImage: CGImage) -> Double {
+    let w = 8
+    let h = 8
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    guard let ctx = CGContext(
+      data: &pixels,
+      width: w,
+      height: h,
+      bitsPerComponent: 8,
+      bytesPerRow: w * 4,
+      space: colorSpace,
+      bitmapInfo: bitmapInfo
+    ) else {
+      return 0.5
+    }
+    ctx.interpolationQuality = .low
+    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    var lumaSum = 0.0
+    for i in 0..<(w * h) {
+      let base = i * 4
+      let r = Double(pixels[base]) / 255.0
+      let g = Double(pixels[base + 1]) / 255.0
+      let b = Double(pixels[base + 2]) / 255.0
+      lumaSum += 0.299 * r + 0.587 * g + 0.114 * b
+    }
+    return max(0.0, min(1.0, lumaSum / Double(w * h)))
+  }
+
+  private func enrollCurrentFace(name: String, result: @escaping FlutterResult) {
+    guard !name.isEmpty else {
+      result(["enrolled": false, "sampleCount": 0, "names": faceIdentityStore.enrolledNames(), "error": "empty_name"])
+      return
+    }
+    encodeQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(["enrolled": false, "sampleCount": 0, "names": [], "error": "disposed"]) }
+        return
+      }
+      self.frameLock.lock()
+      let front = self.latestFrontImage
+      self.frameLock.unlock()
+
+      guard let cgImage = front else {
+        let names = self.faceIdentityStore.enrolledNames()
+        DispatchQueue.main.async {
+          result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_camera_frame"])
+        }
+        return
+      }
+
+      let req = VNDetectFaceRectanglesRequest()
+      let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+      do {
+        try handler.perform([req])
+        guard let largest = (req.results ?? []).max(by: {
+          ($0.boundingBox.width * $0.boundingBox.height)
+            < ($1.boundingBox.width * $1.boundingBox.height)
+        }) else {
+          let names = self.faceIdentityStore.enrolledNames()
+          DispatchQueue.main.async {
+            result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_face_detected"])
+          }
+          return
+        }
+
+        if let count = self.faceIdentityStore.enroll(
+          name: name,
+          in: cgImage,
+          faceBox: largest.boundingBox
+        ) {
+          let names = self.faceIdentityStore.enrolledNames()
+          DispatchQueue.main.async {
+            result(["enrolled": true, "sampleCount": count, "names": names])
+          }
+        } else {
+          let names = self.faceIdentityStore.enrolledNames()
+          DispatchQueue.main.async {
+            result(["enrolled": false, "sampleCount": 0, "names": names, "error": "feature_print_failed"])
+          }
+        }
+      } catch {
+        let names = self.faceIdentityStore.enrolledNames()
+        DispatchQueue.main.async {
+          result(["enrolled": false, "sampleCount": 0, "names": names, "error": error.localizedDescription])
+        }
+      }
+    }
   }
 
   private func captureJpeg(
@@ -1695,5 +1916,226 @@ private final class _TelephotoFrameGrabber: NSObject, AVCaptureVideoDataOutputSa
     lock.lock()
     defer { lock.unlock() }
     return capturedImage
+  }
+}
+
+/// Apple Vision `VNGenerateImageFeaturePrintRequest`（A14 Neural Engine・外部モデル不要）を用いた
+/// 完全オンデバイスの家族顔登録・識別ストア。
+private final class FaceIdentityStore {
+  private struct PersistedStore: Codable {
+    var revision: Int
+    var entries: [String: [Data]]
+  }
+
+  private let lock = NSLock()
+  private let maxPeople = 12
+  private let maxSamplesPerPerson = 5
+  private var samplesByName: [String: [VNFeaturePrintObservation]] = [:]
+  private var activeRevision: Int = 0
+
+  init() {
+    loadFromDiskLocked()
+  }
+
+  var hasEnrolledPeople: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return !samplesByName.isEmpty
+  }
+
+  func enrolledNames() -> [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return samplesByName.keys.sorted()
+  }
+
+  func deletePerson(name: String) -> [String] {
+    lock.lock()
+    samplesByName.removeValue(forKey: name)
+    saveToDiskLocked()
+    let remaining = samplesByName.keys.sorted()
+    lock.unlock()
+    return remaining
+  }
+
+  func clearAll() {
+    lock.lock()
+    samplesByName.removeAll()
+    try? FileManager.default.removeItem(at: Self.storeFileURL())
+    lock.unlock()
+  }
+
+  func enroll(name: String, in cgImage: CGImage, faceBox: CGRect) -> Int? {
+    guard let obs = computeFeaturePrint(in: cgImage, faceBox: faceBox) else {
+      return nil
+    }
+    lock.lock()
+    defer { lock.unlock() }
+    if activeRevision != 0 && activeRevision != obs.requestRevision {
+      samplesByName.removeAll()
+    }
+    activeRevision = obs.requestRevision
+    var list = samplesByName[name] ?? []
+    if samplesByName[name] == nil && samplesByName.count >= maxPeople {
+      return nil
+    }
+    list.append(obs)
+    if list.count > maxSamplesPerPerson {
+      list.removeFirst(list.count - maxSamplesPerPerson)
+    }
+    samplesByName[name] = list
+    saveToDiskLocked()
+    return list.count
+  }
+
+  func identifyFace(
+    in cgImage: CGImage,
+    faceBox: CGRect
+  ) -> (name: String, confidence: Double)? {
+    guard let query = computeFeaturePrint(in: cgImage, faceBox: faceBox) else {
+      return nil
+    }
+    lock.lock()
+    let snapshot = samplesByName
+    lock.unlock()
+    guard !snapshot.isEmpty else { return nil }
+
+    var bestName: String?
+    var bestDist: Float = .greatestFiniteMagnitude
+    var secondBestDist: Float = .greatestFiniteMagnitude
+
+    for (name, samples) in snapshot {
+      var personBest: Float = .greatestFiniteMagnitude
+      for sample in samples {
+        guard sample.requestRevision == query.requestRevision else { continue }
+        var dist: Float = .greatestFiniteMagnitude
+        do {
+          try query.computeDistance(&dist, to: sample)
+          if dist < personBest {
+            personBest = dist
+          }
+        } catch {
+          continue
+        }
+      }
+      if personBest < bestDist {
+        secondBestDist = bestDist
+        bestDist = personBest
+        bestName = name
+      } else if personBest < secondBestDist {
+        secondBestDist = personBest
+      }
+    }
+
+    guard let matched = bestName else { return nil }
+
+    // Vision FeaturePrint Revision 2 (iOS 17+) は単位ベクトル距離 [0..2], Revision 1 は [0..30+]
+    let isRev2: Bool
+    if #available(iOS 17.0, *) {
+      isRev2 = (query.requestRevision == VNGenerateImageFeaturePrintRequestRevision2)
+    } else {
+      isRev2 = false
+    }
+    let threshold: Float = isRev2 ? 0.92 : 16.5
+    let normScale: Float = isRev2 ? 1.25 : 22.0
+    guard bestDist <= threshold else { return nil }
+
+    // 複数人登録時に 1 位と 2 位の距離差がほぼない曖昧ケースは誤識別を避ける
+    if snapshot.count >= 2 && secondBestDist < .greatestFiniteMagnitude {
+      let minMargin: Float = isRev2 ? 0.04 : 0.8
+      if (secondBestDist - bestDist) < minMargin {
+        return nil
+      }
+    }
+
+    let conf = max(0.0, min(1.0, Double(1.0 - (bestDist / normScale))))
+    return (matched, conf)
+  }
+
+  private func computeFeaturePrint(
+    in cgImage: CGImage,
+    faceBox: CGRect
+  ) -> VNFeaturePrintObservation? {
+    let imgW = CGFloat(cgImage.width)
+    let imgH = CGFloat(cgImage.height)
+    guard imgW > 16, imgH > 16 else { return nil }
+
+    // Vision 正規化座標（左下原点）-> CGImage ピクセル座標（左上原点）へ変換し周囲 12% マージンを付加
+    let padX = faceBox.width * 0.12
+    let padY = faceBox.height * 0.12
+    let nx = max(0.0, faceBox.minX - padX)
+    let nyTop = max(0.0, 1.0 - (faceBox.maxY + padY))
+    let nw = min(1.0 - nx, faceBox.width + padX * 2)
+    let nh = min(1.0 - nyTop, faceBox.height + padY * 2)
+
+    let cropRect = CGRect(
+      x: floor(nx * imgW),
+      y: floor(nyTop * imgH),
+      width: max(16.0, floor(nw * imgW)),
+      height: max(16.0, floor(nh * imgH))
+    ).intersection(CGRect(x: 0, y: 0, width: imgW, height: imgH))
+
+    guard cropRect.width >= 16, cropRect.height >= 16,
+      let cropped = cgImage.cropping(to: cropRect)
+    else {
+      return nil
+    }
+
+    let req = VNGenerateImageFeaturePrintRequest()
+    if #available(iOS 17.0, *) {
+      req.revision = VNGenerateImageFeaturePrintRequestRevision2
+    } else {
+      req.revision = VNGenerateImageFeaturePrintRequestRevision1
+    }
+    let handler = VNImageRequestHandler(cgImage: cropped, orientation: .up, options: [:])
+    do {
+      try handler.perform([req])
+      return req.results?.first as? VNFeaturePrintObservation
+    } catch {
+      return nil
+    }
+  }
+
+  private static func storeFileURL() -> URL {
+    let base =
+      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      ?? FileManager.default.temporaryDirectory
+    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    return base.appendingPathComponent("ai_bot_faces_v1.json")
+  }
+
+  private func saveToDiskLocked() {
+    var encodedEntries: [String: [Data]] = [:]
+    for (name, list) in samplesByName {
+      let blobs = list.compactMap {
+        try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true)
+      }
+      if !blobs.isEmpty {
+        encodedEntries[name] = blobs
+      }
+    }
+    let payload = PersistedStore(revision: activeRevision, entries: encodedEntries)
+    if let data = try? JSONEncoder().encode(payload) {
+      try? data.write(to: Self.storeFileURL(), options: [.atomic])
+    }
+  }
+
+  private func loadFromDiskLocked() {
+    guard let data = try? Data(contentsOf: Self.storeFileURL()),
+      let payload = try? JSONDecoder().decode(PersistedStore.self, from: data)
+    else {
+      return
+    }
+    activeRevision = payload.revision
+    var restored: [String: [VNFeaturePrintObservation]] = [:]
+    for (name, blobs) in payload.entries {
+      let obsList = blobs.compactMap {
+        try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: $0)
+      }
+      if !obsList.isEmpty {
+        restored[name] = obsList
+      }
+    }
+    samplesByName = restored
   }
 }

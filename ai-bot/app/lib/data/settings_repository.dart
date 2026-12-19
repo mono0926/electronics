@@ -19,6 +19,12 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
   static const _keyProactiveVideo = 'ai_bot_proactive_video_enabled';
   static const _keySoundEffects = 'ai_bot_sound_effects_enabled';
   static const _keyShowTelemetryHud = 'ai_bot_show_telemetry_hud';
+  static const _keyAmbientSound = 'ai_bot_ambient_sound_enabled';
+  static const _keyNightModeAuto = 'ai_bot_night_mode_auto_enabled';
+  static const _keyReflection = 'ai_bot_reflection_enabled';
+  static const _keyGitHubToken = 'ai_bot_github_token';
+  static const _keyGitHubRepo = 'ai_bot_github_repo';
+  static const _keyAutoFileGap = 'ai_bot_auto_file_capability_gap';
   static const _keyFaceStyle = 'ai_bot_face_style';
 
   Future<RobotSettings> load() async {
@@ -53,6 +59,14 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         proactiveVideoEnabled: values[_keyProactiveVideo] != 'false',
         soundEffectsEnabled: values[_keySoundEffects] != 'false',
         showTelemetryHud: values[_keyShowTelemetryHud] != 'false',
+        ambientSoundEnabled: values[_keyAmbientSound] != 'false',
+        nightModeAutoEnabled: values[_keyNightModeAuto] != 'false',
+        reflectionEnabled: values[_keyReflection] != 'false',
+        githubToken: values[_keyGitHubToken] ?? '',
+        githubRepo: (values[_keyGitHubRepo]?.trim().isNotEmpty ?? false)
+            ? values[_keyGitHubRepo]!.trim()
+            : 'mono0926/electronics',
+        autoFileCapabilityGap: values[_keyAutoFileGap] != 'false',
         faceStyle: switch (faceRaw) {
           'catIllust' => FaceStyle.catIllust,
           'oneesanRive' => FaceStyle.oneesanRive,
@@ -104,6 +118,24 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
       _storage.write(
         key: _keyShowTelemetryHud,
         value: settings.showTelemetryHud.toString(),
+      ),
+      _storage.write(
+        key: _keyAmbientSound,
+        value: settings.ambientSoundEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyNightModeAuto,
+        value: settings.nightModeAutoEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyReflection,
+        value: settings.reflectionEnabled.toString(),
+      ),
+      _storage.write(key: _keyGitHubToken, value: settings.githubToken),
+      _storage.write(key: _keyGitHubRepo, value: settings.githubRepo),
+      _storage.write(
+        key: _keyAutoFileGap,
+        value: settings.autoFileCapabilityGap.toString(),
       ),
       _storage.write(key: _keyFaceStyle, value: settings.faceStyle.name),
     ]);

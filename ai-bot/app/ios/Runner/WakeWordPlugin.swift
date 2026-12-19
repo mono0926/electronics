@@ -89,6 +89,12 @@ import UIKit
       binaryMessenger: registrar.messenger()
     )
     eventChannel.setStreamHandler(instance)
+
+    let ambientSoundChannel = FlutterEventChannel(
+      name: "ai_bot/ambient_sound_events",
+      binaryMessenger: registrar.messenger()
+    )
+    ambientSoundChannel.setStreamHandler(AmbientSoundClassifier.shared)
   }
 
   deinit {
@@ -227,6 +233,12 @@ import UIKit
         }
       }
 
+    case "setAmbientSoundEnabled":
+      let args = call.arguments as? [String: Any]
+      let enabled = args?["enabled"] as? Bool ?? true
+      AmbientSoundClassifier.shared.setEnabled(enabled)
+      result(nil)
+
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -340,6 +352,7 @@ import UIKit
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: validFormat) {
           buffer, _ in
           request?.append(buffer)
+          AmbientSoundClassifier.shared.analyze(buffer: buffer)
         }
       }
 

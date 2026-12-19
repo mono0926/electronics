@@ -14,6 +14,10 @@ class const ArkitSpatialUpdate({
   final double targetCenterY = 0.5,
   final double targetWidth = 0.0,
   final double targetHeight = 0.0,
+  final bool meshClassificationActive = false,
+  final WorldMappingStatus worldMappingStatus = WorldMappingStatus.notAvailable,
+  final bool relocalizedFromSavedMap = false,
+  final bool hasSavedWorldMap = false,
 });
 
 /// iOS ネイティブ (`ArkitSpatialPlugin.swift`) と連携し、
@@ -25,6 +29,7 @@ class ArkitSpatialService() {
 
   Stream<ArkitSpatialUpdate>? _spatialStream;
   OccupancyGrid? _cachedGrid;
+  Uint8List? _cachedSemanticCells;
 
   Stream<ArkitSpatialUpdate> get spatialStream {
     _spatialStream ??= _eventChannel
@@ -59,26 +64,56 @@ class ArkitSpatialService() {
     );
 
     final rawBytes = event['gridBytes'];
+    final rawSemanticBytes = event['semanticGridBytes'];
     final gridWidth = (event['gridWidth'] as num?)?.toInt();
     final gridHeight = (event['gridHeight'] as num?)?.toInt();
     final cellSizeM = (event['cellSizeM'] as num?)?.toDouble();
     final originX = (event['originX'] as num?)?.toDouble();
     final originZ = (event['originZ'] as num?)?.toDouble();
 
+    final expectedLen =
+        (gridWidth != null &&
+            gridHeight != null &&
+            gridWidth > 0 &&
+            gridHeight > 0)
+        ? gridWidth * gridHeight
+        : null;
+
+    if (rawSemanticBytes is Uint8List &&
+        (expectedLen == null || rawSemanticBytes.length == expectedLen)) {
+      _cachedSemanticCells = Uint8List.fromList(rawSemanticBytes);
+    }
+
     if (rawBytes is Uint8List &&
-        gridWidth != null &&
-        gridHeight != null &&
-        gridWidth > 0 &&
-        gridHeight > 0 &&
-        rawBytes.length == gridWidth * gridHeight) {
+        expectedLen != null &&
+        rawBytes.length == expectedLen) {
+      final semanticForGrid =
+          _cachedSemanticCells != null &&
+              _cachedSemanticCells!.length == expectedLen
+          ? Uint8List.fromList(_cachedSemanticCells!)
+          : null;
       _cachedGrid = OccupancyGrid(
-        width: gridWidth,
-        height: gridHeight,
+        width: gridWidth!,
+        height: gridHeight!,
         cellSizeM: cellSizeM ?? 0.10,
         originX: originX ?? -(gridWidth * (cellSizeM ?? 0.10)) / 2.0,
         originZ: originZ ?? -(gridHeight * (cellSizeM ?? 0.10)) / 2.0,
         cells: Uint8List.fromList(rawBytes),
+        semanticCells: semanticForGrid,
       );
+    } else if (rawSemanticBytes is Uint8List && _cachedGrid != null) {
+      final currentGrid = _cachedGrid!;
+      if (rawSemanticBytes.length == currentGrid.width * currentGrid.height) {
+        _cachedGrid = OccupancyGrid(
+          width: currentGrid.width,
+          height: currentGrid.height,
+          cellSizeM: currentGrid.cellSizeM,
+          originX: currentGrid.originX,
+          originZ: currentGrid.originZ,
+          cells: currentGrid.cells,
+          semanticCells: Uint8List.fromList(rawSemanticBytes),
+        );
+      }
     }
 
     return ArkitSpatialUpdate(
@@ -91,6 +126,12 @@ class ArkitSpatialService() {
       targetCenterY: (event['targetCy'] as num?)?.toDouble() ?? 0.5,
       targetWidth: (event['targetWidth'] as num?)?.toDouble() ?? 0.0,
       targetHeight: (event['targetHeight'] as num?)?.toDouble() ?? 0.0,
+      meshClassificationActive: event['meshClassificationActive'] == true,
+      worldMappingStatus: WorldMappingStatus.parse(
+        event['worldMappingStatus'] as String?,
+      ),
+      relocalizedFromSavedMap: event['relocalizedFromSavedMap'] == true,
+      hasSavedWorldMap: event['hasSavedWorldMap'] == true,
     );
   }
 
@@ -117,19 +158,77 @@ class ArkitSpatialService() {
     }
   }
 
-  Future<({bool started, bool lidarMeshActive})> start() async {
+  Future<
+    ({
+      bool started,
+      bool lidarMeshActive,
+      bool meshClassificationActive,
+      bool loadedSavedMap,
+    })
+  >
+  start({bool loadSavedMap = true}) async {
     try {
       final res = await _methodChannel.invokeMapMethod<String, dynamic>(
         'start',
+        {'loadSavedMap': loadSavedMap},
       );
       return (
         started: res?['started'] == true,
         lidarMeshActive: res?['lidarMeshActive'] == true,
+        meshClassificationActive: res?['meshClassificationActive'] == true,
+        loadedSavedMap: res?['loadedSavedMap'] == true,
       );
     } on MissingPluginException {
-      return (started: false, lidarMeshActive: false);
+      return (
+        started: false,
+        lidarMeshActive: false,
+        meshClassificationActive: false,
+        loadedSavedMap: false,
+      );
     } on PlatformException {
-      return (started: false, lidarMeshActive: false);
+      return (
+        started: false,
+        lidarMeshActive: false,
+        meshClassificationActive: false,
+        loadedSavedMap: false,
+      );
+    }
+  }
+
+  Future<({bool saved, String? reason})> saveWorldMap() async {
+    try {
+      final res = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'saveWorldMap',
+      );
+      return (
+        saved: res?['saved'] == true,
+        reason: res?['reason'] as String?,
+      );
+    } on MissingPluginException {
+      return (saved: false, reason: '未対応プラットフォーム');
+    } on PlatformException catch (e) {
+      return (saved: false, reason: e.message ?? 'マップ保存に失敗しました');
+    }
+  }
+
+  Future<bool> hasSavedWorldMap() async {
+    try {
+      return (await _methodChannel.invokeMethod<bool>('hasSavedWorldMap')) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<void> clearSavedWorldMap() async {
+    try {
+      await _methodChannel.invokeMethod<void>('clearSavedWorldMap');
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
     }
   }
 
@@ -145,6 +244,7 @@ class ArkitSpatialService() {
 
   Future<void> resetMap() async {
     _cachedGrid = null;
+    _cachedSemanticCells = null;
     try {
       await _methodChannel.invokeMethod<void>('resetMap');
     } on MissingPluginException {
