@@ -11,13 +11,13 @@ class const ReflectionResult({
   required final bool usedCloudModel,
 });
 
-/// Layer 3「熟考・記憶脳」。`gemini-4-hydrogen` REST `generateContent` を呼び出し、
+/// Layer 3「熟考・記憶脳」。`gemini-helium` REST `generateContent` を呼び出し、
 /// 会話ログ・絆レベル・覚えた場所・特技から思い出日記と長期記憶ファクトを構造化抽出する。
 class ReflectionBrainService({
   Future<String> Function(Uri uri, Map<String, String> headers, String body)?
   postJson,
 }) {
-  static const String modelName = 'gemini-4-hydrogen';
+  static const String modelName = 'gemini-helium';
   static final Uri endpoint = Uri.parse(
     'https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent',
   );

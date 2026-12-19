@@ -133,10 +133,16 @@ class const GeminiLiveProtocol._() {
             '創意工夫して演じてください。\n'
             '- 「今の動きを〇〇って覚えて」と言われたら save_as_skill: true で保存し、'
             '次回は perform_learned_skill で即再現してください。\n'
-            '- 「次回からもっと上手くできるよう開発リクエストを出して」または'
-            '専用機能化すると大幅に良くなる未対応要求を受けた場合は、'
-            'その場で最善の代替動作をしつつ report_capability_gap を呼び出してください'
+            '- 「次回からもっと上手くできるよう開発リクエストを出して」と言われた場合はもちろん、'
+            '未対応アクション要求・情報不足・機能不足・外部連携不足で'
+            'ユーザーの質問や要求に答えられなかった場合も、'
+            '「まだできなくてごめんね」等と正直に伝えつつ（動作要求なら最善の代替動作も添え）、'
+            '必ず report_capability_gap を呼び出してください'
             '（個人情報・家族の実名は絶対に含めず一般化して記載すること）。\n'
+            '- 「今何時？」「今日は何日？」「何曜日？」など時刻・日付の質問には、'
+            '必ず get_current_time ツールを使って正確な端末時刻を答えてください。\n'
+            '- 天気・ニュース・営業時間・最新情報などリアルタイム情報が必要な質問には、'
+            'Google 検索を使って調べて答えてください（地域が不明な天気の質問は場所を軽く確認すること）。\n'
             '- 「〇〇の顔を覚えて」には enroll_family_face、'
             '「お部屋のマップを保存して」には save_world_map、'
             '「今日の日記を書いて」には generate_daily_diary を使ってください。';
@@ -201,8 +207,18 @@ class const GeminiLiveProtocol._() {
         'inputAudioTranscription': transcriptionConfig,
         'outputAudioTranscription': transcriptionConfig,
         'tools': [
+          {'googleSearch': <String, dynamic>{}},
           {
             'functionDeclarations': [
+              {
+                'name': 'get_current_time',
+                'description': 'ロボット端末の現在のローカル日時・曜日・時間帯・タイムゾーンを取得します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
               {
                 'name': 'move_robot',
                 'description': 'ロボットを前後移動またはゆるやかにカーブさせます（時間または距離cm指定可）。',
@@ -769,7 +785,7 @@ class const GeminiLiveProtocol._() {
               {
                 'name': 'generate_daily_diary',
                 'description':
-                    'バックグラウンド熟考脳（Gemini 4 Hydrogen）を使って、'
+                    'バックグラウンド熟考脳（Gemini Helium）を使って、'
                     '今日の会話や遊びを振り返り記憶整理と思い出日記を生成します。',
                 'behavior': 'NON_BLOCKING',
                 'parameters': {
@@ -780,7 +796,8 @@ class const GeminiLiveProtocol._() {
               {
                 'name': 'report_capability_gap',
                 'description':
-                    '未対応アクション要求や専用化すべき機能ギャップを記録し、'
+                    '未対応アクション要求や、情報・機能・外部連携不足で答えられなかった質問など、'
+                    '専用化・改善すべき機能ギャップを記録し、'
                     'GitHub 連携が設定済みなら自動で Issue を起票します。'
                     '公開リポジトリ向けのため、個人情報や家族の実名は絶対に含めず'
                     '一般化して記入すること。',

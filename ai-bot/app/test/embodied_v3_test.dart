@@ -652,7 +652,7 @@ void main() {
 
   group('V3 Layer 3 ReflectionBrain & GitHub CapabilityGapService', () {
     test(
-      'ReflectionBrain builds Gemini 4 Hydrogen payload without deprecated '
+      'ReflectionBrain builds Gemini Helium payload without deprecated '
       'params, skips thought parts, caps outputs, and falls back gracefully',
       () async {
         final body = ReflectionBrainService.buildRequestBody(
@@ -725,7 +725,7 @@ void main() {
         );
         expect(
           capturedUri.toString(),
-          contains('models/gemini-4-hydrogen:generateContent'),
+          contains('models/gemini-helium:generateContent'),
         );
         expect(cloudRes.usedCloudModel, isTrue);
         expect(cloudRes.diary.title, 'みんなで大爆笑の日');

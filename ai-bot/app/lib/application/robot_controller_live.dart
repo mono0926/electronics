@@ -1195,6 +1195,29 @@ extension RobotControllerLive on RobotController {
             'date_key': entry.dateKey,
           },
         };
+      case 'get_current_time':
+        final now = DateTime.now();
+        const weekdaysJa = ['月', '火', '水', '木', '金', '土', '日'];
+        final weekdayJa = weekdaysJa[now.weekday - 1];
+        final hour = now.hour;
+        final timeOfDay = switch (hour) {
+          >= 5 && < 11 => '朝',
+          >= 11 && < 17 => '昼',
+          >= 17 && < 21 => '夕方・夜',
+          _ => '深夜',
+        };
+        result = {
+          'iso8601': now.toIso8601String(),
+          'date':
+              '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+              '${now.day.toString().padLeft(2, '0')}',
+          'time':
+              '${now.hour.toString().padLeft(2, '0')}:'
+              '${now.minute.toString().padLeft(2, '0')}',
+          'weekday_ja': '$weekdayJa曜日',
+          'time_of_day': timeOfDay,
+          'time_zone': now.timeZoneName,
+        };
       case 'report_capability_gap':
         final title = _asString(call.args['title'])?.trim() ?? '';
         final userReq = _asString(call.args['user_request'])?.trim() ?? '';

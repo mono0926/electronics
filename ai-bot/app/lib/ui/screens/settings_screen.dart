@@ -641,7 +641,7 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
             SwitchListTile(
               key: const Key('reflection_switch'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('熟考脳の思い出日記（Gemini 4 Hydrogen）'),
+              title: const Text('熟考脳の思い出日記（Gemini Helium）'),
               subtitle: const Text(
                 '会話や遊びを振り返って記憶の整理と今日の思い出日記を作成します',
               ),

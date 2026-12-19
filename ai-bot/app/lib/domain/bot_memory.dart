@@ -187,7 +187,7 @@ class const LearnedSkill({
   };
 }
 
-/// 熟考脳（Gemini 4 Hydrogen / ローカルフォールバック）が生成した思い出日記エントリ。
+/// 熟考脳（Gemini Helium / ローカルフォールバック）が生成した思い出日記エントリ。
 class const DiaryEntry({
   required final String id,
   required final String dateKey,

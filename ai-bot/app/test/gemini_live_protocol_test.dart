@@ -30,7 +30,8 @@ void main() {
     });
 
     test(
-      'builds setup message with memory, compression, and 31 tools',
+      'builds setup message with memory, compression, googleSearch, '
+      'and 32 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
@@ -157,10 +158,17 @@ void main() {
         );
 
         final tools = setup['tools'] as List<dynamic>;
-        final decls =
-            (tools.first as Map<String, dynamic>)['functionDeclarations']
-                as List<dynamic>;
-        expect(decls.length, 31);
+        expect(
+          tools.any(
+            (t) => (t as Map<String, dynamic>).containsKey('googleSearch'),
+          ),
+          isTrue,
+        );
+        final fnTool = tools
+            .cast<Map<String, dynamic>>()
+            .firstWhere((t) => t.containsKey('functionDeclarations'));
+        final decls = fnTool['functionDeclarations'] as List<dynamic>;
+        expect(decls.length, 32);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -195,6 +203,7 @@ void main() {
             'enroll_family_face',
             'generate_daily_diary',
             'report_capability_gap',
+            'get_current_time',
           ]),
         );
       },

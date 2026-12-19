@@ -576,7 +576,7 @@ extension RobotControllerSenses on RobotController {
     }
   }
 
-  /// 第3層「熟考・記憶脳」（Gemini 4 Hydrogen / ローカルフォールバック）で
+  /// 第3層「熟考・記憶脳」（Gemini Helium / ローカルフォールバック）で
   /// 会話・遊びを振り返り、構造化記憶の整理と「今日の思い出日記」を生成する。
   Future<DiaryEntry?> runBackgroundReflection() async {
     if (!_ref.mounted || _ui.isReflecting || !_ui.settings.reflectionEnabled) {
