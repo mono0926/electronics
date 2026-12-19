@@ -6,10 +6,37 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rive/rive.dart' as rive;
 
+/// 会話・リアクション状態に応じた Rive 更新の目標フレーム間隔（秒）を返す。
+///
+/// - `0`: フルレート（60Hz+ / ネイティブ vsync）
+/// - `1 / 24`: 待機・通常時（24fps）
+/// - `1 / 12`: 眠い・おやすみ時（12fps）
+double targetRiveFrameIntervalSec({
+  required RobotMood mood,
+  required double speechLevel,
+  required bool isBeingPetted,
+}) {
+  final isActiveReaction =
+      isBeingPetted ||
+      speechLevel > 0.01 ||
+      mood == RobotMood.speaking ||
+      mood == RobotMood.listening ||
+      mood == RobotMood.surprised ||
+      mood == RobotMood.happy;
+  if (isActiveReaction) {
+    return 0;
+  }
+  if (mood == RobotMood.sleepy) {
+    return 1 / 12;
+  }
+  return 1 / 24;
+}
+
 /// Rive `.riv` アセットと統一 `BotFace` ViewModel を使って表情を描画するビュー。
 ///
-/// 60/120Hz のフレームレート非依存スプリング補間（視線・マイクロサッケード・
-/// 高速立ち上がりリップシンク）を備え、テスト環境等では [fallbackBuilder] へ切り替える。
+/// 待機・通常時は 24fps（眠いときは 12fps）にフレームレートを抑え、会話やリアクション時は
+/// 60/120Hz のフルレートへ自動昇格して GPU 負荷・発熱を抑える。テスト環境等では
+/// [fallbackBuilder] へ切り替える。
 class const RiveFaceView({
   super.key,
   required final String assetPath,
@@ -40,6 +67,7 @@ class _RiveFaceViewState()
   int _loadGeneration = 0;
   bool _loadFailed = false;
   Duration _lastElapsed = Duration.zero;
+  double _frameAccumulatorSec = 0;
   double _elapsedSec = 0;
   double _nextSaccadeSec = 2.4;
   double _saccadeX = 0;
@@ -134,6 +162,7 @@ class _RiveFaceViewState()
       _seedInitialContinuousState();
       _syncDiscreteProperties();
       _pushContinuousProperties();
+      _syncControllerActive();
       setState(() => _loadFailed = false);
     } on Object catch (_) {
       vmi?.dispose();
@@ -158,7 +187,28 @@ class _RiveFaceViewState()
         ? 1 / 60
         : (elapsed - _lastElapsed).inMicroseconds / 1000000.0;
     _lastElapsed = elapsed;
-    final dt = rawDt.clamp(0.0, 0.05);
+    final clampedRawDt = rawDt.clamp(0.0, 0.1);
+
+    final interval = targetRiveFrameIntervalSec(
+      mood: widget.mood,
+      speechLevel: widget.speechLevel,
+      isBeingPetted: widget.isBeingPetted,
+    );
+    _syncControllerActive(interval);
+
+    double dt;
+    if (interval > 0) {
+      _frameAccumulatorSec += clampedRawDt;
+      if (_frameAccumulatorSec < interval) {
+        return;
+      }
+      dt = _frameAccumulatorSec.clamp(0.0, 0.15);
+      _frameAccumulatorSec = 0;
+    } else {
+      _frameAccumulatorSec = 0;
+      dt = clampedRawDt.clamp(0.0, 0.05);
+    }
+
     _elapsedSec += dt;
 
     if (widget.gazeOffset.distance <= 0.01 &&
@@ -195,6 +245,12 @@ class _RiveFaceViewState()
     _smoothMouthOpen += (targetMouth - _smoothMouthOpen) * mouthAlpha;
 
     _pushContinuousProperties();
+
+    final controller = _controller;
+    if (interval > 0 && controller != null) {
+      controller.stateMachine.advanceAndApply(dt);
+      controller.scheduleRepaint();
+    }
   }
 
   Offset _computeTargetGaze() {
@@ -230,6 +286,25 @@ class _RiveFaceViewState()
   void _syncDiscreteProperties() {
     _moodProp?.value = _moodCode(widget.mood);
     _isPettedProp?.value = widget.isBeingPetted;
+    _syncControllerActive();
+  }
+
+  void _syncControllerActive([double? intervalSec]) {
+    final controller = _controller;
+    if (controller == null) {
+      return;
+    }
+    final interval =
+        intervalSec ??
+        targetRiveFrameIntervalSec(
+          mood: widget.mood,
+          speechLevel: widget.speechLevel,
+          isBeingPetted: widget.isBeingPetted,
+        );
+    final shouldBeActive = interval <= 0;
+    if (controller.active != shouldBeActive) {
+      controller.active = shouldBeActive;
+    }
   }
 
   void _pushContinuousProperties() {

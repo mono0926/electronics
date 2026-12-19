@@ -845,6 +845,81 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'targetRiveFrameIntervalSec adapts FPS for idle, sleepy, and active',
+    () {
+    // 待機・通常時は 24fps
+    expect(
+      targetRiveFrameIntervalSec(
+        mood: RobotMood.neutral,
+        speechLevel: 0,
+        isBeingPetted: false,
+      ),
+      closeTo(1 / 24, 1e-6),
+    );
+    expect(
+      targetRiveFrameIntervalSec(
+        mood: RobotMood.curious,
+        speechLevel: 0,
+        isBeingPetted: false,
+      ),
+      closeTo(1 / 24, 1e-6),
+    );
+    // 眠いときは 12fps
+    expect(
+      targetRiveFrameIntervalSec(
+        mood: RobotMood.sleepy,
+        speechLevel: 0,
+        isBeingPetted: false,
+      ),
+      closeTo(1 / 12, 1e-6),
+    );
+    // 会話・リアクション時はフルレート (0)
+    for (final mood in [
+      RobotMood.speaking,
+      RobotMood.listening,
+      RobotMood.surprised,
+      RobotMood.happy,
+    ]) {
+      expect(
+        targetRiveFrameIntervalSec(
+          mood: mood,
+          speechLevel: 0,
+          isBeingPetted: false,
+        ),
+        0,
+      );
+    }
+    expect(
+      targetRiveFrameIntervalSec(
+        mood: RobotMood.neutral,
+        speechLevel: 0.25,
+        isBeingPetted: false,
+      ),
+      0,
+    );
+    expect(
+      targetRiveFrameIntervalSec(
+        mood: RobotMood.neutral,
+        speechLevel: 0,
+        isBeingPetted: true,
+      ),
+      0,
+    );
+  });
+
+  testWidgets('RobotHomeScreen applies black OLED scaffold and vignette', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const ProviderScope(child: AiBotApp()));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.backgroundColor, Colors.black);
+    expect(find.byKey(const Key('oled_ambient_vignette')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _FakeTelemetryBleService(final Stream<BotTelemetry> _telemStream)

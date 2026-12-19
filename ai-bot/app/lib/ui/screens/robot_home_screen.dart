@@ -54,6 +54,7 @@ class _RobotHomeScreenState() extends State<RobotHomeScreen> {
     // 各レイヤーを独立した Consumer + .select() に分離し、
     // 10Hz BLE テレメトリ更新で顔アニメーション全体が再描画されないようにする
     return Scaffold(
+      backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -61,6 +62,7 @@ class _RobotHomeScreenState() extends State<RobotHomeScreen> {
             onLongPress: _toggleOverlay,
             onTouchPulse: _emitTouchPulse,
           ),
+          const _OledAmbientVignette(),
           _AmbientAuraLayer(touchPulse: _touchPulse),
           const _OledSleepDimmer(),
           const _CompanionThoughtLayer(),
@@ -340,6 +342,31 @@ class _RobotFaceLayerState() extends ConsumerState<_RobotFaceLayer> {
           ),
         ),
       },
+    );
+  }
+}
+
+class const _OledAmbientVignette() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    // 明るいパステル背景の OLED 画素電力・発熱を抑えつつ、中央の表情はくっきり残す
+    return const Positioned.fill(
+      child: IgnorePointer(
+        child: DecoratedBox(
+          key: Key('oled_ambient_vignette'),
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              radius: 0.92,
+              colors: [
+                Color(0x260A0812),
+                Color(0x660A0812),
+                Color(0xB805040A),
+              ],
+              stops: [0.22, 0.62, 1.0],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
