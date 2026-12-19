@@ -42,5 +42,10 @@ import UIKit
     ) {
       WakeWordPlugin.register(with: wakeRegistrar)
     }
+    if let calendarRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "CalendarPlugin"
+    ) {
+      CalendarPlugin.register(with: calendarRegistrar)
+    }
   }
 }

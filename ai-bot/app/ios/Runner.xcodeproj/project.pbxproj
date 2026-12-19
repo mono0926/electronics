@@ -26,6 +26,7 @@
 		A1B2C3D40000000600000002 /* WakeWordPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000600000001 /* WakeWordPlugin.swift */; };
 		A1B2C3D40000000700000002 /* PluginSharedHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000700000001 /* PluginSharedHelpers.swift */; };
 		A1B2C3D40000000900000002 /* ObjCExceptionCatcher.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000900000001 /* ObjCExceptionCatcher.m */; };
+		A1B2C3D40000000A00000002 /* CalendarPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000A00000001 /* CalendarPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -80,6 +81,7 @@
 		A1B2C3D40000000700000001 /* PluginSharedHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginSharedHelpers.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000800000001 /* ObjCExceptionCatcher.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ObjCExceptionCatcher.h; sourceTree = "<group>"; };
 		A1B2C3D40000000900000001 /* ObjCExceptionCatcher.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ObjCExceptionCatcher.m; sourceTree = "<group>"; };
+		A1B2C3D40000000A00000001 /* CalendarPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarPlugin.swift; sourceTree = "<group>"; };
 		ADABE42D290571CF583539A6 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		ADD7B4A6C945156DEF1822FC /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
 		B2AFA9CFC7BE9A6EAF40CAAD /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
@@ -191,6 +193,7 @@
 				A1B2C3D40000000700000001 /* PluginSharedHelpers.swift */,
 				A1B2C3D40000000800000001 /* ObjCExceptionCatcher.h */,
 				A1B2C3D40000000900000001 /* ObjCExceptionCatcher.m */,
+				A1B2C3D40000000A00000001 /* CalendarPlugin.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -424,6 +427,7 @@
 				A1B2C3D40000000600000002 /* WakeWordPlugin.swift in Sources */,
 				A1B2C3D40000000700000002 /* PluginSharedHelpers.swift in Sources */,
 				A1B2C3D40000000900000002 /* ObjCExceptionCatcher.m in Sources */,
+				A1B2C3D40000000A00000002 /* CalendarPlugin.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

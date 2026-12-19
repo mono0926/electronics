@@ -1218,6 +1218,29 @@ extension RobotControllerLive on RobotController {
           'time_of_day': timeOfDay,
           'time_zone': now.timeZoneName,
         };
+      case 'get_calendar_events':
+        final now = DateTime.now();
+        final todayStart = DateTime(now.year, now.month, now.day);
+        final dayOffset = (_asNum(call.args['day_offset'])?.round() ?? 0).clamp(
+          -7,
+          30,
+        );
+        final days = (_asNum(call.args['days'])?.round() ?? 2).clamp(1, 14);
+        final start = todayStart.add(Duration(days: dayOffset));
+        final end = start.add(Duration(days: days));
+        final calRes = await _calendar.getEvents(start: start, end: end);
+        result = {
+          'authorized': calRes.authorized,
+          if (calRes.status != null) 'status': calRes.status,
+          'range_start':
+              '${start.year}-${start.month.toString().padLeft(2, '0')}-'
+              '${start.day.toString().padLeft(2, '0')}',
+          'range_days': days,
+          'event_count': calRes.events.length,
+          'events': [for (final ev in calRes.events) ev.toToolJson()],
+          if (!calRes.authorized)
+            'message': 'iPhone の「設定」→「プライバシーとセキュリティ」→「カレンダー」で許可してください。',
+        };
       case 'report_capability_gap':
         final title = _asString(call.args['title'])?.trim() ?? '';
         final userReq = _asString(call.args['user_request'])?.trim() ?? '';

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:ai_bot_app/data/ambient_sound_service.dart';
 import 'package:ai_bot_app/data/arkit_spatial_service.dart';
 import 'package:ai_bot_app/data/ble_robot_service.dart';
+import 'package:ai_bot_app/data/calendar_service.dart';
 import 'package:ai_bot_app/data/capability_gap_service.dart';
 import 'package:ai_bot_app/data/device_env_service.dart';
 import 'package:ai_bot_app/data/dual_camera_service.dart';
@@ -68,6 +69,10 @@ final dualCameraServiceProvider = Provider<DualCameraService>(
 
 final hapticsServiceProvider = Provider<HapticsService>(
   (ref) => HapticsService(),
+);
+
+final calendarServiceProvider = Provider<CalendarService>(
+  (ref) => CalendarService(),
 );
 
 final thermalMonitorServiceProvider = Provider<ThermalMonitorService>(
@@ -412,6 +417,7 @@ class RobotController() extends Notifier<RobotUiState> {
   BleRobotService get _ble => ref.read(bleServiceProvider);
   DualCameraService get _camera => ref.read(dualCameraServiceProvider);
   HapticsService get _haptics => ref.read(hapticsServiceProvider);
+  CalendarService get _calendar => ref.read(calendarServiceProvider);
   ThermalMonitorService get _thermal => ref.read(thermalMonitorServiceProvider);
   WakeWordService get _wakeWord => ref.read(wakeWordServiceProvider);
   LiveAudioService get _audio => ref.read(liveAudioServiceProvider);

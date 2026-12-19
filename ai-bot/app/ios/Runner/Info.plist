@@ -14,6 +14,10 @@
 	<string>ESP32 ロボットシャーシと Bluetooth (BLE) で通信するために使用します。</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>ESP32 ロボットシャーシを制御するために Bluetooth を使用します。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>今日や明日の予定を読み上げて会話に活かすためにカレンダー（読み取り専用）を使用します。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>今日や明日の予定を読み上げて会話に活かすためにカレンダー（読み取り専用）を使用します。</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

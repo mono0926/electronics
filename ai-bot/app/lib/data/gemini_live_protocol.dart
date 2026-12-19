@@ -141,6 +141,9 @@ class const GeminiLiveProtocol._() {
             '（個人情報・家族の実名は絶対に含めず一般化して記載すること）。\n'
             '- 「今何時？」「今日は何日？」「何曜日？」など時刻・日付の質問には、'
             '必ず get_current_time ツールを使って正確な端末時刻を答えてください。\n'
+            '- 「今日の予定は？」「明日の予定」「今週のスケジュール」など'
+            'カレンダーの質問には、get_calendar_events ツールを使って読み取り専用で確認し、'
+            '親しみやすく答えてください（予定内容は公開Issue等へ絶対に記載しないこと）。\n'
             '- 天気・ニュース・営業時間・最新情報などリアルタイム情報が必要な質問には、'
             'Google 検索を使って調べて答えてください（地域が不明な天気の質問は場所を軽く確認すること）。\n'
             '- 「〇〇の顔を覚えて」には enroll_family_face、'
@@ -217,6 +220,27 @@ class const GeminiLiveProtocol._() {
                 'parameters': {
                   'type': 'OBJECT',
                   'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'get_calendar_events',
+                'description':
+                    'iPhone カレンダーから指定期間の予定（読み取り専用）を取得します。'
+                    '今日なら day_offset=0, days=1、明日なら day_offset=1, days=1 を指定。'
+                    'プライバシー保護のため予定内容を公開 Issue へ転記してはいけません。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'day_offset': {
+                      'type': 'INTEGER',
+                      'description': '今日を 0 とした開始日のオフセット（既定: 0、明日: 1）。',
+                    },
+                    'days': {
+                      'type': 'INTEGER',
+                      'description': '取得する日数（1〜14、既定: 2）。',
+                    },
+                  },
                 },
               },
               {

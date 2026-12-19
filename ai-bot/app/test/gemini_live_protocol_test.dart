@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:ai_bot_app/data/calendar_service.dart';
 import 'package:ai_bot_app/data/gemini_live_protocol.dart';
 import 'package:ai_bot_app/data/gemini_live_service.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -31,7 +32,7 @@ void main() {
 
     test(
       'builds setup message with memory, compression, googleSearch, '
-      'and 32 tools',
+      'and 33 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
@@ -168,7 +169,7 @@ void main() {
             .cast<Map<String, dynamic>>()
             .firstWhere((t) => t.containsKey('functionDeclarations'));
         final decls = fnTool['functionDeclarations'] as List<dynamic>;
-        expect(decls.length, 32);
+        expect(decls.length, 33);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -204,6 +205,7 @@ void main() {
             'generate_daily_diary',
             'report_capability_gap',
             'get_current_time',
+            'get_calendar_events',
           ]),
         );
       },
@@ -394,6 +396,67 @@ void main() {
         );
       },
     );
+  });
+
+  group('CalendarService channel contract', () {
+    const channel = MethodChannel('ai_bot/calendar');
+
+    setUp(TestWidgetsFlutterBinding.ensureInitialized);
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('parses authorized events and handles denied / missing', () async {
+      final start = DateTime(2026, 12, 19);
+      final end = DateTime(2026, 12, 21);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'getEvents');
+            return {
+              'authorized': true,
+              'events': [
+                {
+                  'title': 'ミーティング',
+                  'startIso': '2026-12-20T01:00:00Z',
+                  'endIso': '2026-12-20T02:00:00Z',
+                  'isAllDay': false,
+                  'calendarTitle': '仕事',
+                  'location': 'オンライン',
+                },
+              ],
+            };
+          });
+
+      final svc = CalendarService();
+      final ok = await svc.getEvents(start: start, end: end);
+      expect(ok.authorized, isTrue);
+      expect(ok.events, hasLength(1));
+      expect(ok.events.first.title, 'ミーティング');
+      expect(ok.events.first.toToolJson()['calendar'], '仕事');
+      expect(ok.events.first.toToolJson()['location'], 'オンライン');
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            channel,
+            (call) async => {
+              'authorized': false,
+              'status': 'denied',
+              'events': <Object>[],
+            },
+          );
+      final denied = await svc.getEvents(start: start, end: end);
+      expect(denied.authorized, isFalse);
+      expect(denied.status, 'denied');
+      expect(denied.events, isEmpty);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      final missing = await svc.getEvents(start: start, end: end);
+      expect(missing.authorized, isFalse);
+      expect(missing.status, 'unavailable');
+    });
   });
 }
 
