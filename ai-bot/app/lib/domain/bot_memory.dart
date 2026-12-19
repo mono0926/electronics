@@ -308,46 +308,65 @@ class const BotMemorySnapshot({
       final rawDiary = decoded['diaryEntries'];
       final rawGaps = decoded['capabilityGaps'];
 
-      final facts = <MemoryFact>[
-        if (rawFacts is List)
-          for (final item in rawFacts)
-            if (item is Map<String, dynamic>) MemoryFact.fromJson(item),
-      ].where((f) => f.content.trim().isNotEmpty).toList();
+      List<T> parseList<T>(
+        Object? rawList,
+        T Function(Map<String, dynamic>) parser,
+      ) {
+        if (rawList is! List) {
+          return <T>[];
+        }
+        final out = <T>[];
+        for (final item in rawList) {
+          if (item is! Map) {
+            continue;
+          }
+          try {
+            out.add(parser(Map<String, dynamic>.from(item)));
+          } on Object catch (_) {
+            // 1件の破損レコードで全記憶を消失させない
+          }
+        }
+        return out;
+      }
 
-      final turns = <ConversationTurn>[
-        if (rawTurns is List)
-          for (final item in rawTurns)
-            if (item is Map<String, dynamic>) ConversationTurn.fromJson(item),
-      ].where((t) => t.text.trim().isNotEmpty).toList();
+      final facts = parseList(
+        rawFacts,
+        MemoryFact.fromJson,
+      ).where((f) => f.content.trim().isNotEmpty).toList();
 
-      final places = <SavedPlace>[
-        if (rawPlaces is List)
-          for (final item in rawPlaces)
-            if (item is Map<String, dynamic>) SavedPlace.fromJson(item),
-      ].where((p) => p.name.trim().isNotEmpty).toList();
+      final turns = parseList(
+        rawTurns,
+        ConversationTurn.fromJson,
+      ).where((t) => t.text.trim().isNotEmpty).toList();
 
-      final bond = rawBond is Map<String, dynamic>
-          ? CompanionBondProfile.fromJson(rawBond)
-          : const CompanionBondProfile();
+      final places = parseList(
+        rawPlaces,
+        SavedPlace.fromJson,
+      ).where((p) => p.name.trim().isNotEmpty).toList();
 
-      final skills = <LearnedSkill>[
-        if (rawSkills is List)
-          for (final item in rawSkills)
-            if (item is Map<String, dynamic>) LearnedSkill.fromJson(item),
-      ].where((s) => s.name.trim().isNotEmpty).toList();
+      CompanionBondProfile bond;
+      try {
+        bond = rawBond is Map
+            ? CompanionBondProfile.fromJson(Map<String, dynamic>.from(rawBond))
+            : const CompanionBondProfile();
+      } on Object catch (_) {
+        bond = const CompanionBondProfile();
+      }
 
-      final diary = <DiaryEntry>[
-        if (rawDiary is List)
-          for (final item in rawDiary)
-            if (item is Map<String, dynamic>) DiaryEntry.fromJson(item),
-      ].where((d) => d.summary.trim().isNotEmpty).toList();
+      final skills = parseList(
+        rawSkills,
+        LearnedSkill.fromJson,
+      ).where((s) => s.name.trim().isNotEmpty).toList();
 
-      final gaps = <CapabilityGapRecord>[
-        if (rawGaps is List)
-          for (final item in rawGaps)
-            if (item is Map<String, dynamic>)
-              CapabilityGapRecord.fromJson(item),
-      ].where((g) => g.title.trim().isNotEmpty).toList();
+      final diary = parseList(
+        rawDiary,
+        DiaryEntry.fromJson,
+      ).where((d) => d.summary.trim().isNotEmpty).toList();
+
+      final gaps = parseList(
+        rawGaps,
+        CapabilityGapRecord.fromJson,
+      ).where((g) => g.title.trim().isNotEmpty).toList();
 
       return BotMemorySnapshot(
         facts: List.unmodifiable(
@@ -394,6 +413,24 @@ class const BotMemorySnapshot({
   static const maxSkills = 20;
   static const maxDiaryEntries = 14;
   static const maxCapabilityGaps = 30;
+  static const maxPromptBlockChars = 3600;
+  static int _idCounter = 0;
+
+  static String _nextId(String prefix, DateTime ts) {
+    _idCounter++;
+    return '${prefix}_${ts.microsecondsSinceEpoch}_$_idCounter';
+  }
+
+  static String _cleanField(String raw, int maxChars) {
+    final normalized = raw
+        .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
+        .trim();
+    if (normalized.length <= maxChars) {
+      return normalized;
+    }
+    return normalized.substring(0, maxChars);
+  }
 
   BotMemorySnapshot _with({
     List<MemoryFact>? facts,
@@ -430,13 +467,13 @@ class const BotMemorySnapshot({
     required String content,
     DateTime? now,
   }) {
-    final trimmed = content.trim();
+    final trimmed = _cleanField(content, 200);
     if (trimmed.isEmpty) {
       return this;
     }
-    final normalizedCategory = category.trim().isEmpty
+    final normalizedCategory = _cleanField(category, 24).isEmpty
         ? 'episode'
-        : category.trim();
+        : _cleanField(category, 24);
     final ts = now ?? DateTime.now();
     final lowerTarget = trimmed.toLowerCase();
 
@@ -460,7 +497,7 @@ class const BotMemorySnapshot({
     if (!replaced) {
       updated.add(
         MemoryFact(
-          id: 'mem_${ts.microsecondsSinceEpoch}',
+          id: _nextId('mem', ts),
           category: normalizedCategory,
           content: trimmed,
           createdAt: ts,
@@ -516,10 +553,11 @@ class const BotMemorySnapshot({
     String note = '',
     DateTime? now,
   }) {
-    final trimmed = name.trim();
+    final trimmed = _cleanField(name, 48);
     if (trimmed.isEmpty) {
       return this;
     }
+    final safeNote = _cleanField(note, 120);
     final ts = now ?? DateTime.now();
     final lowerTarget = trimmed.toLowerCase();
     final updated = <SavedPlace>[];
@@ -532,7 +570,7 @@ class const BotMemorySnapshot({
             name: trimmed,
             x: x,
             z: z,
-            note: note.trim(),
+            note: safeNote,
             savedAt: ts,
           ),
         );
@@ -544,11 +582,11 @@ class const BotMemorySnapshot({
     if (!replaced) {
       updated.add(
         SavedPlace(
-          id: 'place_${ts.microsecondsSinceEpoch}',
+          id: _nextId('place', ts),
           name: trimmed,
           x: x,
           z: z,
-          note: note.trim(),
+          note: safeNote,
           savedAt: ts,
         ),
       );
@@ -619,9 +657,9 @@ class const BotMemorySnapshot({
     if (!replaced) {
       updated.add(
         LearnedSkill(
-          id: 'skill_${ts.microsecondsSinceEpoch}',
+          id: _nextId('skill', ts),
           name: trimmed,
-          description: plan.description,
+          description: _cleanField(plan.description, 160),
           plan: plan,
           learnedAt: ts,
         ),
@@ -705,11 +743,11 @@ class const BotMemorySnapshot({
     final next = [
       ...capabilityGaps,
       CapabilityGapRecord(
-        id: 'gap_${ts.microsecondsSinceEpoch}',
-        title: trimmedTitle,
-        userRequest: userRequest.trim(),
-        improvisedAction: improvisedAction.trim(),
-        proposedImplementation: proposedImplementation.trim(),
+        id: _nextId('gap', ts),
+        title: _cleanField(trimmedTitle, 100),
+        userRequest: _cleanField(userRequest, 240),
+        improvisedAction: _cleanField(improvisedAction, 240),
+        proposedImplementation: _cleanField(proposedImplementation, 240),
         createdAt: ts,
         issueUrl: issueUrl,
         issueNumber: issueNumber,
@@ -768,7 +806,7 @@ class const BotMemorySnapshot({
     required String text,
     DateTime? now,
   }) {
-    final trimmed = text.trim();
+    final trimmed = _cleanField(text, 300);
     if (trimmed.isEmpty) {
       return this;
     }
@@ -782,6 +820,10 @@ class const BotMemorySnapshot({
         : next;
     return _with(recentTurns: List.unmodifiable(capped));
   }
+
+  /// 長期記憶（facts）と直近会話のみを消去し、特技・日記・スポット・絆・進化メモは保持する。
+  BotMemorySnapshot clearFactsAndTurns() =>
+      _with(facts: const [], recentTurns: const []);
 
   String buildPromptMemoryBlock({String assistantName = 'AI Bot'}) {
     final hasAny =
@@ -852,6 +894,10 @@ class const BotMemorySnapshot({
         buf.writeln('- $speaker: ${turn.text}');
       }
     }
-    return buf.toString().trimRight();
+    final result = buf.toString().trimRight();
+    if (result.length <= maxPromptBlockChars) {
+      return result;
+    }
+    return '${result.substring(0, maxPromptBlockChars)}…';
   }
 }

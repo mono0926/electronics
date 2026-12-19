@@ -116,6 +116,10 @@ void main() {
           geminiLiveServiceProvider.overrideWithValue(fakeLive),
           memoryRepositoryProvider.overrideWithValue(memRepo),
           accelerometerStreamProvider.overrideWithValue(accelCtrl.stream),
+          bodySenseConfirmDurationProvider.overrideWithValue(Duration.zero),
+          rpsCooldownDurationProvider.overrideWithValue(
+            const Duration(milliseconds: 60),
+          ),
           hideAndSeekTickDurationProvider.overrideWithValue(
             const Duration(milliseconds: 20),
           ),
@@ -127,6 +131,16 @@ void main() {
     });
 
     tearDown(() async {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      binding.defaultBinaryMessenger
+        ..setMockMethodCallHandler(
+          const MethodChannel('dev.fluttercommunity.plus/sensors/method'),
+          null,
+        )
+        ..setMockMethodCallHandler(
+          const MethodChannel('flutter.baseflow.com/permissions/methods'),
+          null,
+        );
       await accelCtrl.close();
       await fakeCamera.dispose();
       await fakeSpatial.dispose();
@@ -148,6 +162,14 @@ void main() {
         contains('うんうん'),
       );
 
+      // かくれんぼカウントダウン（ズル防止中）に持ち上げても安全にモード解除＆非常停止する
+      expect(await ctrl.startHideAndSeek(countdownSec: 8), isTrue);
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.isAntiCheatBlind,
+        isTrue,
+      );
+      fakeBle.motorLog.clear();
+
       // 加速度で 3 回傾きを流すと持ち上げ検知してタイヤ緊急停止＋isPickedUp == true
       for (var i = 0; i < 3; i++) {
         accelCtrl.add(AccelerometerEvent(7, 7, 0, DateTime.now()));
@@ -155,6 +177,18 @@ void main() {
       }
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(container.read(robotControllerProvider).isPickedUp, isTrue);
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.isActive,
+        isFalse,
+      );
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.isAntiCheatBlind,
+        isFalse,
+      );
+      expect(fakeBle.motorLog, isNotEmpty);
+      expect(fakeBle.motorLog.last.estop, isTrue);
+      expect(fakeBle.motorLog.last.left, 0);
+      expect(fakeBle.motorLog.last.right, 0);
       expect(container.read(robotControllerProvider).mood, RobotMood.surprised);
       expect(fakeAudio.playedEffects, contains('surprised'));
 
@@ -172,12 +206,31 @@ void main() {
       container.read(robotControllerProvider);
       await Future<void>.delayed(const Duration(milliseconds: 40));
       final ctrl = container.read(robotControllerProvider.notifier);
+      await ctrl.updateSettings(
+        container.read(robotControllerProvider).settings.copyWith(
+          apiKey: 'dummy-api-key',
+        ),
+      );
+
+      expect(await ctrl.startLiveSession(), isTrue);
+      expect(fakeLive.isConnected, isTrue);
 
       await ctrl.onPettedAt(normalizedX: 0.2);
       expect(fakeAudio.playedEffects, contains('tickle'));
       expect(container.read(robotControllerProvider).bond.xp, greaterThan(0));
 
-      await ctrl.startLiveSession();
+      // 空間マップ未稼働時は (0, 0) 上書きを避け remember_place が false を返す
+      fakeLive.emitToolCall(
+        id: 'p0',
+        name: 'remember_place',
+        args: {'name': '未稼働スポット'},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(container.read(robotControllerProvider).savedPlaces, isEmpty);
+      expect(fakeLive.toolResponses.last.result['saved'], isFalse);
+
+      // デモ空間探索を開始してから remember_place → 正常保存される
+      expect(await ctrl.startSpatialExploration(), isTrue);
       fakeLive
         ..emitToolCall(
           id: 'p1',
@@ -199,16 +252,54 @@ void main() {
           name: 'start_play_activity',
           args: {'activity': 'rock_paper_scissors'},
         );
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
 
       expect(container.read(robotControllerProvider).savedPlaces.length, 1);
       expect(
         container.read(robotControllerProvider).playActivity.type,
         PlayActivityType.rockPaperScissors,
       );
+      expect(container.read(robotControllerProvider).spatial.isActive, isFalse);
       expect(fakeAudio.playedEffects, contains('victory'));
 
-      // カメラがピースサインを出したらじゃんけんの手として決着する
+      // 5Hz 連続ピースフレームでもリアクション＆クールダウン中は二重発火せず 1 ラウンドのみ進む
+      const peaceFrame = FaceDetectionResult(
+        detected: true,
+        centerX: 0.5,
+        centerY: 0.5,
+        width: 0.2,
+        height: 0.2,
+        dualCameraActive: true,
+        activeCamera: 'front',
+        handGesture: HandGesture.peace,
+      );
+      fakeCamera
+        ..emitFace(peaceFrame)
+        ..emitFace(peaceFrame)
+        ..emitFace(peaceFrame);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(
+        container.read(robotControllerProvider).playActivity.lastPlayerHand,
+        RpsHand.scissors,
+      );
+      expect(container.read(robotControllerProvider).playActivity.round, 2);
+      expect(
+        container
+            .read(robotControllerProvider)
+            .playActivity
+            .waitingForPlayerHand,
+        isFalse,
+      );
+
+      // クールダウン後に再入力可能になり、次の手（グー）で round=3 へ進む
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(
+        container
+            .read(robotControllerProvider)
+            .playActivity
+            .waitingForPlayerHand,
+        isTrue,
+      );
       fakeCamera.emitFace(
         const FaceDetectionResult(
           detected: true,
@@ -218,18 +309,15 @@ void main() {
           height: 0.2,
           dualCameraActive: true,
           activeCamera: 'front',
-          handGesture: HandGesture.peace,
+          handGesture: HandGesture.fist,
         ),
       );
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(
         container.read(robotControllerProvider).playActivity.lastPlayerHand,
-        RpsHand.scissors,
+        RpsHand.rock,
       );
-      expect(
-        container.read(robotControllerProvider).playActivity.round,
-        greaterThanOrEqualTo(2),
-      );
+      expect(container.read(robotControllerProvider).playActivity.round, 3);
 
       await ctrl.stopPlayActivity();
       expect(
@@ -243,7 +331,13 @@ void main() {
       container.read(robotControllerProvider);
       await Future<void>.delayed(const Duration(milliseconds: 40));
       final ctrl = container.read(robotControllerProvider.notifier);
-      await ctrl.startLiveSession();
+      await ctrl.updateSettings(
+        container.read(robotControllerProvider).settings.copyWith(
+          apiKey: 'dummy-api-key',
+        ),
+      );
+      expect(await ctrl.startLiveSession(), isTrue);
+      expect(fakeLive.isConnected, isTrue);
 
       final started = await ctrl.startHideAndSeek(
         countdownSec: 5,
@@ -254,7 +348,7 @@ void main() {
       await ctrl.startHideAndSeekSearchNow();
       await Future<void>.delayed(const Duration(milliseconds: 60));
 
-      // 人物検出（2フレーム）→ verifyingTarget で停止し Gemini へ確認依頼
+      // 人物検出（2フレーム）→ verifyingTarget で停止し Gemini へ確認依頼（foundCount は増えない）
       const personFrame = FaceDetectionResult(
         detected: true,
         centerX: 0.5,
@@ -273,6 +367,16 @@ void main() {
         container.read(robotControllerProvider).hideAndSeek.phase,
         HideAndSeekPhase.verifyingTarget,
       );
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.foundCount,
+        0,
+      );
+      expect(
+        fakeLive.sentTexts.any(
+          (t) => t.contains('verify_hide_and_seek_target'),
+        ),
+        isTrue,
+      );
 
       // 別人（パパ）だった場合は探索継続へ戻る
       fakeLive.emitToolCall(
@@ -285,20 +389,74 @@ void main() {
         container.read(robotControllerProvider).hideAndSeek.phase,
         HideAndSeekPhase.searching,
       );
-
-      // 直接ターゲット発見解決（1人目 → foundCount=1, targetCount=2 なので継続）
-      fakeCamera.emitFace(personFrame);
-      await ctrl.resolveHideAndSeekTargetVerification(
-        isTarget: true,
-        locationNote: 'カーテンの後ろ',
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.foundCount,
+        0,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      // 1人目発見時は foundCount=1 で完了にせず次を探す準備フェーズになる
+
+      // 1人目発見 → celebratingNext（verifyingTarget を誤再利用しない & 二重カウント不可）
+      fakeLive.emitToolCall(
+        id: 'f1',
+        name: 'report_hide_and_seek_found',
+        args: {'location_note': 'カーテンの後ろ'},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(
         container.read(robotControllerProvider).hideAndSeek.foundCount,
         1,
       );
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.phase,
+        HideAndSeekPhase.celebratingNext,
+      );
 
+      // celebratingNext 中の重複発見報告は拒否される
+      fakeLive.emitToolCall(
+        id: 'f_dup',
+        name: 'report_hide_and_seek_found',
+        args: {'location_note': '重複報告'},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.foundCount,
+        1,
+      );
+      expect(fakeLive.toolResponses.last.result['found_confirmed'], isFalse);
+
+      await ctrl.stopHideAndSeek();
+
+      // 1人ターゲットの本人確認 is_target: true → found 確定
+      expect(
+        await ctrl.startHideAndSeek(
+          countdownSec: 5,
+          targetDescription: '青い帽子の子',
+        ),
+        isTrue,
+      );
+      await ctrl.startHideAndSeekSearchNow();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      fakeCamera.emitFace(personFrame);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      fakeCamera.emitFace(personFrame);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.phase,
+        HideAndSeekPhase.verifyingTarget,
+      );
+      fakeLive.emitToolCall(
+        id: 'v2',
+        name: 'verify_hide_and_seek_target',
+        args: {'is_target': true, 'location_note': 'ソファのうしろ'},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.phase,
+        HideAndSeekPhase.found,
+      );
+      expect(
+        container.read(robotControllerProvider).hideAndSeek.foundCount,
+        1,
+      );
       await ctrl.stopHideAndSeek();
     });
   });
@@ -339,6 +497,7 @@ void main() {
         // じゃんけんの手ボタンで 1 ラウンド遊べる
         await tester.tap(find.byKey(const Key('rps_btn_rock')));
         await tester.pump(const Duration(seconds: 2));
+        expect(find.textContaining('vs ロボ:'), findsWidgets);
         expect(tester.takeException(), isNull);
       },
     );
@@ -387,6 +546,7 @@ void main() {
 class _FakePlayBleService() extends BleRobotService {
   final _statusCtrl = StreamController<BleConnectionStatus>.broadcast();
   final _telemCtrl = StreamController<BotTelemetry>.broadcast();
+  final List<({int left, int right, bool estop})> motorLog = [];
 
   @override
   Stream<BleConnectionStatus> get statusStream => _statusCtrl.stream;
@@ -400,7 +560,9 @@ class _FakePlayBleService() extends BleRobotService {
     required int rightPct,
     bool emergencyStop = false,
     bool bypassTofGuard = false,
-  }) async {}
+  }) async {
+    motorLog.add((left: leftPct, right: rightPct, estop: emergencyStop));
+  }
 
   @override
   Future<void> dispose() async {
@@ -487,6 +649,8 @@ class _FakePlayLiveService() extends GeminiLiveService {
   final _eventsCtrl = StreamController<GeminiLiveServerEvent>.broadcast();
   final _errCtrl = StreamController<String>.broadcast();
   final List<String> sentTexts = [];
+  final List<({String id, String name, Map<String, dynamic> result})>
+  toolResponses = [];
   bool _connected = false;
 
   @override
@@ -521,7 +685,9 @@ class _FakePlayLiveService() extends GeminiLiveService {
     required String id,
     required String name,
     required Map<String, dynamic> result,
-  }) {}
+  }) {
+    toolResponses.add((id: id, name: name, result: result));
+  }
 
   @override
   Future<bool> connect({

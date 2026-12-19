@@ -11,6 +11,7 @@ enum HideAndSeekPhase() {
   counting,
   searching,
   verifyingTarget,
+  celebratingNext,
   found,
   returningHome,
 }

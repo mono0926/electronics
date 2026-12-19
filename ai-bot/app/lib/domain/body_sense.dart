@@ -67,11 +67,12 @@ enum BodyPostureEvent() {
   shaken,
 }
 
-/// 持ち上げ（ロール/ピッチ角）と揺らし（加速度ピーク）をデバウンス判定する。
+/// 持ち上げ（基準重力ベクトルからの符号付き傾き角 0..180°）と揺らし（加速度ピーク）をデバウンス判定する。
 class BodySenseDetector({
   final double pickupTiltDeg = 32.0,
   final double settleTiltDeg = 20.0,
   final int requiredConfirmSamples = 3,
+  final Duration minConfirmDuration = Duration.zero,
   final double shakeDeltaThresholdMs2 = 6.5,
   final Duration shakeWindow = const Duration(milliseconds: 900),
   final Duration shakeCooldown = const Duration(seconds: 4),
@@ -79,6 +80,12 @@ class BodySenseDetector({
   bool _isPickedUp = false;
   int _tiltUpStreak = 0;
   int _tiltDownStreak = 0;
+  DateTime? _tiltUpSince;
+  DateTime? _tiltDownSince;
+  bool _baseCalibrated = false;
+  double _baseX = 0;
+  double _baseY = 1;
+  double _baseZ = 0;
   final ListQueue<DateTime> _shakePeaks = ListQueue<DateTime>();
   DateTime? _lastShakeEventAt;
 
@@ -88,6 +95,12 @@ class BodySenseDetector({
     _isPickedUp = false;
     _tiltUpStreak = 0;
     _tiltDownStreak = 0;
+    _tiltUpSince = null;
+    _tiltDownSince = null;
+    _baseCalibrated = false;
+    _baseX = 0;
+    _baseY = 1;
+    _baseZ = 0;
     _shakePeaks.clear();
     _lastShakeEventAt = null;
   }
@@ -122,37 +135,61 @@ class BodySenseDetector({
       }
     }
 
-    // 重力方向からの傾き角推定（直立接地からのロール/ピッチ傾斜）
-    // 縦横の設置姿勢に依存しないよう最大軸成分の余弦で角度を求める
-    final maxAxis = math.max(x.abs(), math.max(y.abs(), z.abs()));
-    final cosTilt = (maxAxis / mag).clamp(0.0, 1.0);
-    final tiltDeg = math.acos(cosTilt) * 180.0 / math.pi;
+    final gx = x / mag;
+    final gy = y / mag;
+    final gz = z / mag;
+
+    // 起動直後の静止状態（≈1g かつ 25°以内の安定姿勢）から設置基準の単位重力ベクトルを自動キャリブレーション
+    // 18°傾斜クレードルでも 0° 基準となり、逆に 45° 傾斜で開始した場合は既定 (0,1,0) のまま持ち上げ検知する
+    if (!_baseCalibrated && (mag - 9.80665).abs() <= 1.8) {
+      final maxAxisRatio = math.max(gx.abs(), math.max(gy.abs(), gz.abs()));
+      if (maxAxisRatio >= 0.90) {
+        _baseX = gx;
+        _baseY = gy;
+        _baseZ = gz;
+        _baseCalibrated = true;
+      }
+    }
+
+    // 符号付き内積で真の傾き角 [0°..180°] を算出（逆さま 180°・横持ち 90° で 0° 誤復帰しない）
+    final dot = (gx * _baseX + gy * _baseY + gz * _baseZ).clamp(-1.0, 1.0);
+    final tiltDeg = math.acos(dot) * 180.0 / math.pi;
 
     if (!_isPickedUp) {
       if (tiltDeg >= pickupTiltDeg) {
         _tiltUpStreak++;
-        if (_tiltUpStreak >= requiredConfirmSamples) {
+        _tiltUpSince ??= ts;
+        final durOk = ts.difference(_tiltUpSince!) >= minConfirmDuration;
+        if (_tiltUpStreak >= requiredConfirmSamples && durOk) {
           _isPickedUp = true;
           _tiltUpStreak = 0;
           _tiltDownStreak = 0;
+          _tiltUpSince = null;
+          _tiltDownSince = null;
           return BodyPostureEvent.pickedUp;
         }
       } else {
         _tiltUpStreak = 0;
+        _tiltUpSince = null;
       }
       return BodyPostureEvent.none;
     }
 
     if (tiltDeg <= settleTiltDeg) {
       _tiltDownStreak++;
-      if (_tiltDownStreak >= requiredConfirmSamples) {
+      _tiltDownSince ??= ts;
+      final durOk = ts.difference(_tiltDownSince!) >= minConfirmDuration;
+      if (_tiltDownStreak >= requiredConfirmSamples && durOk) {
         _isPickedUp = false;
         _tiltDownStreak = 0;
         _tiltUpStreak = 0;
+        _tiltDownSince = null;
+        _tiltUpSince = null;
         return BodyPostureEvent.putDown;
       }
     } else {
       _tiltDownStreak = 0;
+      _tiltDownSince = null;
     }
     return BodyPostureEvent.none;
   }

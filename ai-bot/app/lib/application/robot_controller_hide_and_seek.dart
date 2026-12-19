@@ -39,6 +39,9 @@ extension RobotControllerHideAndSeek on RobotController {
       return false;
     }
 
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
     final clampedSec = countdownSec.clamp(5, 20);
     final clampedCount = targetCount.clamp(1, 3);
     final trimmedTarget = targetDescription?.trim();
@@ -205,15 +208,18 @@ extension RobotControllerHideAndSeek on RobotController {
   }
 
   /// ラウンド終了後にスタート地点へ A* 自動帰還し、前向きに戻って待機へ遷移する。
-  Future<bool> returnHomeFromHideAndSeek() async {
+  Future<bool> returnHomeFromHideAndSeek({bool awaitNavigation = true}) async {
     if (!_ref.mounted || !_ui.hideAndSeek.isActive) {
       return false;
     }
     final copy = _ui.settings.faceStyle.profile.hideAndSeek;
     _hideAndSeekEpoch++;
+    _hidePatrolEpoch++;
     final myEpoch = _hideAndSeekEpoch;
     _hideAndSeekTimer?.cancel();
     _hideAndSeekTimer = null;
+    _hideNextSearchTimer?.cancel();
+    _hideNextSearchTimer = null;
     _cancelQueuedActions();
     _cancelSpatialNavigation();
 
@@ -235,38 +241,70 @@ extension RobotControllerHideAndSeek on RobotController {
       statusBanner: copy.returnHomeBanner,
     );
 
-    final arrived = await _navigateToWorldPointAndAwait(
+    final completer = Completer<bool>();
+    final started = await navigateToWorldPoint(
       0,
       0,
       label: 'ホーム原点 (0, 0)',
+      manageUiFeedback: false,
+      completion: completer,
     );
-    if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
+    if (!started) {
+      if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
+        return false;
+      }
+      if (!kIsWeb && !_ui.spatial.isDemoSimulated) {
+        unawaited(_spatial.setPersonDetectionEnabled(enabled: false));
+      }
+      await stopSpatialExploration(updateStatusBanner: false);
+      if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
+        return false;
+      }
+      _ui = _ui.copyWith(
+        mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
+        hideAndSeek: const HideAndSeekState(),
+        statusBanner: 'ホームへの帰還を中断しました',
+      );
       return false;
     }
-    if (!kIsWeb && !_ui.spatial.isDemoSimulated) {
-      unawaited(_spatial.setPersonDetectionEnabled(enabled: false));
+
+    Future<bool> finishReturnHome() async {
+      final arrived = await completer.future;
+      if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
+        return false;
+      }
+      if (!kIsWeb && !_ui.spatial.isDemoSimulated) {
+        unawaited(_spatial.setPersonDetectionEnabled(enabled: false));
+      }
+      await stopSpatialExploration(updateStatusBanner: false);
+      if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
+        return false;
+      }
+      _ui = _ui.copyWith(
+        mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
+        hideAndSeek: const HideAndSeekState(),
+        statusBanner: arrived ? copy.returnHomeDoneBanner : 'ホームへの帰還を中断しました',
+      );
+      if (arrived && _ref.mounted) {
+        unawaited(_performGyroTurn(_sequenceEpoch, 180, updateBanner: false));
+      }
+      return arrived;
     }
-    await stopSpatialExploration(
-      updateStatusBanner: false,
-    );
-    if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
-      return false;
+
+    if (!awaitNavigation) {
+      unawaited(finishReturnHome());
+      return true;
     }
-    _ui = _ui.copyWith(
-      mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
-      hideAndSeek: const HideAndSeekState(),
-      statusBanner: arrived ? copy.returnHomeDoneBanner : 'ホームへの帰還を中断しました',
-    );
-    if (arrived && _ref.mounted) {
-      unawaited(_performGyroTurn(_sequenceEpoch, 180, updateBanner: false));
-    }
-    return arrived;
+    return await finishReturnHome();
   }
 
   /// かくれんぼモードを終了し、必要であればホーム原点へ帰還する。
-  Future<void> stopHideAndSeek({bool returnHomeFirst = false}) async {
+  Future<void> stopHideAndSeek({
+    bool returnHomeFirst = false,
+    bool awaitReturnHome = true,
+  }) async {
     if (returnHomeFirst && _ui.spatial.isActive) {
-      await returnHomeFromHideAndSeek();
+      await returnHomeFromHideAndSeek(awaitNavigation: awaitReturnHome);
       return;
     }
     _cancelHideAndSeekSync(stopSpatial: false);
@@ -290,10 +328,13 @@ extension RobotControllerHideAndSeek on RobotController {
 
   void _cancelHideAndSeekSync({required bool stopSpatial}) {
     _hideAndSeekEpoch++;
+    _hidePatrolEpoch++;
     _hideAndSeekTimer?.cancel();
     _hideAndSeekTimer = null;
     _hideVerifyTimeoutTimer?.cancel();
     _hideVerifyTimeoutTimer = null;
+    _hideNextSearchTimer?.cancel();
+    _hideNextSearchTimer = null;
     _hideAndSeekVerifyIgnoreUntil = null;
     _hideAndSeekDetectionFilter.reset();
     _hideAndSeekVoiceBuffer.clear();
@@ -421,6 +462,7 @@ extension RobotControllerHideAndSeek on RobotController {
         _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
       return;
     }
+    final patrolEpoch = ++_hidePatrolEpoch;
 
     final spatialOk = await startSpatialExploration(
       autoTurn180: false,
@@ -428,6 +470,7 @@ extension RobotControllerHideAndSeek on RobotController {
     );
     if (!_ref.mounted ||
         epoch != _hideAndSeekEpoch ||
+        patrolEpoch != _hidePatrolEpoch ||
         _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
       return;
     }
@@ -441,6 +484,7 @@ extension RobotControllerHideAndSeek on RobotController {
       await _performGyroTurn(_sequenceEpoch, 180, updateBanner: false);
       if (!_ref.mounted ||
           epoch != _hideAndSeekEpoch ||
+          patrolEpoch != _hidePatrolEpoch ||
           _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
         return;
       }
@@ -448,6 +492,7 @@ extension RobotControllerHideAndSeek on RobotController {
 
     while (_ref.mounted &&
         epoch == _hideAndSeekEpoch &&
+        patrolEpoch == _hidePatrolEpoch &&
         _ui.hideAndSeek.phase == HideAndSeekPhase.searching) {
       if (_hideAndSeekUsesSpatial && _ui.spatial.isActive) {
         final grid = _ui.spatial.grid ?? OccupancyGrid.empty();
@@ -479,6 +524,7 @@ extension RobotControllerHideAndSeek on RobotController {
         );
         if (!_ref.mounted ||
             epoch != _hideAndSeekEpoch ||
+            patrolEpoch != _hidePatrolEpoch ||
             _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
           break;
         }
@@ -490,7 +536,7 @@ extension RobotControllerHideAndSeek on RobotController {
               clearActiveFrontier: true,
             ),
           );
-          await _peekAroundHideAndSeekCorner(epoch);
+          await _peekAroundHideAndSeekCorner(epoch, patrolEpoch);
         } else {
           _hideAndSeekFailed.add(target);
           _ui = _ui.copyWith(
@@ -500,9 +546,10 @@ extension RobotControllerHideAndSeek on RobotController {
         }
       } else {
         // ARKit 非対応環境向けフォールバック：ToF 保護付きの見回し探索
-        await _peekAroundHideAndSeekCorner(epoch);
+        await _peekAroundHideAndSeekCorner(epoch, patrolEpoch);
         if (!_ref.mounted ||
             epoch != _hideAndSeekEpoch ||
+            patrolEpoch != _hidePatrolEpoch ||
             _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
           break;
         }
@@ -521,16 +568,18 @@ extension RobotControllerHideAndSeek on RobotController {
     }
   }
 
-  Future<void> _peekAroundHideAndSeekCorner(int epoch) async {
+  Future<void> _peekAroundHideAndSeekCorner(int epoch, int patrolEpoch) async {
     for (final deg in <double>[55, -110, 55]) {
       if (!_ref.mounted ||
           epoch != _hideAndSeekEpoch ||
+          patrolEpoch != _hidePatrolEpoch ||
           _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
         return;
       }
       await _performGyroTurn(_sequenceEpoch, deg, updateBanner: false);
       if (!_ref.mounted ||
           epoch != _hideAndSeekEpoch ||
+          patrolEpoch != _hidePatrolEpoch ||
           _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
         return;
       }
@@ -544,6 +593,7 @@ extension RobotControllerHideAndSeek on RobotController {
     required double faceWidth,
     required double personHeight,
     required bool seenFromRear,
+    String? recognizedPersonName,
   }) {
     if (!_ref.mounted ||
         _ui.hideAndSeek.phase != HideAndSeekPhase.searching) {
@@ -564,7 +614,8 @@ extension RobotControllerHideAndSeek on RobotController {
       return;
     }
     if (_ui.hideAndSeek.requiresTargetVerification) {
-      final recognized = _ui.face.recognizedPersonName?.trim() ?? '';
+      final recognized =
+          (recognizedPersonName ?? _ui.face.recognizedPersonName)?.trim() ?? '';
       final targetDesc = _ui.hideAndSeek.targetDescription?.trim() ?? '';
       if (recognized.isNotEmpty && targetDesc.isNotEmpty) {
         final recLower = recognized.toLowerCase();
@@ -577,6 +628,21 @@ extension RobotControllerHideAndSeek on RobotController {
               locationNote: '$recognized（オンデバイス顔認識）',
             ),
           );
+          return;
+        }
+        // 指定ターゲットが別の登録済み家族名である場合、オフラインでも誤確定せず探索を継続する
+        final targetIsAnotherEnrolledMember = _ui.enrolledFaceNames.any((n) {
+          final nl = n.trim().toLowerCase();
+          return nl.isNotEmpty &&
+              nl != recLower &&
+              (tgtLower.contains(nl) || nl.contains(tgtLower));
+        });
+        if (targetIsAnotherEnrolledMember) {
+          _hideAndSeekVerifyIgnoreUntil = DateTime.now().add(
+            const Duration(seconds: 5),
+          );
+          _hideAndSeekDetectionFilter.reset();
+          _showThought('🙈', '$recognizedだった！$targetDescを探そう');
           return;
         }
       }
@@ -601,12 +667,8 @@ extension RobotControllerHideAndSeek on RobotController {
     }
     final epoch = _hideAndSeekEpoch;
     final targetDesc = _ui.hideAndSeek.targetDescription ?? '';
-    _cancelQueuedActions();
-    _cancelSpatialNavigation();
-    await sendMotor(0, 0);
-    if (!_ref.mounted || epoch != _hideAndSeekEpoch) {
-      return;
-    }
+    // await 前にフェーズを同期遷移させて 15Hz フレームからの再入を防止する
+    _hidePatrolEpoch++;
     _ui = _ui.copyWith(
       mood: RobotMood.curious,
       hideAndSeek: _ui.hideAndSeek.copyWith(
@@ -614,10 +676,23 @@ extension RobotControllerHideAndSeek on RobotController {
       ),
       statusBanner: '人物を確認中…（ターゲット: $targetDesc）',
     );
+    _cancelQueuedActions();
+    _cancelSpatialNavigation();
+    await sendMotor(0, 0);
+    if (!_ref.mounted ||
+        epoch != _hideAndSeekEpoch ||
+        _ui.hideAndSeek.phase != HideAndSeekPhase.verifyingTarget) {
+      return;
+    }
     unawaited(_playEffect(RobotSoundEffect.curious));
     _showThought('🔎', '「$targetDesc」かな…確認中');
 
     await _sendVisualFrameNow(forceImmediate: true);
+    if (!_ref.mounted ||
+        epoch != _hideAndSeekEpoch ||
+        _ui.hideAndSeek.phase != HideAndSeekPhase.verifyingTarget) {
+      return;
+    }
     if (_live.isConnected) {
       _live.sendText(
         '[かくれんぼ本人確認] 目の前に人が見つかりました。今映っている人が探している'
@@ -657,6 +732,9 @@ extension RobotControllerHideAndSeek on RobotController {
 
     _hideVerifyTimeoutTimer?.cancel();
     _hideVerifyTimeoutTimer = null;
+    _hideNextSearchTimer?.cancel();
+    _hideNextSearchTimer = null;
+    _hidePatrolEpoch++;
     if (!needsMoreTargets) {
       _hideAndSeekEpoch++;
       _hideAndSeekTimer?.cancel();
@@ -666,12 +744,6 @@ extension RobotControllerHideAndSeek on RobotController {
       }
     }
     final myEpoch = _hideAndSeekEpoch;
-    _cancelQueuedActions();
-    _cancelSpatialNavigation();
-    await sendMotor(0, 0);
-    if (!_ref.mounted) {
-      return;
-    }
 
     final profile = _ui.settings.faceStyle.profile;
     final copy = profile.hideAndSeek;
@@ -682,7 +754,7 @@ extension RobotControllerHideAndSeek on RobotController {
     final trimmedNote = locationNote?.trim();
     final nextHideState = cur.copyWith(
       phase: needsMoreTargets
-          ? HideAndSeekPhase.verifyingTarget
+          ? HideAndSeekPhase.celebratingNext
           : HideAndSeekPhase.found,
       elapsedSearchDuration: elapsed,
       foundSource: source,
@@ -692,6 +764,7 @@ extension RobotControllerHideAndSeek on RobotController {
       clearActiveFrontier: true,
     );
 
+    // await 前にフェーズを同期確定し、連続フレームからの二重カウントを防止する
     _ui = _ui.copyWith(
       mood: RobotMood.happy,
       hideAndSeek: nextHideState,
@@ -702,6 +775,12 @@ extension RobotControllerHideAndSeek on RobotController {
               nextHideState.foundLocationNote,
             ),
     );
+    _cancelQueuedActions();
+    _cancelSpatialNavigation();
+    await sendMotor(0, 0);
+    if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
+      return;
+    }
 
     unawaited(_haptics.play(PetHapticPattern.forPersona(profile.persona)));
     unawaited(_playEffect(RobotSoundEffect.victory));
@@ -736,8 +815,11 @@ extension RobotControllerHideAndSeek on RobotController {
     );
 
     if (needsMoreTargets) {
-      Future<void>.delayed(const Duration(milliseconds: 2400), () {
-        if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
+      _hideNextSearchTimer = Timer(const Duration(milliseconds: 2400), () {
+        _hideNextSearchTimer = null;
+        if (!_ref.mounted ||
+            myEpoch != _hideAndSeekEpoch ||
+            _ui.hideAndSeek.phase != HideAndSeekPhase.celebratingNext) {
           return;
         }
         _hideAndSeekVerifyIgnoreUntil = DateTime.now().add(

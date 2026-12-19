@@ -18,6 +18,8 @@ class const ArkitSpatialUpdate({
   final WorldMappingStatus worldMappingStatus = WorldMappingStatus.notAvailable,
   final bool relocalizedFromSavedMap = false,
   final bool hasSavedWorldMap = false,
+  final bool gridUpdated = false,
+  final String? recognizedPersonName,
 });
 
 /// iOS ネイティブ (`ArkitSpatialPlugin.swift`) と連携し、
@@ -84,6 +86,7 @@ class ArkitSpatialService() {
       _cachedSemanticCells = Uint8List.fromList(rawSemanticBytes);
     }
 
+    var gridUpdated = false;
     if (rawBytes is Uint8List &&
         expectedLen != null &&
         rawBytes.length == expectedLen) {
@@ -101,6 +104,7 @@ class ArkitSpatialService() {
         cells: Uint8List.fromList(rawBytes),
         semanticCells: semanticForGrid,
       );
+      gridUpdated = true;
     } else if (rawSemanticBytes is Uint8List && _cachedGrid != null) {
       final currentGrid = _cachedGrid!;
       if (rawSemanticBytes.length == currentGrid.width * currentGrid.height) {
@@ -113,8 +117,11 @@ class ArkitSpatialService() {
           cells: currentGrid.cells,
           semanticCells: Uint8List.fromList(rawSemanticBytes),
         );
+        gridUpdated = true;
       }
     }
+
+    final rawRecName = (event['recognizedPersonName'] as String? ?? '').trim();
 
     return ArkitSpatialUpdate(
       pose: pose,
@@ -132,6 +139,8 @@ class ArkitSpatialService() {
       ),
       relocalizedFromSavedMap: event['relocalizedFromSavedMap'] == true,
       hasSavedWorldMap: event['hasSavedWorldMap'] == true,
+      gridUpdated: gridUpdated,
+      recognizedPersonName: rawRecName.isEmpty ? null : rawRecName,
     );
   }
 
@@ -167,6 +176,8 @@ class ArkitSpatialService() {
     })
   >
   start({bool loadSavedMap = true}) async {
+    _cachedGrid = null;
+    _cachedSemanticCells = null;
     try {
       final res = await _methodChannel.invokeMapMethod<String, dynamic>(
         'start',
@@ -233,6 +244,8 @@ class ArkitSpatialService() {
   }
 
   Future<void> stop() async {
+    _cachedGrid = null;
+    _cachedSemanticCells = null;
     try {
       await _methodChannel.invokeMethod<void>('stop');
     } on MissingPluginException {

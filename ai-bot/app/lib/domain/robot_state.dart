@@ -209,14 +209,28 @@ class const RobotSettings({
   final bool reflectionEnabled = true,
   final String githubToken = '',
   final String githubRepo = 'mono0926/electronics',
-  final bool autoFileCapabilityGap = true,
+  final bool autoFileCapabilityGap = false,
   final FaceStyle faceStyle = FaceStyle.catRive,
 }) {
+  static final RegExp _githubRepoPattern = RegExp(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$',
+  );
+
+  static bool isValidGitHubRepo(String repo) {
+    final trimmed = repo.trim();
+    if (!_githubRepoPattern.hasMatch(trimmed)) {
+      return false;
+    }
+    final parts = trimmed.split('/');
+    final repoName = parts[1];
+    return repoName != '.' && repoName != '..';
+  }
+
   bool get hasGeminiCredentials =>
       apiKey.trim().isNotEmpty || ephemeralToken.trim().isNotEmpty;
 
   bool get hasGitHubCredentials =>
-      githubToken.trim().isNotEmpty && githubRepo.trim().contains('/');
+      githubToken.trim().isNotEmpty && isValidGitHubRepo(githubRepo);
 
   RobotSettings copyWith({
     String? apiKey,

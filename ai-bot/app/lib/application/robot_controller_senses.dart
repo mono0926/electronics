@@ -52,6 +52,7 @@ extension RobotControllerSenses on RobotController {
       return;
     }
     if (_ui.isPickedUp ||
+        _ui.isNightMode ||
         _ui.hideAndSeek.isActive ||
         _ui.playActivity.isActive ||
         _ui.mood == RobotMood.speaking ||
@@ -180,11 +181,19 @@ extension RobotControllerSenses on RobotController {
 
   void _updateCameraBrightness(double brightness) {
     final clamped = brightness.clamp(0.0, 1.0);
-    // 急激なチラつきを防ぐ指数移動平均 (EMA)
-    final smoothed = _ui.deviceEnv.cameraBrightness * 0.72 + clamped * 0.28;
-    if ((smoothed - _ui.deviceEnv.cameraBrightness).abs() >= 0.015) {
+    // デッドゾーンで EMA が固着しないよう内部平滑値は毎フレーム無条件更新する
+    _smoothedCameraBrightness =
+        _smoothedCameraBrightness * 0.72 + clamped * 0.28;
+    final nextDark = _ui.isNightMode
+        ? _smoothedCameraBrightness < 0.23
+        : _smoothedCameraBrightness < 0.16;
+    if ((_smoothedCameraBrightness - _ui.deviceEnv.cameraBrightness).abs() >=
+            0.015 ||
+        nextDark != _ui.isNightMode) {
       _ui = _ui.copyWith(
-        deviceEnv: _ui.deviceEnv.copyWith(cameraBrightness: smoothed),
+        deviceEnv: _ui.deviceEnv.copyWith(
+          cameraBrightness: _smoothedCameraBrightness,
+        ),
       );
       _syncNightMode();
     }
@@ -196,7 +205,12 @@ extension RobotControllerSenses on RobotController {
     }
     if (!_ui.settings.nightModeAutoEnabled) {
       if (_ui.isNightMode) {
-        _ui = _ui.copyWith(isNightMode: false);
+        _ui = _ui.copyWith(
+          isNightMode: false,
+          mood: _ui.mood == RobotMood.sleepy
+              ? (_ui.liveConnected ? RobotMood.listening : RobotMood.neutral)
+              : null,
+        );
       }
       return;
     }
@@ -209,7 +223,9 @@ extension RobotControllerSenses on RobotController {
     _ui = _ui.copyWith(isNightMode: currentlyDark);
     if (currentlyDark) {
       _showThought('🌙', '暗くなったね…おやすみナイトモードだよ');
-      if (!_ui.liveConnected && !_ui.hideAndSeek.isActive) {
+      if (!_ui.liveConnected &&
+          !_ui.hideAndSeek.isActive &&
+          !_ui.playActivity.isActive) {
         _ui = _ui.copyWith(mood: RobotMood.sleepy);
       }
       if (_live.isConnected) {
@@ -217,6 +233,11 @@ extension RobotControllerSenses on RobotController {
       }
     } else {
       _showThought('☀️', 'あ、明るくなった！おはよう！');
+      if (_ui.mood == RobotMood.sleepy) {
+        _ui = _ui.copyWith(
+          mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
+        );
+      }
     }
   }
 
@@ -230,13 +251,16 @@ extension RobotControllerSenses on RobotController {
       return;
     }
     if (_ui.isPickedUp ||
+        _ui.isNightMode ||
         _ui.hideAndSeek.isActive ||
         _ui.playActivity.isActive ||
-        _isDrainingQueue) {
+        _isDrainingQueue ||
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
       return;
     }
     _lastBodyPoseAt = now;
     _lastActivityAt = now;
+    _lastUserInteractionAt = now;
 
     switch (pose) {
       case BodyPoseAction.none:
@@ -312,15 +336,18 @@ extension RobotControllerSenses on RobotController {
   Future<bool> performCustomBehavior(
     CustomBehaviorPlan plan, {
     bool allowBodyMotion = true,
+    bool awaitMotion = true,
   }) async {
     if (!_ref.mounted) {
       return false;
     }
-    _lastActivityAt = DateTime.now();
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
 
     if (plan.saveAsSkill) {
       _memorySnapshot = _memorySnapshot.saveSkill(plan);
-      await _memoryRepo.save(_memorySnapshot);
+      await _persistMemorySnapshot();
       if (!_ref.mounted) {
         return false;
       }
@@ -378,12 +405,19 @@ extension RobotControllerSenses on RobotController {
           CustomMoodStep() => _MoodAction(step.mood),
         },
     ];
-    await _enqueueActions(actions);
+    if (awaitMotion) {
+      await _enqueueActions(actions);
+    } else {
+      unawaited(_enqueueActions(actions));
+    }
     return true;
   }
 
   /// 覚えているオリジナル特技を名前検索して実演する。
-  Future<bool> performLearnedSkill(String name) async {
+  Future<bool> performLearnedSkill(
+    String name, {
+    bool awaitMotion = true,
+  }) async {
     final skill = _memorySnapshot.findSkillByName(name);
     if (skill == null) {
       _showThought('🤔', '「$name」はまだ覚えてないかも…');
@@ -400,12 +434,12 @@ extension RobotControllerSenses on RobotController {
       steps: skill.plan.steps,
       description: skill.plan.description,
     );
-    return await performCustomBehavior(replayPlan);
+    return await performCustomBehavior(replayPlan, awaitMotion: awaitMotion);
   }
 
   Future<void> deleteLearnedSkillById(String id) async {
     _memorySnapshot = _memorySnapshot.removeSkillById(id);
-    await _memoryRepo.save(_memorySnapshot);
+    await _persistMemorySnapshot();
     if (_ref.mounted) {
       _ui = _ui.copyWith(learnedSkills: _memorySnapshot.skills);
     }
@@ -503,7 +537,7 @@ extension RobotControllerSenses on RobotController {
   /// 第3層「熟考・記憶脳」（Gemini 4 Hydrogen / ローカルフォールバック）で
   /// 会話・遊びを振り返り、構造化記憶の整理と「今日の思い出日記」を生成する。
   Future<DiaryEntry?> runBackgroundReflection() async {
-    if (!_ref.mounted || _ui.isReflecting) {
+    if (!_ref.mounted || _ui.isReflecting || !_ui.settings.reflectionEnabled) {
       return null;
     }
     _ui = _ui.copyWith(isReflecting: true);
@@ -525,7 +559,7 @@ extension RobotControllerSenses on RobotController {
         );
       }
       _memorySnapshot = nextMem;
-      await _memoryRepo.save(_memorySnapshot);
+      await _persistMemorySnapshot();
       if (!_ref.mounted) {
         return null;
       }
@@ -545,6 +579,32 @@ extension RobotControllerSenses on RobotController {
       }
     }
   }
+
+  List<String> _collectPrivateNamesForSanitization() {
+    final names = <String>{..._ui.enrolledFaceNames};
+    for (final fact in _memorySnapshot.facts) {
+      if (fact.category == 'profile') {
+        final content = fact.content.trim();
+        if (content.isNotEmpty) {
+          names.add(content);
+          for (final piece in content.split(RegExp(r'[\s　・,、。:：/()（）はのがを]+'))) {
+            final t = piece.trim();
+            if (t.length >= 2 && t.length <= 16) {
+              names.add(t);
+            }
+          }
+        }
+      }
+    }
+    return names.toList();
+  }
+
+  List<String> _collectExtraSecretsForSanitization() => [
+    _ui.settings.githubToken,
+    _ui.settings.apiKey,
+    _ui.settings.ephemeralToken,
+    _ui.settings.blePin,
+  ];
 
   /// 未対応アクション要求を記録し、GitHub 認証が設定済みなら自動で Issue を起票する。
   Future<({bool recorded, bool filed, String? issueUrl, String message})>
@@ -570,7 +630,7 @@ extension RobotControllerSenses on RobotController {
       improvisedAction: improvisedAction,
       proposedImplementation: proposedImplementation,
     );
-    await _memoryRepo.save(_memorySnapshot);
+    await _persistMemorySnapshot();
     if (!_ref.mounted) {
       return (
         recorded: false,
@@ -581,9 +641,23 @@ extension RobotControllerSenses on RobotController {
     }
     _ui = _ui.copyWith(capabilityGaps: _memorySnapshot.capabilityGaps);
 
-    final matched = _memorySnapshot.capabilityGaps.lastWhere(
-      (g) => g.title.trim().toLowerCase() == trimmedTitle.toLowerCase(),
-    );
+    final targetLower = trimmedTitle.toLowerCase();
+    CapabilityGapRecord? matched;
+    for (var i = _memorySnapshot.capabilityGaps.length - 1; i >= 0; i--) {
+      final candidate = _memorySnapshot.capabilityGaps[i];
+      if (candidate.title.trim().toLowerCase() == targetLower) {
+        matched = candidate;
+        break;
+      }
+    }
+    if (matched == null) {
+      return (
+        recorded: false,
+        filed: false,
+        issueUrl: null,
+        message: '記録中にデータが更新されました',
+      );
+    }
 
     if (matched.isFiled) {
       return (
@@ -625,6 +699,22 @@ extension RobotControllerSenses on RobotController {
         message: '対象の要望が見つかりません',
       );
     }
+    if (target.isFiled) {
+      return (
+        recorded: true,
+        filed: true,
+        issueUrl: target.issueUrl,
+        message: 'すでに GitHub Issue #${target.issueNumber} に起票済みです',
+      );
+    }
+    if (_filingCapabilityGapIds.contains(gapId)) {
+      return (
+        recorded: true,
+        filed: false,
+        issueUrl: null,
+        message: '現在 GitHub Issue を起票中です',
+      );
+    }
     if (!_ui.settings.hasGitHubCredentials) {
       return (
         recorded: true,
@@ -634,53 +724,59 @@ extension RobotControllerSenses on RobotController {
       );
     }
 
-    final res = await _capabilityGapService.fileCapabilityGap(
-      token: _ui.settings.githubToken,
-      repo: _ui.settings.githubRepo,
-      gap: target,
-      characterName: _ui.settings.faceStyle.profile.displayName,
-      privateNames: _ui.enrolledFaceNames,
-    );
-    if (!_ref.mounted) {
+    _filingCapabilityGapIds.add(gapId);
+    try {
+      final res = await _capabilityGapService.fileCapabilityGap(
+        token: _ui.settings.githubToken,
+        repo: _ui.settings.githubRepo,
+        gap: target,
+        characterName: _ui.settings.faceStyle.profile.displayName,
+        privateNames: _collectPrivateNamesForSanitization(),
+        extraSecrets: _collectExtraSecretsForSanitization(),
+      );
+      if (!_ref.mounted) {
+        return (
+          recorded: true,
+          filed: false,
+          issueUrl: null,
+          message: '中断されました',
+        );
+      }
+      if (res.filed && res.issueUrl != null) {
+        _memorySnapshot = _memorySnapshot.markCapabilityGapFiled(
+          id: target.id,
+          issueUrl: res.issueUrl!,
+          issueNumber: res.issueNumber ?? 0,
+        );
+        await _persistMemorySnapshot();
+        if (_ref.mounted) {
+          _ui = _ui.copyWith(
+            capabilityGaps: _memorySnapshot.capabilityGaps,
+            statusBanner: 'GitHub Issue #${res.issueNumber} を自動起票しました🚀',
+          );
+          _showThought('🚀', '次回もっと上手にできるよう Issue を起票したよ！');
+        }
+        return (
+          recorded: true,
+          filed: true,
+          issueUrl: res.issueUrl,
+          message: res.message,
+        );
+      }
       return (
         recorded: true,
         filed: false,
         issueUrl: null,
-        message: '中断されました',
-      );
-    }
-    if (res.filed && res.issueUrl != null) {
-      _memorySnapshot = _memorySnapshot.markCapabilityGapFiled(
-        id: target.id,
-        issueUrl: res.issueUrl!,
-        issueNumber: res.issueNumber ?? 0,
-      );
-      await _memoryRepo.save(_memorySnapshot);
-      if (_ref.mounted) {
-        _ui = _ui.copyWith(
-          capabilityGaps: _memorySnapshot.capabilityGaps,
-          statusBanner: 'GitHub Issue #${res.issueNumber} を自動起票しました🚀',
-        );
-        _showThought('🚀', '次回もっと上手にできるよう Issue を起票したよ！');
-      }
-      return (
-        recorded: true,
-        filed: true,
-        issueUrl: res.issueUrl,
         message: res.message,
       );
+    } finally {
+      _filingCapabilityGapIds.remove(gapId);
     }
-    return (
-      recorded: true,
-      filed: false,
-      issueUrl: null,
-      message: res.message,
-    );
   }
 
   Future<void> deleteCapabilityGapById(String id) async {
     _memorySnapshot = _memorySnapshot.removeCapabilityGapById(id);
-    await _memoryRepo.save(_memorySnapshot);
+    await _persistMemorySnapshot();
     if (_ref.mounted) {
       _ui = _ui.copyWith(capabilityGaps: _memorySnapshot.capabilityGaps);
     }

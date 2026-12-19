@@ -32,6 +32,7 @@ extension RobotControllerLive on RobotController {
     }
     if (_ui.spatial.isActive ||
         _ui.hideAndSeek.isActive ||
+        _ui.playActivity.isActive ||
         _isDrainingQueue ||
         _isNavigating) {
       _armLiveIdleTimer();
@@ -161,6 +162,8 @@ extension RobotControllerLive on RobotController {
       return;
     }
     _lastWakeTriggerAt = now;
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
 
     final profile = _ui.settings.faceStyle.profile;
     await _stopWakeWordListening(deactivateSession: false);
@@ -478,6 +481,9 @@ extension RobotControllerLive on RobotController {
       }
       if (hasUserText) {
         hasConversationActivity = true;
+        final now = DateTime.now();
+        _lastActivityAt = now;
+        _lastUserInteractionAt = now;
       }
       _pendingUserTranscript.write(event.inputTranscription);
       final currentUserTx = _pendingUserTranscript.toString();
@@ -524,11 +530,47 @@ extension RobotControllerLive on RobotController {
       unawaited(_reconnectLiveWithResumption());
     }
 
-    // Gemini ツール呼び出しは順序逆転（move_robot の後に stop_robot 等）を防ぐため直列実行
-    for (final call in event.toolCalls) {
+    // stop_robot が単発／先頭で到着した場合は進行中の重いツールを待たず即時非常停止する。
+    // 同一イベント内の後続（例: [move_robot, stop_robot]）は宣言順を保ちつつ、
+    // すでに別ツールが実行中ならハードウェア停止のみ先行実行する。
+    for (var i = 0; i < event.toolCalls.length; i++) {
+      final call = event.toolCalls[i];
+      if (call.name == 'stop_robot' && i == 0) {
+        _toolStopEpoch++;
+        unawaited(
+          _executeToolCall(call).catchError((Object err, StackTrace _) {
+            debugPrint('[RobotController] Emergency stop_robot failed: $err');
+            if (_ref.mounted) {
+              _live.sendToolResponse(
+                id: call.id,
+                name: call.name,
+                result: {'error': 'tool_execution_failed: $err'},
+              );
+            }
+          }),
+        );
+        continue;
+      }
+      if (call.name == 'stop_robot' && _inFlightToolCalls > 0) {
+        unawaited(emergencyStop());
+      }
+      final queuedStopEpoch = _toolStopEpoch;
+      _inFlightToolCalls++;
       _toolCallQueue = _toolCallQueue
           .then((_) async {
             if (!_ref.mounted) {
+              return;
+            }
+            if (queuedStopEpoch != _toolStopEpoch &&
+                _isMotionInitiatingTool(call.name)) {
+              _live.sendToolResponse(
+                id: call.id,
+                name: call.name,
+                result: {
+                  'queued': false,
+                  'aborted': 'preempted_by_stop_robot',
+                },
+              );
               return;
             }
             await _executeToolCall(call);
@@ -541,6 +583,11 @@ extension RobotControllerLive on RobotController {
                 name: call.name,
                 result: {'error': 'tool_execution_failed: $err'},
               );
+            }
+          })
+          .whenComplete(() {
+            if (_inFlightToolCalls > 0) {
+              _inFlightToolCalls--;
             }
           });
     }
@@ -562,7 +609,7 @@ extension RobotControllerLive on RobotController {
       next = next.appendTurn(role: 'assistant', text: aiText);
     }
     _memorySnapshot = next;
-    await _memoryRepo.save(next);
+    await _persistMemorySnapshot();
   }
 
   Future<void> _reconnectLiveWithResumption() async {
@@ -590,6 +637,26 @@ extension RobotControllerLive on RobotController {
     'left',
     'right',
   };
+
+  static const _motionInitiatingTools = <String>{
+    'move_robot',
+    'turn_angle',
+    'run_action_sequence',
+    'do_happy_dance',
+    'perform_behavior',
+    'compose_custom_behavior',
+    'perform_learned_skill',
+    'set_follow_mode',
+    'start_spatial_exploration',
+    'navigate_to_waypoint',
+    'return_home',
+    'go_to_place',
+    'start_hide_and_seek',
+    'start_play_activity',
+  };
+
+  static bool _isMotionInitiatingTool(String name) =>
+      _motionInitiatingTools.contains(name);
 
   _DriveAction _buildDriveAction({
     required String direction,
@@ -727,15 +794,19 @@ extension RobotControllerLive on RobotController {
       case 'save_memory':
         final category = _asString(call.args['category'])?.trim() ?? 'episode';
         final content = _asString(call.args['content']) ?? '';
+        final prevCount = _memorySnapshot.facts.length;
         _memorySnapshot = _memorySnapshot.addFact(
           category: category,
           content: content,
         );
-        await _memoryRepo.save(_memorySnapshot);
+        await _persistMemorySnapshot();
+        final latestFact = _memorySnapshot.facts.length > prevCount
+            ? _memorySnapshot.facts.last.content
+            : content.trim();
         _ui = _ui.copyWith(
           memories: _memorySnapshot.facts,
-          statusBanner: content.trim().isNotEmpty
-              ? '記憶を保存しました: ${content.trim()}'
+          statusBanner: latestFact.isNotEmpty
+              ? '記憶を保存しました: $latestFact'
               : null,
         );
         result = {
@@ -746,7 +817,7 @@ extension RobotControllerLive on RobotController {
         final query = _asString(call.args['query']) ?? '';
         final res = _memorySnapshot.forgetFacts(query);
         _memorySnapshot = res.snapshot;
-        await _memoryRepo.save(_memorySnapshot);
+        await _persistMemorySnapshot();
         _ui = _ui.copyWith(
           memories: _memorySnapshot.facts,
           statusBanner: res.removedCount > 0
@@ -820,7 +891,7 @@ extension RobotControllerLive on RobotController {
         };
       case 'return_home':
         if (_ui.hideAndSeek.phase == HideAndSeekPhase.found) {
-          final ok = await returnHomeFromHideAndSeek();
+          final ok = await returnHomeFromHideAndSeek(awaitNavigation: false);
           result = {
             'returning_home': ok,
             'waypoint_count': _ui.spatial.plannedPath.length,
@@ -869,7 +940,10 @@ extension RobotControllerLive on RobotController {
         };
       case 'stop_hide_and_seek':
         final returnHomeFirst = _asBool(call.args['return_home']) ?? false;
-        await stopHideAndSeek(returnHomeFirst: returnHomeFirst);
+        await stopHideAndSeek(
+          returnHomeFirst: returnHomeFirst,
+          awaitReturnHome: false,
+        );
         result = {'stopped': true, 'returned_home': returnHomeFirst};
       case 'perform_behavior':
         final rawBehavior = _asString(call.args['behavior']);
@@ -951,7 +1025,7 @@ extension RobotControllerLive on RobotController {
         result = {'resolved': resolved, 'is_target': isTarget};
       case 'compose_custom_behavior':
         final plan = CustomBehaviorPlan.fromMap(call.args);
-        final ok = await performCustomBehavior(plan);
+        final ok = await performCustomBehavior(plan, awaitMotion: false);
         result = {
           'performed': ok,
           'name': plan.name,
@@ -965,7 +1039,7 @@ extension RobotControllerLive on RobotController {
           result = {'performed': false, 'error': 'missing skill name'};
           break;
         }
-        final ok = await performLearnedSkill(name);
+        final ok = await performLearnedSkill(name, awaitMotion: false);
         result = {
           'performed': ok,
           'name': name,
@@ -984,6 +1058,14 @@ extension RobotControllerLive on RobotController {
           'message': enrollRes.message,
         };
       case 'generate_daily_diary':
+        if (!_ui.settings.reflectionEnabled) {
+          result = {
+            'generated': false,
+            'disabled': true,
+            'message': '設定で熟考日記が無効になっています',
+          };
+          break;
+        }
         final entry = await runBackgroundReflection();
         result = {
           'generated': entry != null,
@@ -1021,13 +1103,31 @@ extension RobotControllerLive on RobotController {
 
   Future<void> deleteMemoryById(String id) async {
     _memorySnapshot = _memorySnapshot.removeFactById(id);
-    await _memoryRepo.save(_memorySnapshot);
-    _ui = _ui.copyWith(memories: _memorySnapshot.facts);
+    await _persistMemorySnapshot();
+    if (_ref.mounted) {
+      _ui = _ui.copyWith(memories: _memorySnapshot.facts);
+    }
   }
 
+  /// 保存済みの長期記憶（facts）と直近会話のみを消去し、特技・スポット・日記・絆・顔登録は保持する。
+  Future<void> clearFactsOnly() async {
+    _memorySnapshot = _memorySnapshot.clearFactsAndTurns();
+    await _persistMemorySnapshot();
+    if (_ref.mounted) {
+      _ui = _ui.copyWith(memories: const []);
+    }
+  }
+
+  /// 全データ（長期記憶・スポット・特技・日記・進化メモ・絆・オンデバイス顔登録）を完全に消去する。
   Future<void> clearAllMemories() async {
     _memorySnapshot = BotMemorySnapshot.empty;
-    await _memoryRepo.clear();
+    await _clearMemoryStorage();
+    if (!kIsWeb) {
+      await _camera.clearEnrolledFaces();
+    }
+    if (!_ref.mounted) {
+      return;
+    }
     _ui = _ui.copyWith(
       memories: const [],
       savedPlaces: const [],
@@ -1035,6 +1135,8 @@ extension RobotControllerLive on RobotController {
       diaryEntries: const [],
       capabilityGaps: const [],
       bond: const CompanionBondProfile(),
+      enrolledFaceNames: const [],
+      clearActivePersonName: true,
     );
   }
 

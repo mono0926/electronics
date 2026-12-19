@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_bot_app/domain/bot_memory.dart';
+import 'package:ai_bot_app/domain/robot_state.dart';
 
 /// HTTP レスポンスの軽量表現（テスト用差し替えフック兼用）。
 typedef CapabilityGapHttpResponse = ({int statusCode, String body});
@@ -22,8 +23,19 @@ class CapabilityGapService({
   postJson,
 }) {
   static final RegExp _secretTokenPattern = RegExp(
-    r'(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AIza[0-9A-Za-z_-]+)',
+    r'(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|'
+    r'AIza[0-9A-Za-z_-]+|ya29\.[0-9A-Za-z._-]+|'
+    r'auth_tokens/[A-Za-z0-9._\-/]+|Bearer\s+[A-Za-z0-9._\-~+/]+=*)',
+    caseSensitive: false,
   );
+  static final RegExp _emailPattern = RegExp(
+    r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',
+  );
+  static final RegExp _phonePattern = RegExp(
+    r'(?<!\d)0\d{1,4}[-\s]?\d{1,4}[-\s]?\d{3,4}(?!\d)',
+  );
+
+  static bool isValidRepo(String repo) => RobotSettings.isValidGitHubRepo(repo);
 
   final Future<CapabilityGapHttpResponse> Function(
     Uri uri,
@@ -38,20 +50,81 @@ class CapabilityGapService({
   )
   _postJson = postJson ?? _defaultPostJson;
 
-  /// 公開リポジトリへの Issue 投稿前に家族名（2文字以上）とシークレットトークン文字列を除去する。
+  /// 公開リポジトリへの Issue 投稿前に家族名（大小文字/かなカナ/空白ゆらぎ含む）・
+  /// メール・電話番号・シークレットトークン文字列・実行時シークレット実値を除去する。
   static String sanitizeForPublicIssue(
     String text, {
     List<String> privateNames = const [],
+    List<String> extraSecrets = const [],
   }) {
-    var sanitized = text.replaceAll(_secretTokenPattern, '[REDACTED_TOKEN]');
-    final targets = [
-      for (final name in privateNames)
-        if (name.trim().length >= 2) name.trim(),
+    var sanitized = text
+        .replaceAll(_secretTokenPattern, '[REDACTED_TOKEN]')
+        .replaceAll(_emailPattern, '[REDACTED_EMAIL]')
+        .replaceAll(_phonePattern, '[REDACTED_PHONE]');
+
+    final secretTargets = [
+      for (final secret in extraSecrets)
+        if (secret.trim().length >= 4) secret.trim(),
     ]..sort((a, b) => b.length.compareTo(a.length));
-    for (final name in targets) {
-      sanitized = sanitized.replaceAll(name, '[家族]');
+    for (final secret in secretTargets) {
+      sanitized = sanitized.replaceAll(secret, '[REDACTED_TOKEN]');
+    }
+
+    final expandedNames = <String>{};
+    for (final raw in privateNames) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) {
+        continue;
+      }
+      _collectNameVariants(trimmed, expandedNames);
+    }
+    final sortedNames = expandedNames.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final name in sortedNames) {
+      sanitized = sanitized.replaceAll(
+        RegExp(RegExp.escape(name), caseSensitive: false),
+        '[家族]',
+      );
     }
     return sanitized;
+  }
+
+  static void _collectNameVariants(String raw, Set<String> out) {
+    void addIfValid(String candidate) {
+      final c = candidate.trim();
+      if (c.length >= 2) {
+        out.add(c);
+        final hira = _toHiragana(c);
+        if (hira != c) {
+          out.add(hira);
+        }
+        final kata = _toKatakana(c);
+        if (kata != c) {
+          out.add(kata);
+        }
+      }
+    }
+
+    addIfValid(raw);
+    final spaceless = raw.replaceAll(RegExp(r'[\s　]+'), '');
+    addIfValid(spaceless);
+    raw.split(RegExp(r'[\s　・,、/()（）]+')).forEach(addIfValid);
+  }
+
+  static String _toHiragana(String input) {
+    final codes = <int>[];
+    for (final r in input.runes) {
+      codes.add((r >= 0x30A1 && r <= 0x30F6) ? r - 0x60 : r);
+    }
+    return String.fromCharCodes(codes);
+  }
+
+  static String _toKatakana(String input) {
+    final codes = <int>[];
+    for (final r in input.runes) {
+      codes.add((r >= 0x3041 && r <= 0x3096) ? r + 0x60 : r);
+    }
+    return String.fromCharCodes(codes);
   }
 
   /// サニタイズ済みの GitHub Issue 作成ペイロードを構築する。
@@ -59,27 +132,33 @@ class CapabilityGapService({
     required CapabilityGapRecord gap,
     required String characterName,
     List<String> privateNames = const [],
+    List<String> extraSecrets = const [],
     bool includeLabels = true,
   }) {
     final safeTitle = sanitizeForPublicIssue(
       gap.title.trim(),
       privateNames: privateNames,
+      extraSecrets: extraSecrets,
     );
     final safeChar = sanitizeForPublicIssue(
       characterName.trim(),
       privateNames: privateNames,
+      extraSecrets: extraSecrets,
     );
     final safeRequest = sanitizeForPublicIssue(
       gap.userRequest.trim(),
       privateNames: privateNames,
+      extraSecrets: extraSecrets,
     );
     final safeImprovised = sanitizeForPublicIssue(
       gap.improvisedAction.trim(),
       privateNames: privateNames,
+      extraSecrets: extraSecrets,
     );
     final safeProposed = sanitizeForPublicIssue(
       gap.proposedImplementation.trim(),
       privateNames: privateNames,
+      extraSecrets: extraSecrets,
     );
 
     final body =
@@ -120,11 +199,12 @@ class CapabilityGapService({
     if (trimmedToken.isEmpty) {
       return (ok: false, message: 'GitHub トークンが未入力です');
     }
-    if (!_isValidRepo(trimmedRepo)) {
+    if (!isValidRepo(trimmedRepo)) {
       return (ok: false, message: 'リポジトリ形式は owner/repo で指定してください');
     }
+    final parts = trimmedRepo.split('/');
     try {
-      final uri = Uri.parse('https://api.github.com/repos/$trimmedRepo');
+      final uri = Uri.https('api.github.com', '/repos/${parts[0]}/${parts[1]}');
       final response = await _getJson(uri, _buildHeaders(trimmedToken));
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return (ok: true, message: 'GitHub 接続OK ($trimmedRepo)');
@@ -147,6 +227,7 @@ class CapabilityGapService({
     required CapabilityGapRecord gap,
     required String characterName,
     List<String> privateNames = const [],
+    List<String> extraSecrets = const [],
   }) async {
     final trimmedToken = token.trim();
     final trimmedRepo = repo.trim();
@@ -158,7 +239,7 @@ class CapabilityGapService({
         message: 'GitHub トークンが未設定のためローカル保存しました',
       );
     }
-    if (!_isValidRepo(trimmedRepo)) {
+    if (!isValidRepo(trimmedRepo)) {
       return (
         filed: false,
         issueUrl: null,
@@ -166,9 +247,14 @@ class CapabilityGapService({
         message: 'リポジトリ形式が不正のためローカル保存しました',
       );
     }
+    final allSecrets = [trimmedToken, ...extraSecrets];
+    final parts = trimmedRepo.split('/');
 
     try {
-      final uri = Uri.parse('https://api.github.com/repos/$trimmedRepo/issues');
+      final uri = Uri.https(
+        'api.github.com',
+        '/repos/${parts[0]}/${parts[1]}/issues',
+      );
       final headers = {
         ..._buildHeaders(trimmedToken),
         'content-type': 'application/json',
@@ -182,6 +268,7 @@ class CapabilityGapService({
             gap: gap,
             characterName: characterName,
             privateNames: privateNames,
+            extraSecrets: allSecrets,
           ),
         ),
       );
@@ -195,6 +282,7 @@ class CapabilityGapService({
               gap: gap,
               characterName: characterName,
               privateNames: privateNames,
+              extraSecrets: allSecrets,
               includeLabels: false,
             ),
           ),
@@ -234,14 +322,6 @@ class CapabilityGapService({
         message: 'Issue 起票エラー (${e.runtimeType})',
       );
     }
-  }
-
-  static bool _isValidRepo(String repo) {
-    final parts = repo.split('/');
-    return parts.length == 2 &&
-        parts[0].trim().isNotEmpty &&
-        parts[1].trim().isNotEmpty &&
-        !repo.contains(' ');
   }
 
   static Map<String, String> _buildHeaders(String token) => {

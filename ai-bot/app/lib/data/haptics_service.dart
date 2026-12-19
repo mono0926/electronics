@@ -1,36 +1,7 @@
-import 'package:ai_bot_app/domain/character_profile.dart';
+import 'package:ai_bot_app/domain/haptic_pattern.dart';
 import 'package:flutter/services.dart';
 
-/// CoreHaptics 向けペットロボット触覚パターン。
-enum PetHapticPattern() {
-  purr,
-  happyWag,
-  gentlePulse,
-  synthChirp,
-  shiver,
-  heartbeat,
-  dance,
-  smileChime;
-
-  String get wireName => switch (this) {
-    PetHapticPattern.purr => 'purr',
-    PetHapticPattern.happyWag => 'happy_wag',
-    PetHapticPattern.gentlePulse => 'gentle_pulse',
-    PetHapticPattern.synthChirp => 'synth_chirp',
-    PetHapticPattern.shiver => 'shiver',
-    PetHapticPattern.heartbeat => 'heartbeat',
-    PetHapticPattern.dance => 'dance',
-    PetHapticPattern.smileChime => 'smile_chime',
-  };
-
-  static PetHapticPattern forPersona(CharacterPersona persona) =>
-      switch (persona) {
-        CharacterPersona.cat => PetHapticPattern.purr,
-        CharacterPersona.dog => PetHapticPattern.happyWag,
-        CharacterPersona.oneesan => PetHapticPattern.gentlePulse,
-        CharacterPersona.kaomoji => PetHapticPattern.synthChirp,
-      };
-}
+export 'package:ai_bot_app/domain/haptic_pattern.dart';
 
 /// iOS ネイティブ (`CoreHapticsPlugin.swift`) を通じて Taptic Engine 連続触覚を鳴らすサービス。
 class HapticsService() {

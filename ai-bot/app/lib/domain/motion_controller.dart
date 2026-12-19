@@ -336,7 +336,7 @@ class SmoothVelocityRamper({
 
   /// 目標 [target] へ [dtSec] 秒だけ滑らかに追従した左右出力を返す。
   MotorCommand step(MotorCommand target, {required double dtSec}) {
-    if (dtSec <= 0) {
+    if (!dtSec.isFinite || dtSec <= 0) {
       return current;
     }
     final safeDt = dtSec.clamp(0.005, 0.25);

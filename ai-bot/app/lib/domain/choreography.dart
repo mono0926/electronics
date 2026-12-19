@@ -1,4 +1,4 @@
-import 'package:ai_bot_app/data/haptics_service.dart';
+import 'package:ai_bot_app/domain/haptic_pattern.dart';
 import 'package:ai_bot_app/domain/robot_mood.dart';
 
 /// ロボットが自発的・会話連動で演じる 12 種類の表現モーション。

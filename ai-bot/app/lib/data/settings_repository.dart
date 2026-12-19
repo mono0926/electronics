@@ -66,7 +66,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         githubRepo: (values[_keyGitHubRepo]?.trim().isNotEmpty ?? false)
             ? values[_keyGitHubRepo]!.trim()
             : 'mono0926/electronics',
-        autoFileCapabilityGap: values[_keyAutoFileGap] != 'false',
+        autoFileCapabilityGap: values[_keyAutoFileGap] == 'true',
         faceStyle: switch (faceRaw) {
           'catIllust' => FaceStyle.catIllust,
           'oneesanRive' => FaceStyle.oneesanRive,

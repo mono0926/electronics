@@ -285,14 +285,12 @@ class const PathPlanner._() {
       );
     }
 
-    // 経路ポリライン上で現在位置から lookaheadM 以上先の最初の中間点（または交点）を選択
-    var lookaheadPt = finalGoal;
-    for (final pt in path) {
-      if (pose.distanceTo(pt.x, pt.z) >= lookaheadM) {
-        lookaheadPt = pt;
-        break;
-      }
-    }
+    // 経路ポリライン各線分と半径 lookaheadM の円の進行方向側交点を算出（頂点スキップによる角ショートカット・往復を防止）
+    final lookaheadPt = _findPurePursuitLookahead(
+      pose: pose,
+      path: path,
+      lookaheadM: lookaheadM,
+    );
 
     final dx = lookaheadPt.x - pose.x;
     final dz = lookaheadPt.z - pose.z;
@@ -367,6 +365,93 @@ class const PathPlanner._() {
       distanceM: distToGoal,
       headingErrorDeg: headingErrDeg,
     );
+  }
+
+  /// 現在位置の単調非減少な進行インデックスを算出する。
+  /// 線分 [path[i], path[i+1]] への射影が終点側（t >= 1.0）または到達半径内なら次頂点へ進めることで、
+  /// コーナー通過後に前の頂点へ戻るライブロックを防止する。
+  static int advancePathIndex({
+    required SpatialPose pose,
+    required List<SpatialPoint> path,
+    required int currentIdx,
+    double reachRadiusM = 0.24,
+  }) {
+    if (path.isEmpty) {
+      return 0;
+    }
+    var idx = currentIdx.clamp(0, path.length - 1);
+    while (idx < path.length - 1) {
+      final cur = path[idx];
+      if (pose.distanceTo(cur.x, cur.z) <= reachRadiusM) {
+        idx++;
+        continue;
+      }
+      final next = path[idx + 1];
+      final segDx = next.x - cur.x;
+      final segDz = next.z - cur.z;
+      final segLenSq = segDx * segDx + segDz * segDz;
+      if (segLenSq < 1e-6) {
+        idx++;
+        continue;
+      }
+      final proj =
+          ((pose.x - cur.x) * segDx + (pose.z - cur.z) * segDz) / segLenSq;
+      // 現在位置が cur を通り過ぎて next 側へ十分進行し、かつ next の方が近い場合は単調に前進
+      if (proj > 0.25 &&
+          pose.distanceTo(next.x, next.z) <= pose.distanceTo(cur.x, cur.z)) {
+        idx++;
+        continue;
+      }
+      break;
+    }
+    return idx;
+  }
+
+  static SpatialPoint _findPurePursuitLookahead({
+    required SpatialPose pose,
+    required List<SpatialPoint> path,
+    required double lookaheadM,
+  }) {
+    final finalGoal = path.last;
+    if (path.length == 1 ||
+        pose.distanceTo(finalGoal.x, finalGoal.z) <= lookaheadM) {
+      return finalGoal;
+    }
+    // ポリラインの先頭（現在位置→path[0] および path[i]→path[i+1]）に対して
+    // 半径 lookaheadM の円との交点のうち最も進行方向寄り（最大 t）を採用する
+    SpatialPoint? bestIntersection;
+    for (var i = 0; i < path.length; i++) {
+      final a = i == 0 ? SpatialPoint(pose.x, pose.z) : path[i - 1];
+      final b = path[i];
+      final dx = b.x - a.x;
+      final dz = b.z - a.z;
+      final fx = a.x - pose.x;
+      final fz = a.z - pose.z;
+      final qa = dx * dx + dz * dz;
+      if (qa < 1e-6) {
+        continue;
+      }
+      final qb = 2.0 * (fx * dx + fz * dz);
+      final qc = fx * fx + fz * fz - lookaheadM * lookaheadM;
+      final disc = qb * qb - 4.0 * qa * qc;
+      if (disc < 0) {
+        continue;
+      }
+      final sqrtDisc = math.sqrt(disc);
+      final t1 = (-qb - sqrtDisc) / (2.0 * qa);
+      final t2 = (-qb + sqrtDisc) / (2.0 * qa);
+      // 交点が存在する場合、進行方向側（大きい t ∈ [0, 1]）を優先
+      if (t2 >= 0.0 && t2 <= 1.0) {
+        bestIntersection = SpatialPoint(a.x + dx * t2, a.z + dz * t2);
+      } else if (t1 >= 0.0 && t1 <= 1.0) {
+        bestIntersection = SpatialPoint(a.x + dx * t1, a.z + dz * t1);
+      }
+    }
+    if (bestIntersection != null) {
+      return bestIntersection;
+    }
+    // 経路から lookaheadM 以上外れている場合は先頭の未到達頂点へ安全復帰
+    return path.first;
   }
 
   static ({int gx, int gz})? _nearestWalkableCell(

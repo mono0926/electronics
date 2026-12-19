@@ -80,6 +80,22 @@ void main() {
       );
       expect(detector.isPickedUp, isTrue);
 
+      // 逆さま (180°) や横倒し (90°) では putDown を誤発火しないこと
+      for (var i = 0; i < 3; i++) {
+        expect(
+          detector.updateAccelerometer(x: 0, y: -9.8, z: 0, now: t0),
+          BodyPostureEvent.none,
+        );
+      }
+      expect(detector.isPickedUp, isTrue);
+      for (var i = 0; i < 3; i++) {
+        expect(
+          detector.updateAccelerometer(x: 0, y: 0, z: 9.8, now: t0),
+          BodyPostureEvent.none,
+        );
+      }
+      expect(detector.isPickedUp, isTrue);
+
       // 水平へ戻って 3 サンプル連続すると putDown
       expect(
         detector.updateAccelerometer(x: 0, y: 9.8, z: 0, now: t0),
@@ -117,6 +133,68 @@ void main() {
           now: t0.add(const Duration(milliseconds: 400)),
         ),
         BodyPostureEvent.shaken,
+      );
+
+      // 4秒クールダウン内の連続ピークは抑制される
+      for (var i = 0; i < 3; i++) {
+        expect(
+          detector.updateAccelerometer(
+            x: 0,
+            y: 19,
+            z: 0,
+            now: t0.add(Duration(milliseconds: 1000 + i * 100)),
+          ),
+          BodyPostureEvent.none,
+        );
+      }
+      // 4秒クールダウン経過後は再び shaken を検出できる
+      final afterCooldown = t0.add(const Duration(seconds: 5));
+      expect(
+        detector.updateAccelerometer(x: 0, y: 19, z: 0, now: afterCooldown),
+        BodyPostureEvent.none,
+      );
+      expect(
+        detector.updateAccelerometer(
+          x: 0,
+          y: 19,
+          z: 0,
+          now: afterCooldown.add(const Duration(milliseconds: 100)),
+        ),
+        BodyPostureEvent.none,
+      );
+      expect(
+        detector.updateAccelerometer(
+          x: 0,
+          y: 19,
+          z: 0,
+          now: afterCooldown.add(const Duration(milliseconds: 200)),
+        ),
+        BodyPostureEvent.shaken,
+      );
+
+      // minConfirmDuration 指定時は継続時間未満の瞬間衝撃で誤検知しない
+      final debounced = BodySenseDetector(
+        minConfirmDuration: const Duration(milliseconds: 200),
+      )..updateAccelerometer(x: 0, y: 9.8, z: 0, now: t0);
+      for (var i = 0; i < 4; i++) {
+        expect(
+          debounced.updateAccelerometer(
+            x: 7,
+            y: 7,
+            z: 0,
+            now: t0.add(Duration(milliseconds: i * 30)),
+          ),
+          BodyPostureEvent.none,
+        );
+      }
+      expect(
+        debounced.updateAccelerometer(
+          x: 7,
+          y: 7,
+          z: 0,
+          now: t0.add(const Duration(milliseconds: 250)),
+        ),
+        BodyPostureEvent.pickedUp,
       );
     });
 
@@ -256,7 +334,6 @@ void main() {
       );
 
       // 笑顔やハンドジェスチャー出現時は最短 1 秒で送信
-      final faceWithWave = FaceDetectionResult.none.copyWith();
       const waveFace = FaceDetectionResult(
         detected: true,
         centerX: 0.5,
@@ -266,13 +343,96 @@ void main() {
         dualCameraActive: true,
         activeCamera: 'front',
         handGesture: HandGesture.wave,
+        frontDepthMm: 900,
       );
-      expect(faceWithWave.handGesture, HandGesture.none);
+      final t7 = t6.add(const Duration(seconds: 1));
       expect(
         gate.shouldSendFrame(
-          now: t6.add(const Duration(seconds: 1)),
+          now: t7,
           baseIntervalSec: 2,
           face: waveFace,
+          spatialActive: false,
+          playActive: false,
+        ),
+        isTrue,
+      );
+
+      // 距離急変 (distChanged >= 160mm) でも最短間隔で即時送信
+      const closerFace = FaceDetectionResult(
+        detected: true,
+        centerX: 0.5,
+        centerY: 0.5,
+        width: 0.2,
+        height: 0.2,
+        dualCameraActive: true,
+        activeCamera: 'front',
+        handGesture: HandGesture.wave,
+        frontDepthMm: 650,
+      );
+      final t8 = t7.add(const Duration(seconds: 1));
+      expect(
+        gate.shouldSendFrame(
+          now: t8,
+          baseIntervalSec: 2,
+          face: closerFace,
+          spatialActive: false,
+          playActive: false,
+        ),
+        isTrue,
+      );
+
+      // spatialActive / playActive 時は 1 秒未満を間引き、1 秒経過で送信
+      expect(
+        gate.shouldSendFrame(
+          now: t8.add(const Duration(milliseconds: 500)),
+          baseIntervalSec: 2,
+          face: closerFace,
+          spatialActive: true,
+          playActive: false,
+        ),
+        isFalse,
+      );
+      final t9 = t8.add(const Duration(seconds: 1));
+      expect(
+        gate.shouldSendFrame(
+          now: t9,
+          baseIntervalSec: 2,
+          face: closerFace,
+          spatialActive: true,
+          playActive: false,
+        ),
+        isTrue,
+      );
+      final t10 = t9.add(const Duration(seconds: 1));
+      expect(
+        gate.shouldSendFrame(
+          now: t10,
+          baseIntervalSec: 2,
+          face: closerFace,
+          spatialActive: false,
+          playActive: true,
+        ),
+        isTrue,
+      );
+
+      // forceImmediate は 1 秒経過していれば静止シーンでも即時送信、reset() で初回状態へ復帰
+      expect(
+        gate.shouldSendFrame(
+          now: t10.add(const Duration(seconds: 1)),
+          baseIntervalSec: 2,
+          face: closerFace,
+          spatialActive: false,
+          playActive: false,
+          forceImmediate: true,
+        ),
+        isTrue,
+      );
+      gate.reset();
+      expect(
+        gate.shouldSendFrame(
+          now: t10.add(const Duration(seconds: 1)),
+          baseIntervalSec: 2,
+          face: FaceDetectionResult.none,
           spatialActive: false,
           playActive: false,
         ),
@@ -364,7 +524,6 @@ void main() {
       expect(parsed.handCenterX, 0.35);
       expect(parsed.handCenterY, 0.45);
       expect(parsed.handConfidence, 0.92);
-      expect(Uint8List(0), isEmpty);
     });
   });
 }

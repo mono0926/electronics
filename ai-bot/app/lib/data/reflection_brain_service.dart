@@ -302,6 +302,10 @@ class ReflectionBrainService({
     final textBuffer = StringBuffer();
     for (final part in parts) {
       if (part is Map<String, dynamic>) {
+        // Gemini 4 の思考パート（thought: true）を除外して構造化 JSON 本文のみを連結する
+        if (part['thought'] == true) {
+          continue;
+        }
         final text = part['text'];
         if (text is String && text.isNotEmpty) {
           textBuffer.write(text);
@@ -317,35 +321,54 @@ class ReflectionBrainService({
       return null;
     }
 
-    final title = (payload['diary_title'] as String? ?? '').trim();
-    final summary = (payload['diary_summary'] as String? ?? '').trim();
+    final title = _truncate(payload['diary_title'] as String? ?? '', 60);
+    final summary = _truncate(payload['diary_summary'] as String? ?? '', 360);
     if (summary.isEmpty) {
       return null;
     }
-    final mood = (payload['highlight_mood'] as String? ?? 'happy').trim();
+    const allowedMoods = {'happy', 'curious', 'sleepy', 'surprised', 'neutral'};
+    final rawMood = (payload['highlight_mood'] as String? ?? 'happy')
+        .trim()
+        .toLowerCase();
+    final mood = allowedMoods.contains(rawMood) ? rawMood : 'happy';
 
     final familyNotes = <String>[];
     final rawNotes = payload['family_notes'];
     if (rawNotes is List) {
       for (final note in rawNotes) {
+        if (familyNotes.length >= 8) {
+          break;
+        }
         if (note is String && note.trim().isNotEmpty) {
-          familyNotes.add(note.trim());
+          familyNotes.add(_truncate(note, 100));
         }
       }
     }
 
+    const allowedCategories = {'profile', 'preference', 'episode', 'rule'};
     final extractedFacts = <({String category, String content})>[];
     final rawFacts = payload['extracted_facts'];
     if (rawFacts is List) {
       for (final item in rawFacts) {
+        if (extractedFacts.length >= 5) {
+          break;
+        }
         if (item is Map) {
-          final factContent = (item['content'] as String? ?? '').trim();
+          final factContent = _truncate(
+            item['content'] as String? ?? '',
+            160,
+          );
           if (factContent.isEmpty) {
             continue;
           }
-          final rawCategory = (item['category'] as String? ?? 'episode').trim();
+          final rawCategory = (item['category'] as String? ?? 'episode')
+              .trim()
+              .toLowerCase();
+          final safeCategory = allowedCategories.contains(rawCategory)
+              ? rawCategory
+              : 'episode';
           extractedFacts.add((
-            category: rawCategory.isEmpty ? 'episode' : rawCategory,
+            category: safeCategory,
             content: factContent,
           ));
         }

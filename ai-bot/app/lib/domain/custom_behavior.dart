@@ -1,5 +1,33 @@
-import 'package:ai_bot_app/data/haptics_service.dart';
+import 'package:ai_bot_app/domain/haptic_pattern.dart';
 import 'package:ai_bot_app/domain/robot_mood.dart';
+
+double? _safeDouble(Object? raw) {
+  if (raw is num) {
+    final d = raw.toDouble();
+    return d.isFinite ? d : null;
+  }
+  if (raw is String) {
+    final d = double.tryParse(raw.trim());
+    return (d != null && d.isFinite) ? d : null;
+  }
+  return null;
+}
+
+int? _safeInt(Object? raw) => _safeDouble(raw)?.round();
+
+String _safeText(Object? raw, {required int maxLen, String fallback = ''}) {
+  if (raw is! String) {
+    return fallback;
+  }
+  final cleaned = raw
+      .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
+      .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
+      .trim();
+  if (cleaned.isEmpty) {
+    return fallback;
+  }
+  return cleaned.length > maxLen ? cleaned.substring(0, maxLen) : cleaned;
+}
 
 /// AI が動的に作曲するプロシージャル効果音ノート（RobotSoundSynthesizer 互換）。
 class const CustomToneNote({
@@ -9,12 +37,10 @@ class const CustomToneNote({
   final double gain = 0.85,
 }) {
   factory fromMap(Map<String, dynamic> raw) {
-    final start =
-        ((raw['start_hz'] ?? raw['startHz']) as num?)?.toDouble() ?? 523.25;
-    final end = ((raw['end_hz'] ?? raw['endHz']) as num?)?.toDouble() ?? start;
-    final dur =
-        ((raw['duration_ms'] ?? raw['durationMs']) as num?)?.round() ?? 120;
-    final g = (raw['gain'] as num?)?.toDouble() ?? 0.85;
+    final start = _safeDouble(raw['start_hz'] ?? raw['startHz']) ?? 523.25;
+    final end = _safeDouble(raw['end_hz'] ?? raw['endHz']) ?? start;
+    final dur = _safeInt(raw['duration_ms'] ?? raw['durationMs']) ?? 120;
+    final g = _safeDouble(raw['gain']) ?? 0.85;
     // 0Hz は休符として許可、可聴音は 120..2400Hz の安全帯域へクランプ
     final clampedStart = start <= 1.0 ? 0.0 : start.clamp(120.0, 2400.0);
     final clampedEnd = clampedStart <= 1.0 ? 0.0 : end.clamp(120.0, 2400.0);
@@ -39,21 +65,18 @@ sealed class const CustomChoreographyStep() {
   Map<String, dynamic> toJson();
 
   static CustomChoreographyStep? tryParse(Map<String, dynamic> raw) {
-    final type = (raw['type'] as String? ?? '')
-        .trim()
-        .toLowerCase()
-        .replaceAll('-', '_');
+    final type = _safeText(
+      raw['type'],
+      maxLen: 24,
+    ).toLowerCase().replaceAll('-', '_');
     switch (type) {
       case 'drive_arc' || 'drive' || 'move':
-        final left =
-            ((raw['left_pct'] ?? raw['leftPct']) as num?)?.round() ?? 0;
-        final right =
-            ((raw['right_pct'] ?? raw['rightPct']) as num?)?.round() ?? 0;
-        final dur =
-            ((raw['duration_ms'] ?? raw['durationMs']) as num?)?.round() ?? 300;
-        final stopMm =
-            ((raw['stop_at_obstacle_mm'] ?? raw['stopAtObstacleMm']) as num?)
-                ?.round();
+        final left = _safeInt(raw['left_pct'] ?? raw['leftPct']) ?? 0;
+        final right = _safeInt(raw['right_pct'] ?? raw['rightPct']) ?? 0;
+        final dur = _safeInt(raw['duration_ms'] ?? raw['durationMs']) ?? 300;
+        final stopMm = _safeInt(
+          raw['stop_at_obstacle_mm'] ?? raw['stopAtObstacleMm'],
+        );
         return CustomDriveArcStep(
           leftPct: left.clamp(-100, 100),
           rightPct: right.clamp(-100, 100),
@@ -61,19 +84,20 @@ sealed class const CustomChoreographyStep() {
           stopAtObstacleMm: stopMm?.clamp(150, 1200) ?? 220,
         );
       case 'turn':
-        final deg = (raw['degrees'] as num?)?.toDouble() ?? 0.0;
-        if (!deg.isFinite || deg.abs() < 3.0) {
+        final deg = _safeDouble(raw['degrees']);
+        if (deg == null || deg.abs() < 3.0) {
           return null;
         }
         return CustomTurnStep(deg.clamp(-360.0, 360.0));
       case 'wait' || 'pause':
-        final dur =
-            ((raw['duration_ms'] ?? raw['durationMs']) as num?)?.round() ?? 200;
+        final dur = _safeInt(raw['duration_ms'] ?? raw['durationMs']) ?? 200;
         return CustomWaitStep(dur.clamp(40, 2000));
       case 'mood' || 'expression':
-        final moodStr = (raw['mood'] as String? ?? 'happy')
-            .trim()
-            .toLowerCase();
+        final moodStr = _safeText(
+          raw['mood'],
+          maxLen: 24,
+          fallback: 'happy',
+        ).toLowerCase();
         final mood = RobotMood.values.firstWhere(
           (m) => m.name == moodStr,
           orElse: () => RobotMood.happy,
@@ -148,22 +172,35 @@ class const CustomBehaviorPlan({
 }) {
   /// AI ツール引数または永続化 JSON から安全制約付きでプランを構築する。
   factory fromMap(Map<String, dynamic> raw) {
-    final rawName = (raw['name'] as String? ?? 'オリジナルアクション').trim();
-    final name = rawName.isEmpty ? 'オリジナルアクション' : rawName;
-    final rawEmoji =
-        ((raw['thought_emoji'] ?? raw['thoughtEmoji']) as String? ?? '✨')
-            .trim();
-    final rawThought =
-        ((raw['thought_text'] ?? raw['thoughtText']) as String? ?? name).trim();
-    final moodStr = (raw['mood'] as String? ?? 'happy').trim().toLowerCase();
+    final name = _safeText(
+      raw['name'],
+      maxLen: 48,
+      fallback: 'オリジナルアクション',
+    );
+    final rawEmoji = _safeText(
+      raw['thought_emoji'] ?? raw['thoughtEmoji'],
+      maxLen: 8,
+      fallback: '✨',
+    );
+    final rawThought = _safeText(
+      raw['thought_text'] ?? raw['thoughtText'],
+      maxLen: 80,
+      fallback: name,
+    );
+    final moodStr = _safeText(
+      raw['mood'],
+      maxLen: 24,
+      fallback: 'happy',
+    ).toLowerCase();
     final mood = RobotMood.values.firstWhere(
       (m) => m.name == moodStr,
       orElse: () => RobotMood.happy,
     );
-    final hapticRaw = (raw['haptic'] as String? ?? 'gentlePulse')
-        .trim()
-        .toLowerCase()
-        .replaceAll('_', '');
+    final hapticRaw = _safeText(
+      raw['haptic'],
+      maxLen: 24,
+      fallback: 'gentlePulse',
+    ).toLowerCase().replaceAll('_', '');
     final haptic = switch (hapticRaw) {
       'purr' => PetHapticPattern.purr,
       'gentlepulse' => PetHapticPattern.gentlePulse,
@@ -209,13 +246,7 @@ class const CustomBehaviorPlan({
         if (step == null) {
           continue;
         }
-        final estMs = switch (step) {
-          CustomDriveArcStep() => step.durationMs,
-          CustomWaitStep() => step.durationMs,
-          CustomTurnStep() =>
-            (step.degrees.abs() * 10).round().clamp(150, 2200),
-          CustomMoodStep() => 0,
-        };
+        final estMs = _estimateStepDurationMs(step);
         if (totalDurationMs + estMs > maxTotalDurationMs) {
           break;
         }
@@ -225,12 +256,12 @@ class const CustomBehaviorPlan({
     }
 
     final saveFlag = (raw['save_as_skill'] ?? raw['saveAsSkill']) == true;
-    final desc = (raw['description'] as String? ?? '').trim();
+    final desc = _safeText(raw['description'], maxLen: 160);
 
     return CustomBehaviorPlan(
       name: name,
-      thoughtEmoji: rawEmoji.isEmpty ? '✨' : rawEmoji,
-      thoughtText: rawThought.isEmpty ? name : rawThought,
+      thoughtEmoji: rawEmoji,
+      thoughtText: rawThought,
       mood: mood,
       haptic: haptic,
       soundNotes: List.unmodifiable(notes),
@@ -244,15 +275,20 @@ class const CustomBehaviorPlan({
   static const int maxTotalDurationMs = 12000;
   static const int maxToneNotes = 12;
 
+  static int _estimateStepDurationMs(CustomChoreographyStep step) =>
+      switch (step) {
+        CustomDriveArcStep() => step.durationMs,
+        CustomWaitStep() => step.durationMs,
+        // _performGyroTurn の実最大タイムアウト (deg * 22ms, max 6500ms) に整合させ
+        // 360° 旋回の連続投入で 12 秒エンベロープを突破できないようにする
+        CustomTurnStep() => (step.degrees.abs() * 22).round().clamp(300, 6500),
+        CustomMoodStep() => 0,
+      };
+
   int get estimatedTotalDurationMs {
     var sum = 0;
     for (final step in steps) {
-      sum += switch (step) {
-        CustomDriveArcStep() => step.durationMs,
-        CustomWaitStep() => step.durationMs,
-        CustomTurnStep() => (step.degrees.abs() * 10).round().clamp(150, 2200),
-        CustomMoodStep() => 0,
-      };
+      sum += _estimateStepDurationMs(step);
     }
     return sum;
   }

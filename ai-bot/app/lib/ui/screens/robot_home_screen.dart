@@ -63,6 +63,7 @@ class _RobotHomeScreenState() extends State<RobotHomeScreen> {
           ),
           _AmbientAuraLayer(touchPulse: _touchPulse),
           const _OledSleepDimmer(),
+          const _CompanionThoughtLayer(),
           _TopStatusBar(showOverlay: _showOverlay),
           _BottomTranscriptLayer(showOverlay: _showOverlay),
           _BottomActionButtons(
@@ -115,6 +116,36 @@ class const _AmbientAuraLayer({
       touchPulse: touchPulse,
       isNightMode: aura.isNightMode,
       isCharging: aura.isCharging,
+      showThoughtBubble: false,
+    );
+  }
+}
+
+class const _CompanionThoughtLayer() extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final data = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          activeThought: ui.activeThought,
+          mood: ui.mood,
+          isBeingPetted: ui.isBeingPetted,
+          isPickedUp: ui.isPickedUp,
+          isNightMode: ui.isNightMode,
+          isCharging: ui.deviceEnv.isCharging,
+        ),
+      ),
+    );
+    final accentColor = computeAmbientAuraColor(
+      mood: data.mood,
+      isBeingPetted: data.isBeingPetted,
+      isPickedUp: data.isPickedUp,
+      isNightMode: data.isNightMode,
+      isCharging: data.isCharging,
+    );
+    return CompanionThoughtBubble(
+      activeThought: data.activeThought,
+      accentColor: accentColor,
     );
   }
 }
@@ -314,14 +345,20 @@ class _RobotFaceLayerState() extends ConsumerState<_RobotFaceLayer> {
 class const _OledSleepDimmer() extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isSleepy = ref.watch(
-      robotControllerProvider.select((ui) => ui.mood == RobotMood.sleepy),
+    final dim = ref.watch(
+      robotControllerProvider.select(
+        (ui) => (
+          isSleepy: ui.mood == RobotMood.sleepy,
+          isNightMode: ui.isNightMode,
+        ),
+      ),
     );
+    // ナイトモード時は AmbientAuraOverlay の夜スクリムと二重に暗くしない
     return Positioned.fill(
       child: IgnorePointer(
         child: AnimatedOpacity(
           key: const Key('oled_sleep_dimmer'),
-          opacity: isSleepy ? 0.56 : 0.0,
+          opacity: (dim.isSleepy && !dim.isNightMode) ? 0.56 : 0.0,
           duration: const Duration(milliseconds: 600),
           child: const ColoredBox(color: Colors.black),
         ),
@@ -530,6 +567,7 @@ class const _TopStatusBar({required final bool showOverlay})
                             HideAndSeekPhase.counting => 'かくれんぼ待機',
                             HideAndSeekPhase.searching => 'かくれんぼ探索',
                             HideAndSeekPhase.verifyingTarget => '本人確認中',
+                            HideAndSeekPhase.celebratingNext => '次の人を探すよ',
                             HideAndSeekPhase.found => 'みーつけた！',
                             HideAndSeekPhase.returningHome => '帰還中',
                             HideAndSeekPhase.inactive => '',
@@ -1120,8 +1158,19 @@ class const _ControlDrawer() extends ConsumerWidget {
                             child: CircularProgressIndicator(strokeWidth: 1.8),
                           )
                         : null,
-                    label: Text(drawer.isReflecting ? '執筆中' : '📖 日記'),
-                    onPressed: drawer.isReflecting
+                    label: Text(
+                      drawer.isReflecting
+                          ? '執筆中'
+                          : (drawer.settings.reflectionEnabled
+                                ? '📖 日記'
+                                : '📖 日記(OFF)'),
+                    ),
+                    tooltip: drawer.settings.reflectionEnabled
+                        ? '今日の思い出日記を書く'
+                        : '設定で思い出日記がオフになっています',
+                    onPressed:
+                        (!drawer.settings.reflectionEnabled ||
+                            drawer.isReflecting)
                         ? null
                         : () => unawaited(ctrl.runBackgroundReflection()),
                   ),

@@ -91,6 +91,14 @@ void main() {
         expect(legacySpeech.containsKey('languageCode'), isFalse);
         expect(legacySetup.containsKey('proactivity'), isFalse);
 
+        // proactiveVideoEnabled: false の場合は proactiveVideo キーを省略する
+        final quietVideoSetup =
+            GeminiLiveProtocol.buildSetupMessage(
+                  proactiveVideoEnabled: false,
+                )['setup']
+                as Map<String, dynamic>;
+        expect(quietVideoSetup['proactivity'], {'proactiveAudio': true});
+
         final expectedByStyle = <FaceStyle, (String voice, String keyword)>{
           FaceStyle.catRive: ('Leda', 'みみちゃん'),
           FaceStyle.catIllust: ('Leda', '〜にゃん'),
@@ -323,6 +331,60 @@ void main() {
         isTrue,
       );
     });
+
+    test(
+      'configureSessionOptions updates setup frame and sendContextNote sends '
+      'turnComplete=false clientContent',
+      () async {
+        final fakeSink = _FakeWebSocketSink();
+        final incoming = StreamController<dynamic>.broadcast();
+        final fakeChannel = _FakeWebSocketChannel(
+          stream: incoming.stream,
+          sink: fakeSink,
+        );
+        final svc = GeminiLiveService(channelFactory: (_) => fakeChannel);
+        addTearDown(() async {
+          await incoming.close();
+          await fakeSink.close();
+          await svc.dispose();
+        });
+
+        svc.configureSessionOptions(
+          proactiveVideoEnabled: false,
+          liveContextBlock: '【テストコンテキスト】ナイトモード中',
+        );
+        final connectFuture = svc.connect(apiKey: 'test-key');
+        await Future<void>.delayed(Duration.zero);
+        incoming.add(jsonEncode({'setupComplete': <String, dynamic>{}}));
+        expect(await connectFuture, isTrue);
+
+        final setupPayload =
+            jsonDecode(fakeSink.added.first as String) as Map<String, dynamic>;
+        final setup = setupPayload['setup'] as Map<String, dynamic>;
+        expect(setup['proactivity'], {'proactiveAudio': true});
+        final sysText =
+            (((setup['systemInstruction'] as Map<String, dynamic>)['parts']
+                        as List<dynamic>)
+                    .first
+                as Map<String, dynamic>)['text'] as String;
+        expect(sysText, contains('ナイトモード中'));
+
+        svc.sendContextNote('[環境] 暗くなったよ');
+        final notePayload =
+            jsonDecode(fakeSink.added.last as String) as Map<String, dynamic>;
+        final clientContent =
+            notePayload['clientContent'] as Map<String, dynamic>;
+        expect(clientContent['turnComplete'], isFalse);
+        final turnParts =
+            ((clientContent['turns'] as List<dynamic>).first
+                    as Map<String, dynamic>)['parts']
+                as List<dynamic>;
+        expect(
+          (turnParts.first as Map<String, dynamic>)['text'],
+          '[環境] 暗くなったよ',
+        );
+      },
+    );
   });
 }
 

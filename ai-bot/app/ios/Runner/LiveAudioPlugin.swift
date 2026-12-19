@@ -394,6 +394,8 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var previewSfxEngine: AVAudioEngine?
   private var previewSfxPlayer: AVAudioPlayerNode?
   private var previewSfxStopItem: DispatchWorkItem?
+  private var previewSfxOwnsSession = false
+  private var sfxSuppressEpoch: UInt64 = 0
   private var activeTapConverter: TapAudioConverter?
   private var activeLevelMonitor: TapLevelMonitor?
   private let outputLevelHandler = OutputLevelStreamHandler()
@@ -609,7 +611,10 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     audioQueue.asyncAfter(deadline: .now() + delaySec, execute: item)
   }
 
-  private func teardownPreviewSfxLocked() {
+  private func teardownPreviewSfxLocked(
+    expectedSuppressEpoch: UInt64? = nil,
+    clearSuppression: Bool = true
+  ) {
     previewSfxStopItem?.cancel()
     previewSfxStopItem = nil
     try? ObjCGuard.run("teardownPreviewSfx") { [weak self] in
@@ -624,6 +629,20 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
     previewSfxPlayer = nil
     previewSfxEngine = nil
+    if previewSfxOwnsSession {
+      previewSfxOwnsSession = false
+      if AudioSessionCoordinator.shared.release(.previewSfx) {
+        try? AVAudioSession.sharedInstance().setActive(
+          false,
+          options: [.notifyOthersOnDeactivation]
+        )
+      }
+    }
+    if clearSuppression,
+      expectedSuppressEpoch == nil || sfxSuppressEpoch == expectedSuppressEpoch
+    {
+      AmbientSoundClassifier.shared.setSfxSuppressed(false)
+    }
   }
 
   private func teardownEngineLocked() {
@@ -631,6 +650,12 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     restartWorkItem = nil
     playbackScheduleEpoch &+= 1
     pendingScheduledBuffers = 0
+    if previewSfxEngine == nil {
+      sfxSuppressEpoch &+= 1
+      AmbientSoundClassifier.shared.setSfxSuppressed(false)
+    }
+    AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
+    AmbientSoundClassifier.shared.reset()
     if let obs = configChangeObserver {
       NotificationCenter.default.removeObserver(obs)
       configChangeObserver = nil
@@ -848,6 +873,8 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       guard let self = self else { return }
       self.isCapturing = false
       self.teardownEngineLocked()
+      AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
+      AmbientSoundClassifier.shared.reset()
       if AudioSessionCoordinator.shared.release(.liveAudio) {
         try? AVAudioSession.sharedInstance().setActive(
           false,
@@ -906,18 +933,19 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         }
         let expectedEpoch = self.playbackScheduleEpoch
         self.pendingScheduledBuffers += 1
-        AmbientSoundClassifier.shared.setSuppressed(true)
+        AmbientSoundClassifier.shared.setLiveSpeechSuppressed(true)
+        weak var weakSelf = self
         do {
           try ObjCGuard.run("schedulePcmBuffer") {
             if !player.isPlaying {
               player.play()
             }
-            player.scheduleBuffer(pcmBuffer) { [weak self] in
-              self?.audioQueue.async {
-                guard let self = self, self.playbackScheduleEpoch == expectedEpoch else { return }
+            player.scheduleBuffer(pcmBuffer) {
+              weakSelf?.audioQueue.async {
+                guard let self = weakSelf, self.playbackScheduleEpoch == expectedEpoch else { return }
                 self.pendingScheduledBuffers = max(0, self.pendingScheduledBuffers - 1)
                 if self.pendingScheduledBuffers == 0 {
-                  AmbientSoundClassifier.shared.setSuppressed(false)
+                  AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
                 }
               }
             }
@@ -926,7 +954,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           if self.playbackScheduleEpoch == expectedEpoch {
             self.pendingScheduledBuffers = max(0, self.pendingScheduledBuffers - 1)
             if self.pendingScheduledBuffers == 0 {
-              AmbientSoundClassifier.shared.setSuppressed(false)
+              AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
             }
           }
         }
@@ -943,7 +971,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       }
       self.playbackScheduleEpoch &+= 1
       self.pendingScheduledBuffers = 0
-      AmbientSoundClassifier.shared.setSuppressed(false)
+      AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
       try? ObjCGuard.run("clearPlayback") {
         player.stop()
       }
@@ -1022,23 +1050,48 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         engine.isRunning,
         let sfxPlayer = self.sfxPlayerNode
       {
-        try? ObjCGuard.run("playLiveSfx") {
-          if !sfxPlayer.isPlaying {
-            sfxPlayer.play()
+        self.sfxSuppressEpoch &+= 1
+        let expectedEpoch = self.sfxSuppressEpoch
+        AmbientSoundClassifier.shared.setSfxSuppressed(true)
+        do {
+          try ObjCGuard.run("playLiveSfx") {
+            if !sfxPlayer.isPlaying {
+              sfxPlayer.play()
+            }
+            sfxPlayer.scheduleBuffer(rendered.buffer, completionHandler: nil)
           }
-          sfxPlayer.scheduleBuffer(rendered.buffer, completionHandler: nil)
+          self.audioQueue.asyncAfter(
+            deadline: .now() + rendered.totalDurationSec + 0.35
+          ) { [weak self] in
+            guard let self = self, self.sfxSuppressEpoch == expectedEpoch else { return }
+            AmbientSoundClassifier.shared.setSfxSuppressed(false)
+          }
+        } catch {
+          if self.sfxSuppressEpoch == expectedEpoch {
+            AmbientSoundClassifier.shared.setSfxSuppressed(false)
+          }
+          NSLog("[LiveAudioPlugin] Live SFX failed: %@", error.localizedDescription)
         }
         DispatchQueue.main.async { result(nil) }
         return
       }
 
       // Case B: Live 非稼働時は軽量一時エンジンで再生（WakeWord セッションは絶対に上書きしない）
-      self.teardownPreviewSfxLocked()
-      let owner = AudioSessionCoordinator.shared.currentOwner
-      if owner == .none {
+      self.teardownPreviewSfxLocked(clearSuppression: false)
+      self.sfxSuppressEpoch &+= 1
+      let expectedEpoch = self.sfxSuppressEpoch
+      AmbientSoundClassifier.shared.setSfxSuppressed(true)
+      if AudioSessionCoordinator.shared.acquire(.previewSfx) {
+        self.previewSfxOwnsSession = true
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-        try? session.setActive(true)
+        do {
+          try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+          try session.setActive(true)
+        } catch {
+          NSLog("[LiveAudioPlugin] Preview SFX failed: %@", error.localizedDescription)
+          self.previewSfxOwnsSession = false
+          _ = AudioSessionCoordinator.shared.release(.previewSfx)
+        }
       }
 
       let tempEngine = AVAudioEngine()
@@ -1058,7 +1111,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         self.previewSfxEngine = tempEngine
         self.previewSfxPlayer = tempPlayer
         let stopItem = DispatchWorkItem { [weak self] in
-          self?.teardownPreviewSfxLocked()
+          self?.teardownPreviewSfxLocked(expectedSuppressEpoch: expectedEpoch)
         }
         self.previewSfxStopItem = stopItem
         self.audioQueue.asyncAfter(
@@ -1066,6 +1119,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           execute: stopItem
         )
       } catch {
+        NSLog("[LiveAudioPlugin] Preview SFX failed: %@", error.localizedDescription)
         try? ObjCGuard.run("cleanupFailedPreviewSfx") {
           tempPlayer.stop()
           if tempEngine.isRunning {
@@ -1073,6 +1127,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           }
           tempEngine.reset()
         }
+        self.teardownPreviewSfxLocked(expectedSuppressEpoch: expectedEpoch)
       }
       DispatchQueue.main.async { result(nil) }
   }

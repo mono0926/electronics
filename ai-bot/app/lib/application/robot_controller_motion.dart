@@ -21,6 +21,12 @@ extension RobotControllerMotion on RobotController {
 
     final target = _targetYawDeg;
     if (target != null && _ui.isTurning) {
+      if (_ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive ||
+          _ui.isPickedUp) {
+        _finishGyroTurn();
+        return;
+      }
       final remaining = target - _integratedYawDeg;
       final cmd = MotionController.computeTurnVelocity(
         remaining,
@@ -70,7 +76,10 @@ extension RobotControllerMotion on RobotController {
     double degrees, {
     bool updateBanner = true,
   }) async {
-    if (epoch != _sequenceEpoch) {
+    if (epoch != _sequenceEpoch ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive ||
+        _ui.isPickedUp) {
       return;
     }
     _finishGyroTurn();
@@ -195,7 +204,11 @@ extension RobotControllerMotion on RobotController {
       return;
     }
     _cancelSpatialNavigation();
-    _actionQueue.addAll(actions);
+    const maxQueuedActions = 24;
+    final capacity = maxQueuedActions - _actionQueue.length;
+    if (capacity > 0) {
+      _actionQueue.addAll(actions.take(capacity));
+    }
     _ui = _ui.copyWith(queuedActionCount: _actionQueue.length);
     if (_isDrainingQueue) {
       return;
@@ -244,20 +257,17 @@ extension RobotControllerMotion on RobotController {
 
     const pollMs = 50;
     const dtSec = pollMs / 1000.0;
-    final targetCmd = MotorCommand(drive.leftPct, drive.rightPct);
-    var ramped = drive.durationMs <= 160
-        ? targetCmd
-        : _velocityRamper.step(targetCmd, dtSec: dtSec);
-    var lastLeft = ramped.leftPct;
-    var lastRight = ramped.rightPct;
-    await sendMotor(lastLeft, lastRight);
+    var sentAny = false;
+    var lastLeft = 0;
+    var lastRight = 0;
     var elapsedMs = 0;
     var lastRefreshMs = 0;
     while (elapsedMs < drive.durationMs &&
         epoch == _sequenceEpoch &&
         _ref.mounted) {
-      // ファーム側ガード作動（段差・衝突・ESTOP）を検知したら即座に打ち切る
-      if (_ui.telemetry.isCliffBlocked ||
+      // 全安全ガード（持ち上げ・段差・ESTOP・衝突・目標距離・障害物距離）を初回モーター送信前に評価する
+      if (_ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
           _ui.telemetry.isEstopActive ||
           (!drive.checkRear && _ui.telemetry.isFrontBlocked) ||
           (drive.checkRear && _ui.telemetry.isRearBlocked)) {
@@ -297,11 +307,14 @@ extension RobotControllerMotion on RobotController {
       final goalCmd = (drive.durationMs > 240 && remainingMs <= 120)
           ? MotorCommand((desiredL * 0.4).round(), (desiredR * 0.4).round())
           : MotorCommand(desiredL, desiredR);
-      ramped = drive.durationMs <= 160
+      final ramped = drive.durationMs <= 160
           ? goalCmd
           : _velocityRamper.step(goalCmd, dtSec: dtSec);
       var refreshedThisTick = false;
-      if (ramped.leftPct != lastLeft || ramped.rightPct != lastRight) {
+      if (!sentAny ||
+          ramped.leftPct != lastLeft ||
+          ramped.rightPct != lastRight) {
+        sentAny = true;
         lastLeft = ramped.leftPct;
         lastRight = ramped.rightPct;
         await sendMotor(lastLeft, lastRight);
@@ -319,7 +332,9 @@ extension RobotControllerMotion on RobotController {
     }
     if (epoch == _sequenceEpoch && _ref.mounted) {
       _velocityRamper.emergencyStop();
-      await sendMotor(0, 0);
+      if (sentAny) {
+        await sendMotor(0, 0);
+      }
     }
   }
 

@@ -24,6 +24,7 @@ class const HideAndSeekOverlay({
       HideAndSeekPhase.counting => (Colors.indigo, '🙈 かくれんぼ待機'),
       HideAndSeekPhase.searching => (Colors.deepOrange, '🔍 鬼が探索中'),
       HideAndSeekPhase.verifyingTarget => (Colors.purple, '🔎 本人確認中'),
+      HideAndSeekPhase.celebratingNext => (Colors.pinkAccent, '🎉 次の人を探すよ'),
       HideAndSeekPhase.found =>
         hideAndSeek.foundSource == HideAndSeekFoundSource.none
             ? (Colors.amber.shade800, '⏰ タイムアップ')
@@ -83,6 +84,9 @@ class const HideAndSeekOverlay({
             HideAndSeekPhase.verifyingTarget => _buildSearchingBody(
               hideAndSeek,
               isDemoMode: isDemoMode,
+            ),
+            HideAndSeekPhase.celebratingNext => _buildCelebratingNextBody(
+              hideAndSeek,
             ),
             HideAndSeekPhase.found => _buildFoundBody(
               hideAndSeek,
@@ -184,6 +188,32 @@ class const HideAndSeekOverlay({
             onTap: onStop,
           ),
         ],
+      ),
+    ];
+  }
+
+  List<Widget> _buildCelebratingNextBody(HideAndSeekState hs) {
+    return [
+      Text(
+        '${hs.foundCount}人目みーつけた！次を探しに行くよ！',
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      if (hs.targetCount > 1) ...[
+        const SizedBox(height: 2),
+        Text(
+          '進行状況: ${hs.foundCount}/${hs.targetCount}人 発見',
+          style: const TextStyle(color: Colors.white70, fontSize: 10),
+        ),
+      ],
+      const SizedBox(height: 6),
+      _HudChipButton(
+        label: 'やめる',
+        color: Colors.blueGrey,
+        onTap: onStop,
       ),
     ];
   }

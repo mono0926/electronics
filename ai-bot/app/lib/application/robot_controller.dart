@@ -138,6 +138,14 @@ final lifeTickDurationProvider = Provider<Duration>(
   (ref) => const Duration(seconds: 4),
 );
 
+final bodySenseConfirmDurationProvider = Provider<Duration>(
+  (ref) => const Duration(milliseconds: 200),
+);
+
+final rpsCooldownDurationProvider = Provider<Duration>(
+  (ref) => const Duration(milliseconds: 1200),
+);
+
 final accelerometerStreamProvider = Provider<Stream<AccelerometerEvent>>(
   (ref) => accelerometerEventStream(),
 );
@@ -205,6 +213,8 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Timer? _hideAndSeekTimer;
   Timer? _hideVerifyTimeoutTimer;
+  Timer? _hideNextSearchTimer;
+  int _hidePatrolEpoch = 0;
   DateTime? _hideAndSeekVerifyIgnoreUntil;
   final HideAndSeekDetectionFilter _hideAndSeekDetectionFilter =
       HideAndSeekDetectionFilter();
@@ -218,12 +228,17 @@ class RobotController() extends Notifier<RobotUiState> {
   Timer? _lifeTimer;
   Timer? _thoughtClearTimer;
   Timer? _playTimer;
+  Timer? _handGestureClearTimer;
   int _playEpoch = 0;
-  final BodySenseDetector _bodySense = BodySenseDetector();
+  BodySenseDetector _bodySense = BodySenseDetector();
   final SmoothVelocityRamper _velocityRamper = SmoothVelocityRamper();
   final VisualChangeGate _visualGate = VisualChangeGate();
   final StillnessMotionDetector _darumaMotion = StillnessMotionDetector();
   DateTime _lastLifeTickAt = DateTime.now();
+  DateTime _lastUserInteractionAt = DateTime.now();
+  double _smoothedCameraBrightness = 0.5;
+  SpatialPose? _lastWaypointCalcPose;
+  final Set<String> _filingCapabilityGapIds = {};
   DateTime? _lastAutonomousActionAt;
   DateTime? _lastProactiveCueAt;
   DateTime? _lastHandGestureAt;
@@ -285,10 +300,16 @@ class RobotController() extends Notifier<RobotUiState> {
   CharacterPersona? _activeWakePersona;
   String? _pendingResumptionHandle;
   Future<void> _settingsSaveQueue = Future<void>.value();
+  Future<void> _memorySaveQueue = Future<void>.value();
   Future<void> _toolCallQueue = Future<void>.value();
+  int _inFlightToolCalls = 0;
+  int _toolStopEpoch = 0;
 
   @override
   RobotUiState build() {
+    _bodySense = BodySenseDetector(
+      minConfirmDuration: ref.read(bodySenseConfirmDurationProvider),
+    );
     final camera = ref.read(dualCameraServiceProvider);
     final audio = ref.read(liveAudioServiceProvider);
     final spatial = ref.read(arkitSpatialServiceProvider);
@@ -296,6 +317,31 @@ class RobotController() extends Notifier<RobotUiState> {
     ref.onDispose(() => _cleanup(camera, audio, spatial, wakeWord));
     unawaited(_initialize());
     return RobotUiState.initial();
+  }
+
+  /// メモリの並行書き込み競合による古いデータ上書きを防ぐため、直列キュー経由で永続化する。
+  Future<void> _persistMemorySnapshot() {
+    final snapshot = _memorySnapshot;
+    return _memorySaveQueue = _memorySaveQueue
+        .then((_) async {
+          if (!ref.mounted) {
+            return;
+          }
+          await _memoryRepo.save(snapshot);
+        })
+        .catchError((Object err, StackTrace _) {
+          debugPrint('[RobotController] Memory save failed: $err');
+        });
+  }
+
+  Future<void> _clearMemoryStorage() {
+    return _memorySaveQueue = _memorySaveQueue
+        .then((_) async {
+          await _memoryRepo.clear();
+        })
+        .catchError((Object err, StackTrace _) {
+          debugPrint('[RobotController] Memory clear failed: $err');
+        });
   }
 
   RobotUiState get _ui => state;
@@ -561,8 +607,13 @@ class RobotController() extends Notifier<RobotUiState> {
         unawaited(_enqueueThermalChange(level));
       });
       _ambientSoundSub = _ambientSound.soundStream.listen(_onAmbientSoundEvent);
+      final initialThermalPaused = ThermalPolicy.forLevel(
+        state.thermalLevel,
+      ).pauseSpatialExploration;
       unawaited(
-        _ambientSound.setEnabled(enabled: loadedSettings.ambientSoundEnabled),
+        _ambientSound.setEnabled(
+          enabled: loadedSettings.ambientSoundEnabled && !initialThermalPaused,
+        ),
       );
       _deviceEnvSub = _deviceEnv.envStream.listen(_onDeviceEnvironmentUpdated);
       final initialEnv = await _deviceEnv.currentEnvironment();
@@ -632,6 +683,7 @@ class RobotController() extends Notifier<RobotUiState> {
           state.followMode != FollowMode.off ||
           state.spatial.isActive ||
           state.hideAndSeek.isActive ||
+          state.playActivity.isActive ||
           _isDrainingQueue) {
         return;
       }
@@ -679,8 +731,9 @@ class RobotController() extends Notifier<RobotUiState> {
 
   void _onFaceUpdated(FaceDetectionResult face) {
     if (face.sessionInterrupted) {
-      // カメラ中断時は盲目走行を防ぐため進行中の駆動・追従・かくれんぼを即座に安全停止する
+      // カメラ中断時は盲目走行を防ぐため進行中の駆動・追従・かくれんぼ・遊びを即座に安全停止する
       _cancelHideAndSeekSync(stopSpatial: true);
+      _cancelPlayActivityTimers();
       _cancelQueuedActions();
       _cancelSpatialNavigation();
       unawaited(sendMotor(0, 0));
@@ -689,6 +742,7 @@ class RobotController() extends Notifier<RobotUiState> {
         followMode: FollowMode.off,
         isSearchingTarget: false,
         hideAndSeek: const HideAndSeekState(),
+        playActivity: const PlayActivityState(),
         statusBanner: '熱保護等でカメラが一時中断したため停止しました（省電力シングル切替推奨）',
       );
       return;
@@ -708,6 +762,7 @@ class RobotController() extends Notifier<RobotUiState> {
         faceWidth: face.width,
         personHeight: face.height,
         seenFromRear: !face.sourceIsFront,
+        recognizedPersonName: face.recognizedPersonName,
       );
     }
 
@@ -717,10 +772,17 @@ class RobotController() extends Notifier<RobotUiState> {
           state.thermalLevel == DeviceThermalLevel.critical;
       if (!_wasPersonVisible &&
           !isThermalCritical &&
+          !state.isNightMode &&
           state.settings.autonomousLifeEnabled &&
+          state.followMode == FollowMode.off &&
+          !state.spatial.isActive &&
           !state.hideAndSeek.isActive &&
           !state.playActivity.isActive &&
-          !state.isPickedUp) {
+          !state.isPickedUp &&
+          !_isDrainingQueue &&
+          !state.isTurning &&
+          state.mood != RobotMood.speaking &&
+          !state.isBeingPetted) {
         final now = DateTime.now();
         final decision = AutonomousLifePlanner.decideNext(
           drives: state.drives,
@@ -730,7 +792,7 @@ class RobotController() extends Notifier<RobotUiState> {
           isLiveConnected: _live.isConnected,
           canMoveSafely:
               !state.telemetry.isCliffBlocked && !state.telemetry.isEstopActive,
-          sinceLastInteraction: now.difference(_lastActivityAt),
+          sinceLastInteraction: now.difference(_lastUserInteractionAt),
           sinceLastAutonomousAction: _lastAutonomousActionAt != null
               ? now.difference(_lastAutonomousActionAt!)
               : const Duration(minutes: 5),
@@ -743,12 +805,14 @@ class RobotController() extends Notifier<RobotUiState> {
       _wasPersonVisible = true;
       if (state.mood == RobotMood.sleepy &&
           !state.liveConnected &&
+          !state.isNightMode &&
           !isThermalCritical) {
         state = state.copyWith(
           mood: RobotMood.happy,
           statusBanner: _defaultBanner(state.settings),
         );
       } else if (!isThermalCritical &&
+          !state.isNightMode &&
           state.mood != RobotMood.sleepy &&
           face.sourceIsFront &&
           face.isSmiling &&
@@ -793,6 +857,10 @@ class RobotController() extends Notifier<RobotUiState> {
       );
       if (face.handGesture != HandGesture.none) {
         _handleHandGesture(face.handGesture);
+      } else if (state.latestHandGesture != HandGesture.none) {
+        _handGestureClearTimer?.cancel();
+        _handGestureClearTimer = null;
+        state = state.copyWith(latestHandGesture: HandGesture.none);
       }
       if (face.bodyPose != BodyPoseAction.none) {
         _handleBodyPose(face.bodyPose);
@@ -933,6 +1001,9 @@ class RobotController() extends Notifier<RobotUiState> {
       if (state.hideAndSeek.isActive) {
         await stopHideAndSeek();
       }
+      if (state.playActivity.isActive) {
+        await stopPlayActivity();
+      }
       if (state.spatial.isActive) {
         await stopSpatialExploration();
       }
@@ -1014,6 +1085,7 @@ class RobotController() extends Notifier<RobotUiState> {
     final prevPin = state.settings.blePin;
     final prevAmbientSound = state.settings.ambientSoundEnabled;
     final prevNightAuto = state.settings.nightModeAutoEnabled;
+    final prevProactiveVideo = state.settings.proactiveVideoEnabled;
     state = state.copyWith(settings: next);
 
     _settingsSaveQueue = _settingsSaveQueue.then((_) async {
@@ -1049,8 +1121,24 @@ class RobotController() extends Notifier<RobotUiState> {
         !state.spatial.isActive) {
       await _startCameraIfPermitted(next);
     }
+    if (prevProactiveVideo != next.proactiveVideoEnabled) {
+      _live.configureSessionOptions(
+        proactiveVideoEnabled: next.proactiveVideoEnabled,
+      );
+      _visualGate.reset();
+      if (state.liveConnected) {
+        _restartLiveVideoTimer();
+      }
+    }
     if (prevAmbientSound != next.ambientSoundEnabled && !kIsWeb) {
-      unawaited(_ambientSound.setEnabled(enabled: next.ambientSoundEnabled));
+      final thermalPaused = ThermalPolicy.forLevel(
+        state.thermalLevel,
+      ).pauseSpatialExploration;
+      unawaited(
+        _ambientSound.setEnabled(
+          enabled: next.ambientSoundEnabled && !thermalPaused,
+        ),
+      );
     }
     if (prevNightAuto != next.nightModeAutoEnabled) {
       _syncNightMode();
@@ -1093,14 +1181,17 @@ class RobotController() extends Notifier<RobotUiState> {
     _wakeWordEpoch++;
     _navEpoch++;
     _hideAndSeekEpoch++;
+    _hidePatrolEpoch++;
     _playEpoch++;
     _isNavigating = false;
     _wantsLiveSession = false;
     _hideAndSeekTimer?.cancel();
     _hideVerifyTimeoutTimer?.cancel();
+    _hideNextSearchTimer?.cancel();
     _lifeTimer?.cancel();
     _thoughtClearTimer?.cancel();
     _playTimer?.cancel();
+    _handGestureClearTimer?.cancel();
     _completeActiveNav(false);
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();

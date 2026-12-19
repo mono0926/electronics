@@ -229,10 +229,12 @@ class const SpatialMapCanvas({
       child: SizedBox(
         width: size,
         height: size,
-        child: CustomPaint(
-          painter: _SpatialGridPainter(
-            grid: grid,
-            spatial: spatial,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _SpatialGridPainter(
+              grid: grid,
+              spatial: spatial,
+            ),
           ),
         ),
       ),

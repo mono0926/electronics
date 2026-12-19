@@ -132,6 +132,7 @@ extension RobotControllerCompanion on RobotController {
     _ui = _ui.copyWith(drives: nextDrives);
 
     if (!_ui.settings.autonomousLifeEnabled ||
+        _ui.isNightMode ||
         _ui.isPickedUp ||
         _ui.followMode != FollowMode.off ||
         _ui.spatial.isActive ||
@@ -154,7 +155,7 @@ extension RobotControllerCompanion on RobotController {
       personJustArrived: false,
       isLiveConnected: _live.isConnected,
       canMoveSafely: canMoveSafely,
-      sinceLastInteraction: now.difference(_lastActivityAt),
+      sinceLastInteraction: now.difference(_lastUserInteractionAt),
       sinceLastAutonomousAction: _lastAutonomousActionAt != null
           ? now.difference(_lastAutonomousActionAt!)
           : const Duration(minutes: 5),
@@ -210,6 +211,7 @@ extension RobotControllerCompanion on RobotController {
   }) async {
     final now = DateTime.now();
     _lastActivityAt = now;
+    _lastUserInteractionAt = now;
     final profile = _ui.settings.faceStyle.profile;
     final zone = TouchZoneClassifier.classify(
       normalizedX: normalizedX,
@@ -308,7 +310,9 @@ extension RobotControllerCompanion on RobotController {
     if (!_ref.mounted) {
       return;
     }
-    _lastActivityAt = DateTime.now();
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
     final zone = TouchZoneClassifier.classify(
       normalizedX: normalizedX,
       normalizedY: normalizedY,
@@ -386,7 +390,13 @@ extension RobotControllerCompanion on RobotController {
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     _clearFollowState(clearModeToIdle: true);
-    unawaited(sendMotor(0, 0));
+    if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
+      _ui = _ui.copyWith(
+        hideAndSeek: const HideAndSeekState(),
+        playActivity: const PlayActivityState(),
+      );
+    }
+    unawaited(sendMotor(0, 0, emergencyStop: true));
   }
 
   void _handleHandGesture(HandGesture gesture) {
@@ -396,6 +406,12 @@ extension RobotControllerCompanion on RobotController {
     if (_ui.latestHandGesture != gesture) {
       _ui = _ui.copyWith(latestHandGesture: gesture);
     }
+    _handGestureClearTimer?.cancel();
+    _handGestureClearTimer = Timer(const Duration(seconds: 2), () {
+      if (_ref.mounted && _ui.latestHandGesture != HandGesture.none) {
+        _ui = _ui.copyWith(latestHandGesture: HandGesture.none);
+      }
+    });
 
     // じゃんけん待機中は Vision ジェスチャーをプレイヤーの手として即採用
     if (_ui.playActivity.type == PlayActivityType.rockPaperScissors &&
@@ -405,6 +421,14 @@ extension RobotControllerCompanion on RobotController {
         unawaited(playRockPaperScissorsMove(rpsHand));
         return;
       }
+    }
+
+    if (_ui.hideAndSeek.isActive ||
+        _ui.playActivity.isActive ||
+        _ui.isPickedUp ||
+        _ui.isNightMode ||
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+      return;
     }
 
     final now = DateTime.now();
@@ -423,6 +447,7 @@ extension RobotControllerCompanion on RobotController {
     _lastHandGestureAt = now;
     _lastProcessedHandGesture = gesture;
     _lastActivityAt = now;
+    _lastUserInteractionAt = now;
     _triggerImmediateVisualFrame();
 
     switch (gesture) {
@@ -478,21 +503,32 @@ extension RobotControllerCompanion on RobotController {
     }
   }
 
-  /// 現在地（ARKit座標、非アクティブ時は (0, 0)）をお気に入りスポットとして保存する。
+  /// 現在地（ARKit 正常トラッキング座標またはデモ空間座標）をお気に入りスポットとして保存する。
   Future<bool> rememberCurrentPlace(String name, {String note = ''}) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty || !_ref.mounted) {
       return false;
     }
-    final x = _ui.spatial.isActive ? _ui.spatial.pose.x : 0.0;
-    final z = _ui.spatial.isActive ? _ui.spatial.pose.z : 0.0;
+    final hasValidPose =
+        _ui.spatial.isActive &&
+        (_ui.spatial.isDemoSimulated ||
+            _ui.spatial.pose.trackingState == SpatialTrackingState.normal);
+    if (!hasValidPose) {
+      _ui = _ui.copyWith(
+        statusBanner: '空間探索モードを開始して位置が安定してからスポットを登録してね',
+      );
+      _showThought('🧭', 'まず空間マップを開いてから場所を覚えるね！');
+      return false;
+    }
+    final x = _ui.spatial.pose.x;
+    final z = _ui.spatial.pose.z;
     _memorySnapshot = _memorySnapshot.savePlace(
       name: trimmed,
       x: x,
       z: z,
       note: note,
     );
-    await _memoryRepo.save(_memorySnapshot);
+    await _persistMemorySnapshot();
     if (!_ref.mounted) {
       return false;
     }
@@ -523,14 +559,27 @@ extension RobotControllerCompanion on RobotController {
       if (!ok || !_ref.mounted) {
         return false;
       }
+      // 保存済みマップからの起動時は座標系一致（再ローカライズ）を最大 4 秒待機する
+      if (!_ui.spatial.isDemoSimulated && _ui.spatial.hasSavedWorldMap) {
+        final deadline = DateTime.now().add(const Duration(seconds: 4));
+        while (_ref.mounted &&
+            _ui.spatial.isActive &&
+            !_ui.spatial.relocalizedFromSavedMap &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        }
+        if (!_ref.mounted || !_ui.spatial.isActive) {
+          return false;
+        }
+      }
     }
     _showThought('🧭', '「${place.name}」へ出発！');
-    return await navigateToWorldPoint(place.x, place.z);
+    return await navigateToWorldPoint(place.x, place.z, label: place.name);
   }
 
   Future<void> deleteSavedPlaceById(String id) async {
     _memorySnapshot = _memorySnapshot.removePlaceById(id);
-    await _memoryRepo.save(_memorySnapshot);
+    await _persistMemorySnapshot();
     if (_ref.mounted) {
       _ui = _ui.copyWith(savedPlaces: _memorySnapshot.places);
     }
@@ -564,7 +613,7 @@ extension RobotControllerCompanion on RobotController {
         now.difference(_lastBondPersistAt!) >= const Duration(seconds: 3);
     if (shouldPersist) {
       _lastBondPersistAt = now;
-      unawaited(_memoryRepo.save(_memorySnapshot));
+      unawaited(_persistMemorySnapshot());
     }
   }
 

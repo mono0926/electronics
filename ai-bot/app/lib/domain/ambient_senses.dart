@@ -163,7 +163,7 @@ class const DeviceEnvironmentState({
   bool get isLowBattery =>
       hasBatteryReading && !isCharging && batteryLevel <= 0.22;
 
-  /// カメラ映像の平均輝度（0..1）または画面輝度から暗所を判定する。
+  /// カメラ映像の平均輝度（0..1）から暗所を判定する。
   bool get isDarkRoom => cameraBrightness < 0.16;
 
   DeviceEnvironmentState copyWith({

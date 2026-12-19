@@ -60,6 +60,10 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
   override init() {
     super.init()
     UIDevice.current.isBatteryMonitoringEnabled = true
+    let initialThermal = ProcessInfo.processInfo.thermalState
+    AmbientSoundClassifier.shared.setThermalPaused(
+      initialThermal == .serious || initialThermal == .critical
+    )
     let nc = NotificationCenter.default
     observers.append(
       nc.addObserver(
@@ -82,15 +86,6 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
     observers.append(
       nc.addObserver(
         forName: UIDevice.batteryLevelDidChangeNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        self?.deviceEnvHandler.emit()
-      }
-    )
-    observers.append(
-      nc.addObserver(
-        forName: UIScreen.brightnessDidChangeNotification,
         object: nil,
         queue: .main
       ) { [weak self] _ in
@@ -132,7 +127,9 @@ final class ThermalMonitorPlugin: NSObject, FlutterPlugin, FlutterStreamHandler 
   }
 
   private func emitCurrentState() {
-    eventSink.sendOnMain(Self.stateString(for: ProcessInfo.processInfo.thermalState))
+    let state = ProcessInfo.processInfo.thermalState
+    AmbientSoundClassifier.shared.setThermalPaused(state == .serious || state == .critical)
+    eventSink.sendOnMain(Self.stateString(for: state))
   }
 
   private func currentDeviceEnvSnapshot() -> [String: Any] {

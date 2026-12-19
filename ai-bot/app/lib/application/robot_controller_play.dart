@@ -21,11 +21,23 @@ extension RobotControllerPlay on RobotController {
       await stopPlayActivity();
       return true;
     }
+    if (ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
+      _ui = _ui.copyWith(
+        statusBanner: _ui.settings.faceStyle.profile.thermalRestBanner,
+      );
+      return false;
+    }
 
     _cancelPlayActivityTimers();
     final myEpoch = _playEpoch;
     if (_ui.hideAndSeek.isActive) {
       await stopHideAndSeek();
+      if (!_ref.mounted || myEpoch != _playEpoch) {
+        return false;
+      }
+    }
+    if (_ui.spatial.isActive) {
+      await stopSpatialExploration(updateStatusBanner: false);
       if (!_ref.mounted || myEpoch != _playEpoch) {
         return false;
       }
@@ -37,7 +49,9 @@ extension RobotControllerPlay on RobotController {
       return false;
     }
 
-    _lastActivityAt = DateTime.now();
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
     final trimmedPrompt = focusPrompt?.trim();
     _ui = _ui.copyWith(
       playActivity: PlayActivityState(
@@ -95,9 +109,11 @@ extension RobotControllerPlay on RobotController {
   /// じゃんけんの手を確定して勝敗・リアクション・スコアを処理する。
   Future<void> playRockPaperScissorsMove(RpsHand playerHand) async {
     if (!_ref.mounted ||
-        _ui.playActivity.type != PlayActivityType.rockPaperScissors) {
+        _ui.playActivity.type != PlayActivityType.rockPaperScissors ||
+        !_ui.playActivity.waitingForPlayerHand) {
       return;
     }
+    final myEpoch = _playEpoch;
     final botHand = RpsHand.values[_playRng.nextInt(RpsHand.values.length)];
     final outcome = botHand.judgePlayerOutcome(playerHand);
     final cur = _ui.playActivity;
@@ -114,7 +130,10 @@ extension RobotControllerPlay on RobotController {
         'あなた:${playerHand.emoji} vs ロボ:${botHand.emoji} → あいこ！',
     };
 
-    _lastActivityAt = DateTime.now();
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
+    // リアクション中・クールダウン中の 5Hz Vision フレーム連打を防ぐため即座に入力をロックする
     _ui = _ui.copyWith(
       playActivity: cur.copyWith(
         round: cur.round + 1,
@@ -124,7 +143,7 @@ extension RobotControllerPlay on RobotController {
         botHand: botHand,
         lastPlayerHand: playerHand,
         roundSummary: summary,
-        waitingForPlayerHand: true,
+        waitingForPlayerHand: false,
       ),
       statusBanner: summary,
     );
@@ -136,7 +155,9 @@ extension RobotControllerPlay on RobotController {
       _ => ExpressiveBehavior.nodYes,
     };
     await performBehavior(reaction, customThought: summary);
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        myEpoch != _playEpoch ||
+        _ui.playActivity.type != PlayActivityType.rockPaperScissors) {
       return;
     }
 
@@ -151,6 +172,18 @@ extension RobotControllerPlay on RobotController {
         '$resultWordでした！楽しく短くリアクションして、また次の一戦を誘ってね。',
       );
     }
+
+    _playTimer?.cancel();
+    _playTimer = Timer(_ref.read(rpsCooldownDurationProvider), () {
+      if (!_ref.mounted ||
+          myEpoch != _playEpoch ||
+          _ui.playActivity.type != PlayActivityType.rockPaperScissors) {
+        return;
+      }
+      _ui = _ui.copyWith(
+        playActivity: _ui.playActivity.copyWith(waitingForPlayerHand: true),
+      );
+    });
   }
 
   Future<void> _runDarumaLoop(int epoch) async {
@@ -174,11 +207,12 @@ extension RobotControllerPlay on RobotController {
         _live.sendText('[遊び: だるまさんがころんだ] 「だーるまさんがこーろんだ！」と楽しく数え始めてね。');
       }
 
-      final canTurn =
+      final canTurnOut =
           !_ui.isPickedUp &&
           !_ui.telemetry.isCliffBlocked &&
           !_ui.telemetry.isEstopActive;
-      if (canTurn) {
+      if (canTurnOut) {
+        _cancelQueuedActions();
         await _performGyroTurn(_sequenceEpoch, 180, updateBanner: false);
         if (!_ref.mounted ||
             epoch != _playEpoch ||
@@ -203,7 +237,13 @@ extension RobotControllerPlay on RobotController {
         return;
       }
 
-      if (canTurn) {
+      // カウントダウン中に持ち上げ・崖・ESTOP が発生した可能性があるため直前で再評価する
+      final canTurnBack =
+          !_ui.isPickedUp &&
+          !_ui.telemetry.isCliffBlocked &&
+          !_ui.telemetry.isEstopActive;
+      if (canTurnOut && canTurnBack) {
+        _cancelQueuedActions();
         await _performGyroTurn(_sequenceEpoch, 180, updateBanner: false);
         if (!_ref.mounted ||
             epoch != _playEpoch ||
@@ -338,6 +378,9 @@ extension RobotControllerPlay on RobotController {
         _ui.playActivity.type != PlayActivityType.showAndTell) {
       return;
     }
+    final now = DateTime.now();
+    _lastActivityAt = now;
+    _lastUserInteractionAt = now;
     final cur = _ui.playActivity;
     final nextCount = cur.itemsAdmired + 1;
     _ui = _ui.copyWith(

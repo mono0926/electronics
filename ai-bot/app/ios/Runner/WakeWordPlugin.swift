@@ -320,12 +320,17 @@ import UIKit
     }
 
     cancelRecognitionTaskOnly()
+    AmbientSoundClassifier.shared.reset()
     listeningEpoch &+= 1
     let epoch = listeningEpoch
 
     do {
       let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+      try session.setCategory(
+        .playAndRecord,
+        mode: .measurement,
+        options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
+      )
       try session.setActive(true, options: [])
       sessionActive = true
 
@@ -473,6 +478,7 @@ import UIKit
     listeningEpoch &+= 1
     isListening = false
     cancelRecognitionTaskOnly()
+    AmbientSoundClassifier.shared.reset()
     let released = AudioSessionCoordinator.shared.release(.wakeWord)
     if deactivateSession && sessionActive && released {
       sessionActive = false
