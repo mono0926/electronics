@@ -20,6 +20,8 @@ class const GeminiLiveServerEvent({
   final String? resumptionHandle,
   final bool resumptionResumable = false,
   final String? goAwayTimeLeft,
+  final String? interactionStatus,
+  final int? cachedContentTokens,
 });
 
 /// Gemini Live API (`BidiGenerateContent`) 用 WebSocket JSON プロトコル。
@@ -53,9 +55,11 @@ class const GeminiLiveProtocol._() {
     String modelName = defaultModelName,
     String? systemInstruction,
     String? memoryPromptBlock,
+    String? liveContextBlock,
     String? resumptionHandle,
     FaceStyle faceStyle = FaceStyle.catRive,
     String languageCode = defaultLanguageCode,
+    bool proactiveVideoEnabled = true,
     int compressionTriggerTokens = defaultCompressionTriggerTokens,
     int compressionTargetTokens = defaultCompressionTargetTokens,
   }) {
@@ -93,18 +97,33 @@ class const GeminiLiveProtocol._() {
             'navigate_to_waypoint(waypoint_id: 番号) で移動してください。\n'
             '- 「戻って」「元の場所へ」と言われたら return_home、探索を終えるときは '
             'stop_spatial_exploration を使ってください。\n'
-            '- 「かくれんぼしよう」「かくれんぼする」と言われたら start_hide_and_seek を呼び、'
+            '- 「かくれんぼしよう」「〇〇ちゃんを探して」と言われたら start_hide_and_seek を呼び、'
             'カウントダウン中は絶対に振り向いたりズルせず「もーいいかい？」の掛け合いをしてください。'
-            '探索中に隠れている人を見つけたらすぐ report_hide_and_seek_found を呼び、'
-            '「おわり」「やめる」と言われたら stop_hide_and_seek を呼んでください。\n'
+            '探索中にターゲット確認を求められたら映像をよく見て verify_hide_and_seek_target を呼び、'
+            '通常探索で見つけたら report_hide_and_seek_found、'
+            '「おわり」「やめる」は stop_hide_and_seek を使ってください。\n'
             '- 遠くの文字や絵本・おもちゃをアップで詳しく見たいときは '
             'inspect_detail（背面2x望遠スポット撮影）を使ってください。\n'
-            '- 会話の区切りでは set_expression / do_happy_dance / turn_angle / switch_camera_view / stop_robot も活用してください。';
+            '【表現モーション・遊び・場所記憶】\n'
+            '- 感情表現には perform_behavior（うなずき・首振り・ご挨拶・てれ・びっくり・フリフリ等）や '
+            'play_sound_effect（可愛らしい非言語チャープ音）、set_expression / do_happy_dance / '
+            'turn_angle / switch_camera_view / stop_robot を積極的に組み合わせて生き生きと振る舞ってください。\n'
+            '- 「じゃんけんしよう」「だるまさんがころんだ」「これ見て」「おどろう」など遊びの流れになったら '
+            'start_play_activity を使い、終わるときは stop_play_activity を使ってください。\n'
+            '- 「ここがキッチンだよ／覚えて」には remember_place、「キッチンに行って」には '
+            'go_to_place を使ってください。\n'
+            '- 【視覚の自発リアクション】相手が笑顔になったり手を振ったり何かを見せてくれたら、'
+            '自然に短く嬉しそうに声をかけてください（静かなときは無理に話しかけすぎないでください）。';
 
     final memTrimmed = memoryPromptBlock?.trim() ?? '';
-    final fullInstruction = memTrimmed.isEmpty
+    final ctxTrimmed = liveContextBlock?.trim() ?? '';
+    final extraBlocks = [
+      if (memTrimmed.isNotEmpty) memTrimmed,
+      if (ctxTrimmed.isNotEmpty) ctxTrimmed,
+    ].join('\n\n');
+    final fullInstruction = extraBlocks.isEmpty
         ? baseInstruction
-        : '$baseInstruction\n\n$memTrimmed';
+        : '$baseInstruction\n\n$extraBlocks';
 
     final handleTrimmed = resumptionHandle?.trim() ?? '';
     final sessionResumption = handleTrimmed.isEmpty
@@ -138,6 +157,15 @@ class const GeminiLiveProtocol._() {
           'parts': [
             {'text': fullInstruction},
           ],
+        },
+        if (supportsSpeechLanguageCode) ...{
+          'proactivity': {
+            'proactiveAudio': true,
+            if (proactiveVideoEnabled) 'proactiveVideo': true,
+          },
+          'realtimeInputConfig': {
+            'turnCoverage': 'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO',
+          },
         },
         'contextWindowCompression': {
           'triggerTokens': '$compressionTriggerTokens',
@@ -413,6 +441,14 @@ class const GeminiLiveProtocol._() {
                       'type': 'INTEGER',
                       'description': '待機カウントダウン秒数（既定 10、5〜20 秒）。',
                     },
+                    'target_description': {
+                      'type': 'STRING',
+                      'description': '探す特定の人や特徴（例: 赤い服の子）。指定なしで誰でも対象。',
+                    },
+                    'target_count': {
+                      'type': 'INTEGER',
+                      'description': '探す人数（既定 1、複数人モード時は 2〜3）。',
+                    },
                   },
                 },
               },
@@ -444,6 +480,136 @@ class const GeminiLiveProtocol._() {
                       'description': '終了前にホーム原点へ戻るか（既定 false）。',
                     },
                   },
+                },
+              },
+              {
+                'name': 'perform_behavior',
+                'description':
+                    '感情のこもった全身の振付（うなずき・首振り・ご挨拶・てれ・びっくり・お祝い等）を'
+                    '表情・効果音・触覚と一緒に演じます。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'behavior': {
+                      'type': 'STRING',
+                      'enum': [
+                        'greeting_wiggle',
+                        'curious_peek',
+                        'shy_retreat',
+                        'excited_spin',
+                        'startled_jump',
+                        'nod_yes',
+                        'shake_no',
+                        'sleepy_sway',
+                        'affection_nuzzle',
+                        'patrol_lookaround',
+                        'thinking_pace',
+                        'celebrate_parade',
+                      ],
+                    },
+                  },
+                  'required': ['behavior'],
+                },
+              },
+              {
+                'name': 'play_sound_effect',
+                'description': '声に合わせてキャラクターらしい可愛い非言語効果音を鳴らします。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'effect': {
+                      'type': 'STRING',
+                      'enum': [
+                        'greet',
+                        'happy',
+                        'curious',
+                        'purr_chime',
+                        'surprised',
+                        'shy',
+                        'sleepy',
+                        'gesture_ack',
+                        'victory',
+                        'tickle',
+                      ],
+                    },
+                  },
+                  'required': ['effect'],
+                },
+              },
+              {
+                'name': 'start_play_activity',
+                'description':
+                    'じゃんけん・だるまさんがころんだ・見せて！クイズ・ダンスパーティーなどの遊びを開始します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'activity': {
+                      'type': 'STRING',
+                      'enum': [
+                        'rock_paper_scissors',
+                        'red_light_green_light',
+                        'show_and_tell',
+                        'dance_party',
+                      ],
+                    },
+                    'prompt': {
+                      'type': 'STRING',
+                      'description': '遊びの補足テーマ（例: 見せてクイズのお題）。',
+                    },
+                  },
+                  'required': ['activity'],
+                },
+              },
+              {
+                'name': 'stop_play_activity',
+                'description': '進行中の遊びモードを終了します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{},
+                },
+              },
+              {
+                'name': 'remember_place',
+                'description': '今いる場所（名前とメモ）をお気に入りスポットとして記憶します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {'type': 'STRING'},
+                    'note': {'type': 'STRING'},
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'go_to_place',
+                'description': '覚えているお気に入りスポットへ自律移動します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'name': {'type': 'STRING'},
+                  },
+                  'required': ['name'],
+                },
+              },
+              {
+                'name': 'verify_hide_and_seek_target',
+                'description':
+                    'かくれんぼのターゲット確認時に、カメラに映っている人が探している本人かどうかを確定します。',
+                'behavior': 'NON_BLOCKING',
+                'parameters': {
+                  'type': 'OBJECT',
+                  'properties': {
+                    'is_target': {'type': 'BOOLEAN'},
+                    'person_description': {'type': 'STRING'},
+                    'location_note': {'type': 'STRING'},
+                  },
+                  'required': ['is_target'],
                 },
               },
             ],
@@ -481,6 +647,25 @@ class const GeminiLiveProtocol._() {
     };
   }
 
+  static Map<String, dynamic> buildClientContentMessage({
+    required String text,
+    bool turnComplete = false,
+  }) {
+    return {
+      'clientContent': {
+        'turns': [
+          {
+            'role': 'user',
+            'parts': [
+              {'text': text},
+            ],
+          },
+        ],
+        'turnComplete': turnComplete,
+      },
+    };
+  }
+
   static Map<String, dynamic> buildToolResponseMessage({
     required String id,
     required String name,
@@ -511,11 +696,17 @@ class const GeminiLiveProtocol._() {
     var turnComplete = false;
     String? inputTranscript;
     String? outputTranscript;
+    String? interactionStatus;
+    int? cachedContentTokens;
 
     final serverContent = decoded['serverContent'];
     if (serverContent is Map<String, dynamic>) {
       interrupted = serverContent['interrupted'] == true;
       turnComplete = serverContent['turnComplete'] == true;
+      final rawStatus = serverContent['interactionStatus'];
+      if (rawStatus is String && rawStatus.isNotEmpty) {
+        interactionStatus = rawStatus;
+      }
 
       final inTx = serverContent['inputTranscription'];
       if (inTx is Map<String, dynamic> && inTx['text'] is String) {
@@ -589,6 +780,14 @@ class const GeminiLiveProtocol._() {
       }
     }
 
+    final usageObj = decoded['usageMetadata'];
+    if (usageObj is Map<String, dynamic>) {
+      final cached = usageObj['cachedContentTokenCount'];
+      if (cached is num) {
+        cachedContentTokens = cached.toInt();
+      }
+    }
+
     return GeminiLiveServerEvent(
       setupComplete: setupComplete,
       interrupted: interrupted,
@@ -600,6 +799,8 @@ class const GeminiLiveProtocol._() {
       resumptionHandle: resumptionHandle,
       resumptionResumable: resumptionResumable,
       goAwayTimeLeft: goAwayTimeLeft,
+      interactionStatus: interactionStatus,
+      cachedContentTokens: cachedContentTokens,
     );
   }
 }

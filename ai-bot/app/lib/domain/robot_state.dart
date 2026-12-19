@@ -1,9 +1,15 @@
 import 'package:ai_bot_app/domain/ble_protocol.dart';
+import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
+import 'package:ai_bot_app/domain/companion_life.dart';
 import 'package:ai_bot_app/domain/hide_and_seek.dart';
+import 'package:ai_bot_app/domain/play_activity.dart';
+import 'package:ai_bot_app/domain/robot_mood.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
+
+export 'package:ai_bot_app/domain/robot_mood.dart';
 
 enum FaceStyle() {
   catRive,
@@ -49,16 +55,6 @@ enum FaceStyle() {
   };
 
   CharacterPersona get persona => profile.persona;
-}
-
-enum RobotMood() {
-  neutral,
-  happy,
-  curious,
-  listening,
-  speaking,
-  surprised,
-  sleepy,
 }
 
 enum RobotMode() {
@@ -112,6 +108,10 @@ class const FaceDetectionResult({
   final int frontDepthMm = 0xFFFF,
   final double smileScore = 0.0,
   final bool isLookingAtRobot = false,
+  final HandGesture handGesture = HandGesture.none,
+  final double handCenterX = 0.5,
+  final double handCenterY = 0.5,
+  final double handConfidence = 0.0,
 }) {
   static const none = FaceDetectionResult(
     detected: false,
@@ -172,6 +172,10 @@ class const FaceDetectionResult({
       frontDepthMm: resetFrontDepth ? 0xFFFF : frontDepthMm,
       smileScore: smileScore,
       isLookingAtRobot: isLookingAtRobot,
+      handGesture: handGesture,
+      handCenterX: handCenterX,
+      handCenterY: handCenterY,
+      handConfidence: handConfidence,
     );
   }
 }
@@ -187,6 +191,10 @@ class const RobotSettings({
   final bool dualCameraEnabled = true,
   final bool demoMode = true,
   final bool wakeWordEnabled = true,
+  final bool autonomousLifeEnabled = true,
+  final bool proactiveVideoEnabled = true,
+  final bool soundEffectsEnabled = true,
+  final bool showTelemetryHud = true,
   final FaceStyle faceStyle = FaceStyle.catRive,
 }) {
   bool get hasGeminiCredentials =>
@@ -203,6 +211,10 @@ class const RobotSettings({
     bool? dualCameraEnabled,
     bool? demoMode,
     bool? wakeWordEnabled,
+    bool? autonomousLifeEnabled,
+    bool? proactiveVideoEnabled,
+    bool? soundEffectsEnabled,
+    bool? showTelemetryHud,
     FaceStyle? faceStyle,
   }) {
     return RobotSettings(
@@ -216,6 +228,12 @@ class const RobotSettings({
       dualCameraEnabled: dualCameraEnabled ?? this.dualCameraEnabled,
       demoMode: demoMode ?? this.demoMode,
       wakeWordEnabled: wakeWordEnabled ?? this.wakeWordEnabled,
+      autonomousLifeEnabled:
+          autonomousLifeEnabled ?? this.autonomousLifeEnabled,
+      proactiveVideoEnabled:
+          proactiveVideoEnabled ?? this.proactiveVideoEnabled,
+      soundEffectsEnabled: soundEffectsEnabled ?? this.soundEffectsEnabled,
+      showTelemetryHud: showTelemetryHud ?? this.showTelemetryHud,
       faceStyle: faceStyle ?? this.faceStyle,
     );
   }
@@ -242,6 +260,14 @@ class const RobotUiState({
   final SpatialNavigationState spatial = const SpatialNavigationState(),
   final HideAndSeekState hideAndSeek = const HideAndSeekState(),
   final DeviceThermalLevel thermalLevel = DeviceThermalLevel.nominal,
+  final CompanionDrives drives = const CompanionDrives(),
+  final CompanionBondProfile bond = const CompanionBondProfile(),
+  final List<SavedPlace> savedPlaces = const [],
+  final CompanionThought? activeThought,
+  final PlayActivityState playActivity = const PlayActivityState(),
+  final bool isPickedUp = false,
+  final HandGesture latestHandGesture = HandGesture.none,
+  final int cachedLiveTokens = 0,
   required final List<MemoryFact> memories,
   required final String userTranscript,
   required final String aiTranscript,
@@ -290,6 +316,15 @@ class const RobotUiState({
     SpatialNavigationState? spatial,
     HideAndSeekState? hideAndSeek,
     DeviceThermalLevel? thermalLevel,
+    CompanionDrives? drives,
+    CompanionBondProfile? bond,
+    List<SavedPlace>? savedPlaces,
+    CompanionThought? activeThought,
+    bool clearActiveThought = false,
+    PlayActivityState? playActivity,
+    bool? isPickedUp,
+    HandGesture? latestHandGesture,
+    int? cachedLiveTokens,
     List<MemoryFact>? memories,
     String? userTranscript,
     String? aiTranscript,
@@ -316,6 +351,16 @@ class const RobotUiState({
       spatial: spatial ?? this.spatial,
       hideAndSeek: hideAndSeek ?? this.hideAndSeek,
       thermalLevel: thermalLevel ?? this.thermalLevel,
+      drives: drives ?? this.drives,
+      bond: bond ?? this.bond,
+      savedPlaces: savedPlaces ?? this.savedPlaces,
+      activeThought: clearActiveThought
+          ? null
+          : (activeThought ?? this.activeThought),
+      playActivity: playActivity ?? this.playActivity,
+      isPickedUp: isPickedUp ?? this.isPickedUp,
+      latestHandGesture: latestHandGesture ?? this.latestHandGesture,
+      cachedLiveTokens: cachedLiveTokens ?? this.cachedLiveTokens,
       memories: memories ?? this.memories,
       userTranscript: userTranscript ?? this.userTranscript,
       aiTranscript: aiTranscript ?? this.aiTranscript,

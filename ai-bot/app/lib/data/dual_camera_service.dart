@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:flutter/services.dart';
 
@@ -45,6 +46,11 @@ class DualCameraService() {
               frontDepthMm: (event['frontDepthMm'] as num?)?.toInt() ?? 0xFFFF,
               smileScore: (event['smileScore'] as num?)?.toDouble() ?? 0.0,
               isLookingAtRobot: event['isLookingAtRobot'] == true,
+              handGesture: HandGesture.parse(event['handGesture'] as String?),
+              handCenterX: (event['handCx'] as num?)?.toDouble() ?? 0.5,
+              handCenterY: (event['handCy'] as num?)?.toDouble() ?? 0.5,
+              handConfidence:
+                  (event['handConfidence'] as num?)?.toDouble() ?? 0.0,
             );
           }
           return FaceDetectionResult.none;

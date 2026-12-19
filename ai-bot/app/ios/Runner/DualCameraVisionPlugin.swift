@@ -110,6 +110,9 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   }
 
   private var lastVisionTimestamp: CFAbsoluteTime = 0
+  private var lastHandPoseTimestamp: CFAbsoluteTime = 0
+  private let handPoseMinIntervalSec: CFAbsoluteTime = 0.20
+  private var wristXHistory: [(ts: CFAbsoluteTime, x: Double)] = []
   private var lastFrontSnapshotTs: CFAbsoluteTime = 0
   private var lastRearSnapshotTs: CFAbsoluteTime = 0
   private let snapshotMinIntervalSec: CFAbsoluteTime = 0.18
@@ -138,6 +141,14 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       if #available(iOS 15.0, *) {
         req.upperBodyOnly = false
       }
+      return req
+    }
+    return nil
+  }()
+  private lazy var reusableHandPoseRequest: AnyObject? = {
+    if #available(iOS 14.0, *) {
+      let req = VNDetectHumanHandPoseRequest()
+      req.maximumHandCount = 1
       return req
     }
     return nil
@@ -233,6 +244,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     personHeight: Double = 0.0,
     smileScore: Double = 0.0,
     isLookingAtRobot: Bool = false,
+    handGesture: String = "none",
+    handCx: Double = 0.5,
+    handCy: Double = 0.5,
+    handConfidence: Double = 0.0,
     sourceIsFront: Bool = true,
     interrupted: Bool? = nil
   ) -> [String: Any] {
@@ -258,6 +273,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       "frontDepthMm": depth.frontMm,
       "smileScore": smileScore,
       "isLookingAtRobot": isLookingAtRobot,
+      "handGesture": handGesture,
+      "handCx": handCx,
+      "handCy": handCy,
+      "handConfidence": handConfidence,
       "activeCamera": preferredCamera,
       "sourceIsFront": sourceIsFront,
     ]
@@ -948,7 +967,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       if visionDue {
         lastVisionTimestamp = now
         visionBusy = true
-        runVisionDetection(on: cgImage, isFront: isFront)
+        runVisionDetection(on: cgImage, isFront: isFront, now: now)
       }
     }
   }
@@ -1073,13 +1092,26 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     depthLock.unlock()
   }
 
-  private func runVisionDetection(on cgImage: CGImage, isFront: Bool) {
+  private func runVisionDetection(on cgImage: CGImage, isFront: Bool, now: CFAbsoluteTime) {
     defer { visionBusy = false }
     let faceRequest = reusableFaceRequest
     var requests: [VNRequest] = [faceRequest]
     let humanRequest = reusableHumanRequest
     if let hReq = humanRequest {
       requests.append(hReq)
+    }
+
+    let handPoseMinGap = max(handPoseMinIntervalSec, visionMinIntervalSec)
+    var activeHandRequest: VNRequest?
+    if #available(iOS 14.0, *),
+      isFront,
+      visionMinIntervalSec < 0.45,
+      (now - lastHandPoseTimestamp) >= handPoseMinGap,
+      let handReq = reusableHandPoseRequest as? VNDetectHumanHandPoseRequest
+    {
+      lastHandPoseTimestamp = now
+      requests.append(handReq)
+      activeHandRequest = handReq
     }
 
     let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
@@ -1123,6 +1155,26 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         }
       }
 
+      var handGesture = "none"
+      var handCx = 0.5
+      var handCy = 0.5
+      var handConfidence = 0.0
+      if #available(iOS 14.0, *),
+        let handReq = activeHandRequest as? VNDetectHumanHandPoseRequest
+      {
+        if let obs = handReq.results?.first {
+          let classified = classifyHandPose(obs, now: now)
+          handGesture = classified.gesture
+          handCx = classified.cx
+          handCy = classified.cy
+          handConfidence = classified.confidence
+        } else {
+          wristXHistory.removeAll(where: { (now - $0.ts) > 1.2 })
+        }
+      } else if !isFront {
+        wristXHistory.removeAll()
+      }
+
       // Vision は左下原点 (0..1) -> UI向けに Y 反転 (0=上, 1=下)
       let payload = buildVisionPayload(
         detected: largestFace != nil,
@@ -1137,12 +1189,116 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         personHeight: personHeight,
         smileScore: smileScore,
         isLookingAtRobot: isLookingAtRobot,
+        handGesture: handGesture,
+        handCx: handCx,
+        handCy: handCy,
+        handConfidence: handConfidence,
         sourceIsFront: isFront
       )
       eventSink.sendOnMain(payload)
     } catch {
       // 1フレーム失敗時はスキップ
     }
+  }
+
+  @available(iOS 14.0, *)
+  private func classifyHandPose(
+    _ observation: VNHumanHandPoseObservation,
+    now: CFAbsoluteTime
+  ) -> (gesture: String, cx: Double, cy: Double, confidence: Double) {
+    guard let points = try? observation.recognizedPoints(.all),
+      let wrist = points[.wrist], wrist.confidence >= 0.30
+    else {
+      wristXHistory.removeAll(where: { (now - $0.ts) > 1.2 })
+      return ("none", 0.5, 0.5, 0.0)
+    }
+
+    func dist(_ a: VNRecognizedPoint, _ b: VNRecognizedPoint) -> Double {
+      let dx = a.location.x - b.location.x
+      let dy = a.location.y - b.location.y
+      return sqrt(dx * dx + dy * dy)
+    }
+
+    func isFingerExtended(
+      mcp: VNHumanHandPoseObservation.JointName,
+      pip: VNHumanHandPoseObservation.JointName,
+      tip: VNHumanHandPoseObservation.JointName
+    ) -> Bool? {
+      guard let pMcp = points[mcp], pMcp.confidence >= 0.25,
+        let pPip = points[pip], pPip.confidence >= 0.25,
+        let pTip = points[tip], pTip.confidence >= 0.25
+      else {
+        return nil
+      }
+      return dist(wrist, pTip) > dist(wrist, pPip) * 1.12
+        && dist(pMcp, pTip) > dist(pMcp, pPip) * 1.05
+    }
+
+    let indexExt = isFingerExtended(mcp: .indexMCP, pip: .indexPIP, tip: .indexTip)
+    let middleExt = isFingerExtended(mcp: .middleMCP, pip: .middlePIP, tip: .middleTip)
+    let ringExt = isFingerExtended(mcp: .ringMCP, pip: .ringPIP, tip: .ringTip)
+    let littleExt = isFingerExtended(mcp: .littleMCP, pip: .littlePIP, tip: .littleTip)
+
+    let thumbExt: Bool
+    if let pCmc = points[.thumbCMC], pCmc.confidence >= 0.25,
+      let pIp = points[.thumbIP], pIp.confidence >= 0.25,
+      let pTip = points[.thumbTip], pTip.confidence >= 0.25,
+      let pIndexMcp = points[.indexMCP], pIndexMcp.confidence >= 0.25
+    {
+      thumbExt = dist(pCmc, pTip) > dist(pCmc, pIp) * 1.15
+        && dist(wrist, pTip) > dist(wrist, pIndexMcp) * 0.85
+    } else {
+      thumbExt = false
+    }
+
+    let wristX = Double(wrist.location.x)
+    let wristY = Double(1.0 - wrist.location.y)
+    wristXHistory.append((ts: now, x: wristX))
+    wristXHistory.removeAll(where: { (now - $0.ts) > 1.2 })
+    if wristXHistory.count > 8 {
+      wristXHistory.removeFirst(wristXHistory.count - 8)
+    }
+
+    let states = [indexExt, middleExt, ringExt, littleExt].compactMap { $0 }
+    let extendedCount = states.filter { $0 }.count
+    let baseConfidence = Double(wrist.confidence)
+
+    // 手首の左右往復（バイバイ）の判定
+    if extendedCount >= 2 && wristXHistory.count >= 4 {
+      var minX = Double.greatestFiniteMagnitude
+      var maxX = -Double.greatestFiniteMagnitude
+      var directionChanges = 0
+      var lastSign = 0
+      for i in 0..<wristXHistory.count {
+        let vx = wristXHistory[i].x
+        minX = min(minX, vx)
+        maxX = max(maxX, vx)
+        if i > 0 {
+          let delta = vx - wristXHistory[i - 1].x
+          if abs(delta) >= 0.025 {
+            let sign = delta > 0 ? 1 : -1
+            if lastSign != 0 && sign != lastSign {
+              directionChanges += 1
+            }
+            lastSign = sign
+          }
+        }
+      }
+      if directionChanges >= 2 && (maxX - minX) >= 0.08 {
+        return ("wave", wristX, wristY, baseConfidence)
+      }
+    }
+
+    if extendedCount >= 4 || (extendedCount >= 3 && thumbExt) {
+      return ("open_palm", wristX, wristY, baseConfidence)
+    }
+    if indexExt == true && middleExt == true && ringExt == false && littleExt == false {
+      return ("peace", wristX, wristY, baseConfidence)
+    }
+    if states.count >= 3 && extendedCount == 0 && !thumbExt {
+      return ("fist", wristX, wristY, baseConfidence)
+    }
+    return ("none", wristX, wristY, 0.0)
   }
 
   private static func computeSmileScore(from face: VNFaceObservation?) -> Double {

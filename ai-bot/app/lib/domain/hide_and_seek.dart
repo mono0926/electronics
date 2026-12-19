@@ -10,6 +10,7 @@ enum HideAndSeekPhase() {
   inactive,
   counting,
   searching,
+  verifyingTarget,
   found,
   returningHome,
 }
@@ -37,10 +38,16 @@ class const HideAndSeekState({
   final HideAndSeekFoundSource foundSource = HideAndSeekFoundSource.none,
   final SpatialPoint? activeFrontierTarget,
   final String? foundLocationNote,
+  final String? targetDescription,
+  final int targetCount = 1,
+  final int foundCount = 0,
 }) {
   static const int maxExtensions = 3;
 
   bool get isActive => phase != HideAndSeekPhase.inactive;
+
+  bool get requiresTargetVerification =>
+      targetDescription?.trim().isNotEmpty ?? false;
 
   /// カウントダウン中はカメラ・Vision 認識を完全停止してズルを防ぐ。
   bool get isAntiCheatBlind => phase == HideAndSeekPhase.counting;
@@ -79,6 +86,10 @@ class const HideAndSeekState({
     bool clearActiveFrontier = false,
     String? foundLocationNote,
     bool clearFoundLocationNote = false,
+    String? targetDescription,
+    bool clearTargetDescription = false,
+    int? targetCount,
+    int? foundCount,
   }) {
     return HideAndSeekState(
       phase: phase ?? this.phase,
@@ -101,6 +112,11 @@ class const HideAndSeekState({
       foundLocationNote: clearFoundLocationNote
           ? null
           : (foundLocationNote ?? this.foundLocationNote),
+      targetDescription: clearTargetDescription
+          ? null
+          : (targetDescription ?? this.targetDescription),
+      targetCount: targetCount ?? this.targetCount,
+      foundCount: foundCount ?? this.foundCount,
     );
   }
 }

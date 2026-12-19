@@ -78,4 +78,20 @@ class LiveAudioService() {
       // noop
     }
   }
+
+  Future<void> playSoundEffect({
+    required String effect,
+    required String persona,
+  }) async {
+    try {
+      await _methodChannel.invokeMethod<void>('playSoundEffect', {
+        'effect': effect,
+        'persona': persona,
+      });
+    } on MissingPluginException {
+      // noop
+    } on PlatformException {
+      // noop
+    }
+  }
 }

@@ -15,6 +15,10 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
   static const _keyDualCam = 'ai_bot_dual_cam';
   static const _keyDemoMode = 'ai_bot_demo_mode';
   static const _keyWakeWord = 'ai_bot_wake_word_enabled';
+  static const _keyAutonomousLife = 'ai_bot_autonomous_life_enabled';
+  static const _keyProactiveVideo = 'ai_bot_proactive_video_enabled';
+  static const _keySoundEffects = 'ai_bot_sound_effects_enabled';
+  static const _keyShowTelemetryHud = 'ai_bot_show_telemetry_hud';
   static const _keyFaceStyle = 'ai_bot_face_style';
 
   Future<RobotSettings> load() async {
@@ -45,6 +49,10 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         dualCameraEnabled: values[_keyDualCam] != 'false',
         demoMode: values[_keyDemoMode] != 'false',
         wakeWordEnabled: values[_keyWakeWord] != 'false',
+        autonomousLifeEnabled: values[_keyAutonomousLife] != 'false',
+        proactiveVideoEnabled: values[_keyProactiveVideo] != 'false',
+        soundEffectsEnabled: values[_keySoundEffects] != 'false',
+        showTelemetryHud: values[_keyShowTelemetryHud] != 'false',
         faceStyle: switch (faceRaw) {
           'catIllust' => FaceStyle.catIllust,
           'oneesanRive' => FaceStyle.oneesanRive,
@@ -80,6 +88,22 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
       _storage.write(
         key: _keyWakeWord,
         value: settings.wakeWordEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyAutonomousLife,
+        value: settings.autonomousLifeEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyProactiveVideo,
+        value: settings.proactiveVideoEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keySoundEffects,
+        value: settings.soundEffectsEnabled.toString(),
+      ),
+      _storage.write(
+        key: _keyShowTelemetryHud,
+        value: settings.showTelemetryHud.toString(),
       ),
       _storage.write(key: _keyFaceStyle, value: settings.faceStyle.name),
     ]);

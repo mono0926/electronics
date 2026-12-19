@@ -30,10 +30,11 @@ void main() {
     });
 
     test(
-      'builds setup message with memory, compression, and 18 tools',
+      'builds setup message with memory, compression, and 25 tools',
       () {
         final setupMsg = GeminiLiveProtocol.buildSetupMessage(
           memoryPromptBlock: '【これまでの記憶】\n- [profile] 犬が大好き',
+          liveContextBlock: '【現在のコンテキスト】時間帯:ひる / 元気:85%',
           resumptionHandle: 'resume_tok_999',
         );
         final setup = setupMsg['setup'] as Map<String, dynamic>;
@@ -65,8 +66,16 @@ void main() {
         expect(sysText, contains('言語厳守'));
         expect(sysText, contains('音声発話ルール'));
         expect(sysText, contains('犬が大好き'));
+        expect(sysText, contains('時間帯:ひる'));
+        expect(setup['proactivity'], {
+          'proactiveAudio': true,
+          'proactiveVideo': true,
+        });
+        expect(setup['realtimeInputConfig'], {
+          'turnCoverage': 'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO',
+        });
 
-        // 旧モデル指定時は speechConfig.languageCode を省略する後方互換を確認
+        // 旧モデル指定時は speechConfig.languageCode / proactivity を省略する後方互換を確認
         final legacySetup =
             GeminiLiveProtocol.buildSetupMessage(
                   modelName: 'gemini-3.8-live',
@@ -77,6 +86,7 @@ void main() {
                     as Map<String, dynamic>)['speechConfig']
                 as Map<String, dynamic>;
         expect(legacySpeech.containsKey('languageCode'), isFalse);
+        expect(legacySetup.containsKey('proactivity'), isFalse);
 
         final expectedByStyle = <FaceStyle, (String voice, String keyword)>{
           FaceStyle.catRive: ('Leda', 'みみちゃん'),
@@ -139,7 +149,7 @@ void main() {
         final decls =
             (tools.first as Map<String, dynamic>)['functionDeclarations']
                 as List<dynamic>;
-        expect(decls.length, 18);
+        expect(decls.length, 25);
         final names = <String>[];
         for (final decl in decls) {
           final m = decl as Map<String, dynamic>;
@@ -161,8 +171,40 @@ void main() {
             'start_hide_and_seek',
             'report_hide_and_seek_found',
             'stop_hide_and_seek',
+            'perform_behavior',
+            'play_sound_effect',
+            'start_play_activity',
+            'stop_play_activity',
+            'remember_place',
+            'go_to_place',
+            'verify_hide_and_seek_target',
           ]),
         );
+      },
+    );
+
+    test(
+      'parses interactionStatus, cachedContentTokens, and builds '
+      'clientContent',
+      () {
+        final msg = GeminiLiveProtocol.buildClientContentMessage(
+          text: '周囲状況メモ: 笑顔',
+        );
+        expect(
+          (msg['clientContent'] as Map<String, dynamic>)['turnComplete'],
+          isFalse,
+        );
+        final parsed = GeminiLiveProtocol.parseServerMessage(
+          jsonEncode({
+            'serverContent': {
+              'interactionStatus': 'IDLE',
+              'turnComplete': true,
+            },
+            'usageMetadata': {'cachedContentTokenCount': 4096},
+          }),
+        );
+        expect(parsed.interactionStatus, 'IDLE');
+        expect(parsed.cachedContentTokens, 4096);
       },
     );
 

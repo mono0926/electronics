@@ -14,14 +14,19 @@ import 'package:ai_bot_app/data/settings_repository.dart';
 import 'package:ai_bot_app/data/thermal_monitor_service.dart';
 import 'package:ai_bot_app/data/wake_word_service.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
+import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
+import 'package:ai_bot_app/domain/choreography.dart';
+import 'package:ai_bot_app/domain/companion_life.dart';
 import 'package:ai_bot_app/domain/hide_and_seek.dart';
 import 'package:ai_bot_app/domain/motion_controller.dart';
 import 'package:ai_bot_app/domain/path_planner.dart';
+import 'package:ai_bot_app/domain/play_activity.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
 import 'package:ai_bot_app/domain/spatial_map.dart';
 import 'package:ai_bot_app/domain/thermal_policy.dart';
+import 'package:ai_bot_app/domain/visual_change_gate.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,9 +34,11 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+part 'robot_controller_companion.dart';
 part 'robot_controller_hide_and_seek.dart';
 part 'robot_controller_live.dart';
 part 'robot_controller_motion.dart';
+part 'robot_controller_play.dart';
 part 'robot_controller_spatial.dart';
 
 final arkitSpatialServiceProvider = Provider<ArkitSpatialService>(
@@ -104,6 +111,14 @@ final hideAndSeekMaxSearchDurationProvider = Provider<Duration>(
   (ref) => const Duration(seconds: 120),
 );
 
+final lifeTickDurationProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 4),
+);
+
+final accelerometerStreamProvider = Provider<Stream<AccelerometerEvent>>(
+  (ref) => accelerometerEventStream(),
+);
+
 final robotControllerProvider = NotifierProvider<RobotController, RobotUiState>(
   RobotController.new,
 );
@@ -134,6 +149,7 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<ArkitSpatialUpdate>? _spatialSub;
   StreamSubscription<DeviceThermalLevel>? _thermalSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
+  StreamSubscription<AccelerometerEvent>? _accelSub;
   StreamSubscription<Uint8List>? _micSub;
   StreamSubscription<double>? _outputLevelSub;
   StreamSubscription<GeminiLiveServerEvent>? _liveEventSub;
@@ -161,6 +177,8 @@ class RobotController() extends Notifier<RobotUiState> {
   Completer<bool>? _activeNavCompleter;
 
   Timer? _hideAndSeekTimer;
+  Timer? _hideVerifyTimeoutTimer;
+  DateTime? _hideAndSeekVerifyIgnoreUntil;
   final HideAndSeekDetectionFilter _hideAndSeekDetectionFilter =
       HideAndSeekDetectionFilter();
   final List<SpatialPoint> _hideAndSeekVisited = [];
@@ -169,6 +187,24 @@ class RobotController() extends Notifier<RobotUiState> {
   int _hideAndSeekReadyGraceTicks = 0;
   bool _hideAndSeekUsesSpatial = false;
   final StringBuffer _hideAndSeekVoiceBuffer = StringBuffer();
+
+  Timer? _lifeTimer;
+  Timer? _thoughtClearTimer;
+  Timer? _playTimer;
+  int _playEpoch = 0;
+  final BodySenseDetector _bodySense = BodySenseDetector();
+  final VisualChangeGate _visualGate = VisualChangeGate();
+  final StillnessMotionDetector _darumaMotion = StillnessMotionDetector();
+  DateTime _lastLifeTickAt = DateTime.now();
+  DateTime? _lastAutonomousActionAt;
+  DateTime? _lastProactiveCueAt;
+  DateTime? _lastHandGestureAt;
+  HandGesture _lastProcessedHandGesture = HandGesture.none;
+  bool _wasPersonVisible = false;
+  DateTime? _lastCoSpeechAt;
+  DateTime? _lastBondPersistAt;
+  bool _forceNextLiveFrame = false;
+  final math.Random _playRng = math.Random();
 
   final Queue<_QueuedAction> _actionQueue = Queue<_QueuedAction>();
   bool _isDrainingQueue = false;
@@ -328,6 +364,8 @@ class RobotController() extends Notifier<RobotUiState> {
     state = state.copyWith(
       settings: loadedSettings,
       memories: loadedMemory.facts,
+      savedPlaces: loadedMemory.places,
+      bond: loadedMemory.bond,
     );
     final pendingPetCue = _pendingPetLiveCueAfterInit;
     _pendingPetLiveCueAfterInit = null;
@@ -496,9 +534,16 @@ class RobotController() extends Notifier<RobotUiState> {
         // センサー非対応環境
       },
     );
+    _accelSub = ref.read(accelerometerStreamProvider).listen(
+      _onAccelerometerEvent,
+      onError: (Object _) {
+        // 加速度センサー非対応環境
+      },
+    );
 
     if (!kIsWeb) {
       _startIdleTimer();
+      _startLifeTimer();
       // 音声ウェイクワード待機は重い DualCam 起動を待たず並列で即立ち上げ、起動直後から音声応答可能にする
       await Future.wait([
         _syncWakeWordListening(),
@@ -607,6 +652,32 @@ class RobotController() extends Notifier<RobotUiState> {
       _lastActivityAt = DateTime.now();
       final isThermalCritical =
           state.thermalLevel == DeviceThermalLevel.critical;
+      if (!_wasPersonVisible &&
+          !isThermalCritical &&
+          state.settings.autonomousLifeEnabled &&
+          !state.hideAndSeek.isActive &&
+          !state.playActivity.isActive &&
+          !state.isPickedUp) {
+        final now = DateTime.now();
+        final decision = AutonomousLifePlanner.decideNext(
+          drives: state.drives,
+          dayPhase: DayPhase.fromDateTime(now),
+          personVisible: true,
+          personJustArrived: true,
+          isLiveConnected: _live.isConnected,
+          canMoveSafely:
+              !state.telemetry.isCliffBlocked && !state.telemetry.isEstopActive,
+          sinceLastInteraction: now.difference(_lastActivityAt),
+          sinceLastAutonomousAction: _lastAutonomousActionAt != null
+              ? now.difference(_lastAutonomousActionAt!)
+              : const Duration(minutes: 5),
+          sinceLastProactiveCue: _lastProactiveCueAt != null
+              ? now.difference(_lastProactiveCueAt!)
+              : const Duration(minutes: 5),
+        );
+        _applyAutonomousDecision(decision, now);
+      }
+      _wasPersonVisible = true;
       if (state.mood == RobotMood.sleepy &&
           !state.liveConnected &&
           !isThermalCritical) {
@@ -628,6 +699,8 @@ class RobotController() extends Notifier<RobotUiState> {
                 const Duration(seconds: 8)) {
           _lastSmileReactionAt = now;
           unawaited(_haptics.play(PetHapticPattern.smileChime));
+          unawaited(_playEffect(RobotSoundEffect.happy));
+          _triggerImmediateVisualFrame();
           state = state.copyWith(mood: RobotMood.happy);
           _smileResetTimer?.cancel();
           _smileResetTimer = Timer(const Duration(milliseconds: 2200), () {
@@ -644,10 +717,19 @@ class RobotController() extends Notifier<RobotUiState> {
           });
         }
       }
+    } else {
+      _wasPersonVisible = false;
     }
 
-    // かくれんぼ中や追従操舵は前面カメラの検出結果のときのみ実行（アクションキュー実行中・旋回中は譲る）
+    _checkDarumaStillness(face);
+    if (face.sourceIsFront && face.handGesture != HandGesture.none) {
+      _handleHandGesture(face.handGesture);
+    }
+
+    // かくれんぼ中や遊び中・持ち上げ中や追従操舵は前面カメラの検出結果のときのみ実行
     if (state.hideAndSeek.isActive ||
+        state.playActivity.isActive ||
+        state.isPickedUp ||
         !face.sourceIsFront ||
         state.followMode == FollowMode.off ||
         _isDrainingQueue ||
@@ -742,6 +824,9 @@ class RobotController() extends Notifier<RobotUiState> {
     if (state.hideAndSeek.isActive) {
       await stopHideAndSeek();
     }
+    if (state.playActivity.isActive) {
+      await stopPlayActivity();
+    }
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     _clearFollowState();
@@ -751,6 +836,7 @@ class RobotController() extends Notifier<RobotUiState> {
   Future<void> emergencyStop() async {
     unawaited(_haptics.play(PetHapticPattern.shiver));
     _cancelHideAndSeekSync(stopSpatial: true);
+    _cancelPlayActivityTimers();
     _cancelLiveIdleTimer();
     _cancelQueuedActions();
     _cancelSpatialNavigation();
@@ -760,6 +846,7 @@ class RobotController() extends Notifier<RobotUiState> {
       followMode: FollowMode.off,
       isSearchingTarget: false,
       hideAndSeek: const HideAndSeekState(),
+      playActivity: const PlayActivityState(),
       mood: RobotMood.surprised,
       statusBanner: '緊急停止しました',
     );
@@ -893,6 +980,10 @@ class RobotController() extends Notifier<RobotUiState> {
     if (state.hideAndSeek.isActive) {
       state = state.copyWith(hideAndSeek: const HideAndSeekState());
     }
+    _cancelPlayActivityTimers();
+    if (state.playActivity.isActive) {
+      state = state.copyWith(playActivity: const PlayActivityState());
+    }
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     _clearFollowState(clearModeToIdle: true);
@@ -918,9 +1009,14 @@ class RobotController() extends Notifier<RobotUiState> {
     _wakeWordEpoch++;
     _navEpoch++;
     _hideAndSeekEpoch++;
+    _playEpoch++;
     _isNavigating = false;
     _wantsLiveSession = false;
     _hideAndSeekTimer?.cancel();
+    _hideVerifyTimeoutTimer?.cancel();
+    _lifeTimer?.cancel();
+    _thoughtClearTimer?.cancel();
+    _playTimer?.cancel();
     _completeActiveNav(false);
     _videoFrameTimer?.cancel();
     _turnTimeoutTimer?.cancel();
@@ -937,6 +1033,7 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_spatialSub?.cancel());
     unawaited(_thermalSub?.cancel());
     unawaited(_gyroSub?.cancel());
+    unawaited(_accelSub?.cancel());
     unawaited(_micSub?.cancel());
     unawaited(_outputLevelSub?.cancel());
     unawaited(_liveEventSub?.cancel());

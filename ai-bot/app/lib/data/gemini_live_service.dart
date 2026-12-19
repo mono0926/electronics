@@ -28,8 +28,20 @@ class GeminiLiveService({
   String? _latestResumptionHandle;
   int _connectEpoch = 0;
   bool _intentionalDisconnect = false;
+  bool _proactiveVideoEnabled = true;
+  String? _liveContextBlock;
 
   String? get latestResumptionHandle => _latestResumptionHandle;
+
+  void configureSessionOptions({
+    bool? proactiveVideoEnabled,
+    String? liveContextBlock,
+  }) {
+    if (proactiveVideoEnabled != null) {
+      _proactiveVideoEnabled = proactiveVideoEnabled;
+    }
+    _liveContextBlock = liveContextBlock;
+  }
 
   void clearResumptionHandle() {
     _latestResumptionHandle = null;
@@ -142,8 +154,10 @@ class GeminiLiveService({
       final setup = GeminiLiveProtocol.buildSetupMessage(
         modelName: modelName,
         memoryPromptBlock: memoryPromptBlock,
+        liveContextBlock: _liveContextBlock,
         resumptionHandle: resumptionHandle,
         faceStyle: faceStyle,
+        proactiveVideoEnabled: _proactiveVideoEnabled,
       );
       if (!_sendRawPayload(channel, setup, epoch)) {
         if (!setupCompleter.isCompleted) {
@@ -233,6 +247,18 @@ class GeminiLiveService({
       return;
     }
     _safeSend(GeminiLiveProtocol.buildRealtimeTextMessage(text));
+  }
+
+  void sendContextNote(String text, {bool turnComplete = false}) {
+    if (!_isConnected || _channel == null || text.trim().isEmpty) {
+      return;
+    }
+    _safeSend(
+      GeminiLiveProtocol.buildClientContentMessage(
+        text: text,
+        turnComplete: turnComplete,
+      ),
+    );
   }
 
   void sendToolResponse({

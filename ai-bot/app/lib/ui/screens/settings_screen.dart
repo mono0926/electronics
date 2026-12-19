@@ -115,6 +115,12 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     final memories = ref.watch(
       robotControllerProvider.select((u) => u.memories),
     );
+    final places = ref.watch(
+      robotControllerProvider.select((u) => u.savedPlaces),
+    );
+    final bond = ref.watch(
+      robotControllerProvider.select((u) => u.bond),
+    );
     final bleStatus = ref.watch(
       robotControllerProvider.select((u) => u.bleStatus),
     );
@@ -345,6 +351,97 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                     tooltip: 'この記憶を削除',
                     icon: const Icon(Icons.close),
                     onPressed: () => unawaited(ctrl.deleteMemoryById(mem.id)),
+                  ),
+                ),
+            const Divider(),
+            Text(
+              'コンパニオン＆AI表現設定',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            SwitchListTile(
+              key: const Key('autonomous_life_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('自律ライフモード（生きた振る舞い）'),
+              subtitle: const Text(
+                '人を見つけた挨拶・きょろきょろ・居眠り・遊びの提案を自発的に行います',
+              ),
+              value: s.autonomousLifeEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(autonomousLifeEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('proactive_video_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Proactive Video（視覚の自発声かけ）'),
+              subtitle: const Text(
+                '変化があったときだけ映像を送り、笑顔や手振りに自然に反応します',
+              ),
+              value: s.proactiveVideoEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(proactiveVideoEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('sound_effects_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('非言語チャープ効果音'),
+              subtitle: const Text(
+                'なでなで・発見・ジェスチャー時に可愛い感情サウンドを鳴らします',
+              ),
+              value: s.soundEffectsEnabled,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(soundEffectsEnabled: v)),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('telemetry_hud_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('センサーHUD常時表示'),
+              subtitle: const Text(
+                'OFFにすると待機中の距離ピルを隠して顔を大きく見せます（危険時は自動表示）',
+              ),
+              value: s.showTelemetryHud,
+              onChanged: (v) => unawaited(
+                ctrl.updateSettings(s.copyWith(showTelemetryHud: v)),
+              ),
+            ),
+            const Divider(),
+            Text(
+              '絆＆お気に入りスポット（Lv.${bond.level} / ${bond.rankTitle}）',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: bond.levelProgress),
+            const SizedBox(height: 6),
+            Text(
+              'XP: ${bond.xp}  ・  なでなで ${bond.petCount}回  ・  '
+              'あそび ${bond.playCount}回  ・  会話 ${bond.conversationCount}回',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (places.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  '覚えたスポットはまだありません。「ここをキッチンって覚えて」と話すか操作パネルから登録できます。',
+                ),
+              )
+            else
+              for (final place in places)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.place_outlined),
+                  title: Text(place.name),
+                  subtitle: Text(
+                    '(${place.x.toStringAsFixed(2)}m, '
+                    '${place.z.toStringAsFixed(2)}m)'
+                    '${place.note.isEmpty ? '' : ' ・ ${place.note}'}',
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'このスポットを削除',
+                    icon: const Icon(Icons.close),
+                    onPressed: () =>
+                        unawaited(ctrl.deleteSavedPlaceById(place.id)),
                   ),
                 ),
             const Divider(),

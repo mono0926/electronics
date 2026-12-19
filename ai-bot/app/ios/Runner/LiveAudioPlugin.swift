@@ -206,12 +206,164 @@ private final class OutputLevelStreamHandler: NSObject, FlutterStreamHandler {
   }
 }
 
+private enum RobotSoundSynthesizer {
+  struct ToneNote {
+    let startHz: Double
+    let endHz: Double
+    let durationSec: Double
+    let gain: Double
+  }
+
+  static func renderBuffer(
+    effect: String,
+    persona: String,
+    format: AVAudioFormat
+  ) -> (buffer: AVAudioPCMBuffer, totalDurationSec: Double)? {
+    let sampleRate = format.sampleRate
+    guard sampleRate > 0 else { return nil }
+
+    let (pitchScale, harmonic2, harmonic3) = personaVoiceColor(persona)
+    let notes = notesForEffect(effect)
+    let totalDuration = notes.reduce(0.0) { $0 + $1.durationSec }
+    let frameCount = Int((totalDuration * sampleRate).rounded())
+    guard frameCount > 0,
+      let buffer = AVAudioPCMBuffer(
+        pcmFormat: format,
+        frameCapacity: AVAudioFrameCount(frameCount)
+      ),
+      let ch = buffer.floatChannelData?[0]
+    else {
+      return nil
+    }
+    buffer.frameLength = AVAudioFrameCount(frameCount)
+
+    var cursor = 0
+    for note in notes {
+      let nFrames = max(1, Int((note.durationSec * sampleRate).rounded()))
+      let attackFrames = max(1, Int(0.012 * sampleRate))
+      let releaseFrames = max(1, Int(0.035 * sampleRate))
+      var phase = 0.0
+      for i in 0..<nFrames {
+        guard cursor < frameCount else { break }
+        let tNorm = Double(i) / Double(max(1, nFrames - 1))
+        let freq = (note.startHz + (note.endHz - note.startHz) * tNorm) * pitchScale
+        if freq <= 1.0 {
+          ch[cursor] = 0.0
+          cursor += 1
+          continue
+        }
+        phase += 2.0 * Double.pi * freq / sampleRate
+
+        var env = 1.0
+        if i < attackFrames {
+          env = 0.5 * (1.0 - cos(Double.pi * Double(i) / Double(attackFrames)))
+        } else if i > nFrames - releaseFrames {
+          let rem = max(0, nFrames - i)
+          env = 0.5 * (1.0 - cos(Double.pi * Double(rem) / Double(releaseFrames)))
+        }
+
+        let wave =
+          sin(phase)
+          + harmonic2 * sin(phase * 2.0)
+          + harmonic3 * sin(phase * 3.0)
+        ch[cursor] = Float(wave * env * note.gain * 0.26)
+        cursor += 1
+      }
+    }
+    while cursor < frameCount {
+      ch[cursor] = 0.0
+      cursor += 1
+    }
+    return (buffer, totalDuration)
+  }
+
+  private static func personaVoiceColor(_ persona: String) -> (Double, Double, Double) {
+    switch persona {
+    case "cat":
+      return (1.28, 0.22, 0.08)
+    case "oneesan":
+      return (0.98, 0.14, 0.03)
+    case "dog":
+      return (1.12, 0.28, 0.10)
+    default: // kaomoji
+      return (1.18, 0.32, 0.18)
+    }
+  }
+
+  private static func notesForEffect(_ effect: String) -> [ToneNote] {
+    switch effect {
+    case "greet":
+      return [
+        ToneNote(startHz: 523.25, endHz: 560.0, durationSec: 0.09, gain: 0.9),
+        ToneNote(startHz: 659.25, endHz: 783.99, durationSec: 0.13, gain: 1.0),
+      ]
+    case "happy":
+      return [
+        ToneNote(startHz: 587.33, endHz: 587.33, durationSec: 0.08, gain: 0.9),
+        ToneNote(startHz: 739.99, endHz: 739.99, durationSec: 0.08, gain: 0.95),
+        ToneNote(startHz: 880.00, endHz: 987.77, durationSec: 0.14, gain: 1.0),
+      ]
+    case "curious":
+      return [
+        ToneNote(startHz: 460.0, endHz: 680.0, durationSec: 0.16, gain: 0.9),
+        ToneNote(startHz: 0.0, endHz: 0.0, durationSec: 0.04, gain: 0.0),
+        ToneNote(startHz: 560.0, endHz: 790.0, durationSec: 0.14, gain: 0.85),
+      ]
+    case "purr_chime":
+      return [
+        ToneNote(startHz: 440.0, endHz: 493.88, durationSec: 0.12, gain: 0.8),
+        ToneNote(startHz: 659.25, endHz: 659.25, durationSec: 0.16, gain: 0.85),
+      ]
+    case "surprised":
+      return [
+        ToneNote(startHz: 420.0, endHz: 980.0, durationSec: 0.14, gain: 1.0),
+        ToneNote(startHz: 980.0, endHz: 1120.0, durationSec: 0.08, gain: 0.9),
+      ]
+    case "shy":
+      return [
+        ToneNote(startHz: 659.25, endHz: 620.0, durationSec: 0.10, gain: 0.8),
+        ToneNote(startHz: 587.33, endHz: 698.46, durationSec: 0.14, gain: 0.85),
+      ]
+    case "sleepy":
+      return [
+        ToneNote(startHz: 523.25, endHz: 415.0, durationSec: 0.22, gain: 0.65),
+        ToneNote(startHz: 392.00, endHz: 310.0, durationSec: 0.26, gain: 0.55),
+      ]
+    case "gesture_ack":
+      return [
+        ToneNote(startHz: 698.46, endHz: 880.0, durationSec: 0.10, gain: 0.9),
+      ]
+    case "victory":
+      return [
+        ToneNote(startHz: 523.25, endHz: 523.25, durationSec: 0.08, gain: 0.9),
+        ToneNote(startHz: 659.25, endHz: 659.25, durationSec: 0.08, gain: 0.95),
+        ToneNote(startHz: 783.99, endHz: 783.99, durationSec: 0.09, gain: 1.0),
+        ToneNote(startHz: 1046.5, endHz: 1046.5, durationSec: 0.22, gain: 1.0),
+      ]
+    case "tickle":
+      return [
+        ToneNote(startHz: 640.0, endHz: 780.0, durationSec: 0.07, gain: 0.9),
+        ToneNote(startHz: 740.0, endHz: 920.0, durationSec: 0.07, gain: 0.95),
+        ToneNote(startHz: 840.0, endHz: 1040.0, durationSec: 0.09, gain: 1.0),
+      ]
+    default:
+      return [
+        ToneNote(startHz: 587.33, endHz: 783.99, durationSec: 0.12, gain: 0.85),
+      ]
+    }
+  }
+}
+
 final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private let audioQueue = DispatchQueue(label: "ai_bot.audio.engine")
   private let audioQueueKey = DispatchSpecificKey<UInt8>()
   private var audioEngine: AVAudioEngine?
   private var playerNode: AVAudioPlayerNode?
+  private var sfxPlayerNode: AVAudioPlayerNode?
   private var playFormat: AVAudioFormat?
+  private var previewSfxEngine: AVAudioEngine?
+  private var previewSfxPlayer: AVAudioPlayerNode?
+  private var previewSfxStopItem: DispatchWorkItem?
   private var activeTapConverter: TapAudioConverter?
   private var activeLevelMonitor: TapLevelMonitor?
   private let outputLevelHandler = OutputLevelStreamHandler()
@@ -325,9 +477,11 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
     sessionObservers.removeAll()
     if DispatchQueue.getSpecific(key: audioQueueKey) != nil {
+      teardownPreviewSfxLocked()
       teardownEngineLocked()
     } else {
       audioQueue.sync {
+        teardownPreviewSfxLocked()
         teardownEngineLocked()
       }
     }
@@ -381,6 +535,11 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       playPcm24k(data: typed.data, result: result)
     case "clearPlayback":
       clearPlayback(result: result)
+    case "playSoundEffect":
+      let args = call.arguments as? [String: Any]
+      let effect = args?["effect"] as? String ?? "happy"
+      let persona = args?["persona"] as? String ?? "cat"
+      playSoundEffect(effect: effect, persona: persona, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -415,6 +574,23 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     audioQueue.asyncAfter(deadline: .now() + delaySec, execute: item)
   }
 
+  private func teardownPreviewSfxLocked() {
+    previewSfxStopItem?.cancel()
+    previewSfxStopItem = nil
+    try? ObjCGuard.run("teardownPreviewSfx") { [weak self] in
+      guard let self = self else { return }
+      self.previewSfxPlayer?.stop()
+      if let eng = self.previewSfxEngine {
+        if eng.isRunning {
+          eng.stop()
+        }
+        eng.reset()
+      }
+    }
+    previewSfxPlayer = nil
+    previewSfxEngine = nil
+  }
+
   private func teardownEngineLocked() {
     restartWorkItem?.cancel()
     restartWorkItem = nil
@@ -434,6 +610,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       guard let self = self else { return }
       if let engine = self.audioEngine {
         self.playerNode?.stop()
+        self.sfxPlayerNode?.stop()
         if engine.isRunning {
           engine.stop()
         }
@@ -442,11 +619,13 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         engine.reset()
       } else {
         self.playerNode?.stop()
+        self.sfxPlayerNode?.stop()
         self.playerNode?.removeTap(onBus: 0)
       }
     }
     audioEngine = nil
     playerNode = nil
+    sfxPlayerNode = nil
     playFormat = nil
     outputLevelHandler.advanceEpochAndReset()
   }
@@ -455,6 +634,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     if let engine = audioEngine, engine.isRunning {
       return
     }
+    teardownPreviewSfxLocked()
     teardownEngineLocked()
     isConfiguringSession = true
     defer { isConfiguringSession = false }
@@ -482,6 +662,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     var tapInstalled = false
     var playerTapInstalled = false
     var createdPlayer: AVAudioPlayerNode?
+    var createdSfxPlayer: AVAudioPlayerNode?
 
     do {
       let inputNode = engine.inputNode
@@ -490,7 +671,10 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       inputNode.isVoiceProcessingAGCEnabled = true
 
       let player = AVAudioPlayerNode()
+      let sfxPlayer = AVAudioPlayerNode()
+      sfxPlayer.volume = 0.55
       createdPlayer = player
+      createdSfxPlayer = sfxPlayer
       let playbackFmt = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
         sampleRate: 24000,
@@ -501,7 +685,9 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       var hwFormat: AVAudioFormat!
       try ObjCGuard.run("setupAudioGraph") {
         engine.attach(player)
+        engine.attach(sfxPlayer)
         engine.connect(player, to: engine.mainMixerNode, format: playbackFmt)
+        engine.connect(sfxPlayer, to: engine.mainMixerNode, format: playbackFmt)
         _ = engine.outputNode
         hwFormat = inputNode.outputFormat(forBus: 0)
       }
@@ -545,10 +731,12 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       try engine.start()
       try ObjCGuard.run("startPlayerNode") {
         player.play()
+        sfxPlayer.play()
       }
 
       audioEngine = engine
       playerNode = player
+      sfxPlayerNode = sfxPlayer
       playFormat = playbackFmt
       activeTapConverter = tapConverter
       activeLevelMonitor = levelMonitor
@@ -576,6 +764,7 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       levelMonitor.invalidate()
       try? ObjCGuard.run("rollbackAudioGraph") {
         createdPlayer?.stop()
+        createdSfxPlayer?.stop()
         if engine.isRunning {
           engine.stop()
         }
@@ -720,6 +909,94 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       if engine.isRunning {
         try? ObjCGuard.run("resumePlayerAfterClear") {
           player.play()
+        }
+      }
+      DispatchQueue.main.async { result(nil) }
+    }
+  }
+
+  private func playSoundEffect(
+    effect: String,
+    persona: String,
+    result: @escaping FlutterResult
+  ) {
+    audioQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      guard let fmt = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: 24000,
+        channels: 1,
+        interleaved: false
+      ),
+        let rendered = RobotSoundSynthesizer.renderBuffer(
+          effect: effect,
+          persona: persona,
+          format: fmt
+        )
+      else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+
+      // Case A: Live Audio 稼働中は既存 VoiceProcessingIO の sfxPlayerNode へ相乗り再生
+      if self.isCapturing,
+        let engine = self.audioEngine,
+        engine.isRunning,
+        let sfxPlayer = self.sfxPlayerNode
+      {
+        try? ObjCGuard.run("playLiveSfx") {
+          if !sfxPlayer.isPlaying {
+            sfxPlayer.play()
+          }
+          sfxPlayer.scheduleBuffer(rendered.buffer, completionHandler: nil)
+        }
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+
+      // Case B: Live 非稼働時は軽量一時エンジンで再生（WakeWord セッションは絶対に上書きしない）
+      self.teardownPreviewSfxLocked()
+      let owner = AudioSessionCoordinator.shared.currentOwner
+      if owner == .none {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+      }
+
+      let tempEngine = AVAudioEngine()
+      let tempPlayer = AVAudioPlayerNode()
+      tempPlayer.volume = 0.65
+      do {
+        try ObjCGuard.run("setupPreviewSfx") {
+          tempEngine.attach(tempPlayer)
+          tempEngine.connect(tempPlayer, to: tempEngine.mainMixerNode, format: fmt)
+          tempEngine.prepare()
+        }
+        try tempEngine.start()
+        try ObjCGuard.run("playPreviewSfx") {
+          tempPlayer.play()
+          tempPlayer.scheduleBuffer(rendered.buffer, completionHandler: nil)
+        }
+        self.previewSfxEngine = tempEngine
+        self.previewSfxPlayer = tempPlayer
+        let stopItem = DispatchWorkItem { [weak self] in
+          self?.teardownPreviewSfxLocked()
+        }
+        self.previewSfxStopItem = stopItem
+        self.audioQueue.asyncAfter(
+          deadline: .now() + rendered.totalDurationSec + 0.35,
+          execute: stopItem
+        )
+      } catch {
+        try? ObjCGuard.run("cleanupFailedPreviewSfx") {
+          tempPlayer.stop()
+          if tempEngine.isRunning {
+            tempEngine.stop()
+          }
+          tempEngine.reset()
         }
       }
       DispatchQueue.main.async { result(nil) }
