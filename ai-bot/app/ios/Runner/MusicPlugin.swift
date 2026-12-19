@@ -2,108 +2,74 @@ import Flutter
 import Foundation
 import MediaPlayer
 
-/// Apple Music / 端末ミュージックライブラリの再生制御プラグイン（最小・低負荷）。
-final class MusicPlugin: NSObject, FlutterPlugin {
+/// Apple Music / 端末ミュージックライブラリの再生制御プラグイン。
+///
+/// Pigeon (`MusicHostApi`) で型安全契約を保証する。
+final class MusicPlugin: NSObject, FlutterPlugin, MusicHostApi {
   private let player = MPMusicPlayerController.systemMusicPlayer
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = MusicPlugin()
-    let channel = FlutterMethodChannel(
-      name: "ai_bot/music",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: channel)
+    MusicHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "control":
-      let args = call.arguments as? [String: Any]
-      let action = (args?["action"] as? String)?.lowercased() ?? "status"
-      DispatchQueue.main.async { [weak self] in
-        self?.handleControl(action: action, result: result)
+  func control(action: String) async throws -> MusicResponseDto {
+    let normalized = action.lowercased()
+    return await MainActor.run { () async -> MusicResponseDto in
+      let authStatus = MPMediaLibrary.authorizationStatus()
+      if normalized == "status" {
+        return self.buildStatus(ok: true, authorized: authStatus == .authorized)
       }
-    default:
-      result(FlutterMethodNotImplemented)
-    }
-  }
-
-  private func handleControl(action: String, result: @escaping FlutterResult) {
-    let authStatus = MPMediaLibrary.authorizationStatus()
-    if action == "status" {
-      result(buildStatusPayload(authorized: authStatus == .authorized))
-      return
-    }
-    if authStatus == .denied || authStatus == .restricted {
-      result([
-        "ok": false,
-        "authorized": false,
-        "status": "denied",
-      ])
-      return
-    }
-    if authStatus == .notDetermined {
-      MPMediaLibrary.requestAuthorization { [weak self] newStatus in
-        DispatchQueue.main.async {
-          guard let self = self else { return }
-          guard newStatus == .authorized else {
-            result([
-              "ok": false,
-              "authorized": false,
-              "status": "denied",
-            ])
-            return
+      if authStatus == .denied || authStatus == .restricted {
+        return MusicResponseDto(ok: false, authorized: false, status: "denied")
+      }
+      if authStatus == .notDetermined {
+        let granted: Bool = await withCheckedContinuation { continuation in
+          MPMediaLibrary.requestAuthorization { newStatus in
+            continuation.resume(returning: newStatus == .authorized)
           }
-          self.executePlaybackAction(action, result: result)
+        }
+        guard granted else {
+          return MusicResponseDto(ok: false, authorized: false, status: "denied")
         }
       }
-      return
+
+      switch normalized {
+      case "play":
+        self.player.play()
+      case "pause", "stop":
+        self.player.pause()
+      case "next":
+        self.player.skipToNextItem()
+      case "previous":
+        self.player.skipToPreviousItem()
+      default:
+        return MusicResponseDto(ok: false, authorized: true, error: "unsupported_action")
+      }
+      return self.buildStatus(ok: true, authorized: true)
     }
-    executePlaybackAction(action, result: result)
   }
 
-  private func executePlaybackAction(_ action: String, result: @escaping FlutterResult) {
-    switch action {
-    case "play":
-      player.play()
-    case "pause", "stop":
-      player.pause()
-    case "next":
-      player.skipToNextItem()
-    case "previous":
-      player.skipToPreviousItem()
-    default:
-      result(["ok": false, "authorized": true, "error": "unsupported_action"])
-      return
+  private func buildStatus(ok: Bool, authorized: Bool) -> MusicResponseDto {
+    let stateLabel = switch player.playbackState {
+    case .playing: "playing"
+    case .paused: "paused"
+    case .stopped: "stopped"
+    case .interrupted: "interrupted"
+    case .seekingForward: "seeking_forward"
+    case .seekingBackward: "seeking_backward"
+    @unknown default: "unknown"
     }
-    var payload = buildStatusPayload(authorized: true)
-    payload["ok"] = true
-    result(payload)
-  }
-
-  private func buildStatusPayload(authorized: Bool) -> [String: Any] {
-    let isPlaying = player.playbackState == .playing
-    var payload: [String: Any] = [
-      "authorized": authorized,
-      "isPlaying": isPlaying,
-      "playbackState": switch player.playbackState {
-      case .playing: "playing"
-      case .paused: "paused"
-      case .stopped: "stopped"
-      case .interrupted: "interrupted"
-      case .seekingForward: "seeking_forward"
-      case .seekingBackward: "seeking_backward"
-      @unknown default: "unknown"
-      },
-    ]
-    if let item = player.nowPlayingItem {
-      if let title = item.title, !title.isEmpty {
-        payload["title"] = String(title.prefix(80))
-      }
-      if let artist = item.artist, !artist.isEmpty {
-        payload["artist"] = String(artist.prefix(60))
-      }
-    }
-    return payload
+    let item = player.nowPlayingItem
+    let title = item?.title.flatMap { $0.isEmpty ? nil : String($0.prefix(80)) }
+    let artist = item?.artist.flatMap { $0.isEmpty ? nil : String($0.prefix(60)) }
+    return MusicResponseDto(
+      ok: ok,
+      authorized: authorized,
+      isPlaying: player.playbackState == .playing,
+      playbackState: stateLabel,
+      title: title,
+      artist: artist
+    )
   }
 }

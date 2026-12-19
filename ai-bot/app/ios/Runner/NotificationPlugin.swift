@@ -4,126 +4,138 @@ import UserNotifications
 
 /// タイマー・アラーム用のローカル通知を OS に予約・一覧・キャンセルするプラグイン。
 ///
-/// バックグラウンドでも OS 任せで動作し、アプリ側の常時負荷はゼロ。
-final class NotificationPlugin: NSObject, FlutterPlugin {
+/// Pigeon (`NotificationHostApi`) で型安全契約を保証する。
+final class NotificationPlugin: NSObject, FlutterPlugin, NotificationHostApi {
   private let center = UNUserNotificationCenter.current()
   private let idPrefix = "ai_bot_timer_"
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = NotificationPlugin()
-    let channel = FlutterMethodChannel(
-      name: "ai_bot/notifications",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: channel)
+    NotificationHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "scheduleTimer":
-      handleSchedule(call, result: result)
-    case "cancelTimer":
-      handleCancel(call, result: result)
-    case "listTimers":
-      handleList(result: result)
-    default:
-      result(FlutterMethodNotImplemented)
-    }
-  }
-
-  private func handleSchedule(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    let args = call.arguments as? [String: Any]
-    let id = (args?["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let label = (args?["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "タイマー"
-    let seconds = (args?["seconds"] as? NSNumber)?.doubleValue ?? 0
-    guard !id.isEmpty, seconds >= 1 else {
-      result(["scheduled": false, "error": "invalid_args"])
-      return
+  func scheduleTimer(
+    id: String,
+    label: String,
+    seconds: Int64
+  ) async throws -> TimerScheduleResponseDto {
+    let trimmedId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    let effectiveLabel = String((trimmedLabel.isEmpty ? "タイマー" : trimmedLabel).prefix(60))
+    guard !trimmedId.isEmpty, seconds >= 1 else {
+      return TimerScheduleResponseDto(
+        scheduled: false,
+        authorized: nil,
+        id: nil,
+        label: nil,
+        seconds: nil,
+        status: nil,
+        error: "invalid_args"
+      )
     }
     let clampedSeconds = min(seconds, 7 * 24 * 3600)
 
-    center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
-      guard let self = self else { return }
-      guard granted, error == nil else {
-        DispatchQueue.main.async {
-          result(["scheduled": false, "authorized": false, "status": "denied"])
-        }
-        return
+    let granted: Bool = await withCheckedContinuation { continuation in
+      center.requestAuthorization(options: [.alert, .sound]) { ok, error in
+        continuation.resume(returning: ok && error == nil)
       }
-      let content = UNMutableNotificationContent()
-      content.title = "AI Bot タイマー"
-      content.body = "\(String(label.prefix(60))) の時間になったよ！"
-      content.sound = .default
-
-      let trigger = UNTimeIntervalNotificationTrigger(
-        timeInterval: clampedSeconds,
-        repeats: false
+    }
+    guard granted else {
+      return TimerScheduleResponseDto(
+        scheduled: false,
+        authorized: false,
+        id: nil,
+        label: nil,
+        seconds: nil,
+        status: "denied",
+        error: nil
       )
-      let reqId = "\(self.idPrefix)\(id)"
-      let request = UNNotificationRequest(identifier: reqId, content: content, trigger: trigger)
-      self.center.add(request) { addError in
-        DispatchQueue.main.async {
-          if addError != nil {
-            result(["scheduled": false, "authorized": true, "error": "schedule_failed"])
-          } else {
-            result([
-              "scheduled": true,
-              "authorized": true,
-              "id": id,
-              "label": String(label.prefix(60)),
-              "seconds": clampedSeconds,
-            ])
-          }
-        }
+    }
+
+    let content = UNMutableNotificationContent()
+    content.title = "AI Bot タイマー"
+    content.body = "\(effectiveLabel) の時間になったよ！"
+    content.sound = .default
+    let trigger = UNTimeIntervalNotificationTrigger(
+      timeInterval: TimeInterval(clampedSeconds),
+      repeats: false
+    )
+    let request = UNNotificationRequest(
+      identifier: "\(idPrefix)\(trimmedId)",
+      content: content,
+      trigger: trigger
+    )
+
+    let addError: Error? = await withCheckedContinuation { continuation in
+      center.add(request) { error in
+        continuation.resume(returning: error)
       }
     }
+    if addError != nil {
+      return TimerScheduleResponseDto(
+        scheduled: false,
+        authorized: true,
+        id: nil,
+        label: nil,
+        seconds: nil,
+        status: nil,
+        error: "schedule_failed"
+      )
+    }
+    return TimerScheduleResponseDto(
+      scheduled: true,
+      authorized: true,
+      id: trimmedId,
+      label: effectiveLabel,
+      seconds: clampedSeconds,
+      status: nil,
+      error: nil
+    )
   }
 
-  private func handleCancel(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    let args = call.arguments as? [String: Any]
-    let id = (args?["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let cancelAll = args?["all"] as? Bool ?? false
+  func cancelTimer(id: String?, cancelAll: Bool) async throws -> TimerCancelResponseDto {
     if cancelAll {
-      center.getPendingNotificationRequests { [weak self] requests in
-        guard let self = self else { return }
-        let ids = requests.map(\.identifier).filter { $0.hasPrefix(self.idPrefix) }
-        self.center.removePendingNotificationRequests(withIdentifiers: ids)
-        DispatchQueue.main.async {
-          result(["cancelled": true, "count": ids.count])
+      let count: Int64 = await withCheckedContinuation { continuation in
+        center.getPendingNotificationRequests { [weak self] requests in
+          guard let self = self else {
+            continuation.resume(returning: 0)
+            return
+          }
+          let ids = requests.map(\.identifier).filter { $0.hasPrefix(self.idPrefix) }
+          self.center.removePendingNotificationRequests(withIdentifiers: ids)
+          continuation.resume(returning: Int64(ids.count))
         }
       }
-      return
+      return TimerCancelResponseDto(cancelled: true, count: count, error: nil)
     }
-    guard !id.isEmpty else {
-      result(["cancelled": false, "error": "missing_id"])
-      return
+
+    let trimmedId = (id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedId.isEmpty else {
+      return TimerCancelResponseDto(cancelled: false, count: 0, error: "missing_id")
     }
-    center.removePendingNotificationRequests(withIdentifiers: ["\(idPrefix)\(id)"])
-    result(["cancelled": true, "count": 1])
+    center.removePendingNotificationRequests(withIdentifiers: ["\(idPrefix)\(trimmedId)"])
+    return TimerCancelResponseDto(cancelled: true, count: 1, error: nil)
   }
 
-  private func handleList(result: @escaping FlutterResult) {
-    center.getPendingNotificationRequests { [weak self] requests in
-      guard let self = self else { return }
-      let iso = ISO8601DateFormatter()
-      iso.formatOptions = [.withInternetDateTime]
-      let items: [[String: Any]] = requests
-        .filter { $0.identifier.hasPrefix(self.idPrefix) }
-        .compactMap { req in
-          let rawId = String(req.identifier.dropFirst(self.idPrefix.count))
-          var dict: [String: Any] = [
-            "id": rawId,
-            "label": req.content.body,
-          ]
-          if let trigger = req.trigger as? UNTimeIntervalNotificationTrigger,
-            let nextDate = trigger.nextTriggerDate()
-          {
-            dict["fireAtIso"] = iso.string(from: nextDate)
-          }
-          return dict
+  func listTimers() async throws -> [ScheduledTimerDto] {
+    await withCheckedContinuation { continuation in
+      center.getPendingNotificationRequests { [weak self] requests in
+        guard let self = self else {
+          continuation.resume(returning: [])
+          return
         }
-      DispatchQueue.main.async {
-        result(["timers": items])
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        let items = requests
+          .filter { $0.identifier.hasPrefix(self.idPrefix) }
+          .map { req in
+            let rawId = String(req.identifier.dropFirst(self.idPrefix.count))
+            let fireAt = (req.trigger as? UNTimeIntervalNotificationTrigger)?
+              .nextTriggerDate()
+              .map { iso.string(from: $0) }
+            return ScheduledTimerDto(id: rawId, label: req.content.body, fireAtIso: fireAt)
+          }
+        continuation.resume(returning: items)
       }
     }
   }

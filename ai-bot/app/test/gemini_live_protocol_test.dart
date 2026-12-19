@@ -11,6 +11,7 @@ import 'package:ai_bot_app/data/notification_service.dart';
 import 'package:ai_bot_app/data/weather_service.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -414,38 +415,30 @@ void main() {
     );
   });
 
-  group('CalendarService channel contract', () {
-    const channel = MethodChannel('ai_bot/calendar');
-
+  group('CalendarService Pigeon contract', () {
     setUp(TestWidgetsFlutterBinding.ensureInitialized);
-    tearDown(() {
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
-    });
 
     test('parses authorized events and handles denied / missing', () async {
       final start = DateTime(2026, 12, 19);
       final end = DateTime(2026, 12, 21);
 
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            expect(call.method, 'getEvents');
-            return {
-              'authorized': true,
-              'events': [
-                {
-                  'title': 'ミーティング',
-                  'startIso': '2026-12-20T01:00:00Z',
-                  'endIso': '2026-12-20T02:00:00Z',
-                  'isAllDay': false,
-                  'calendarTitle': '仕事',
-                  'location': 'オンライン',
-                },
-              ],
-            };
-          });
-
-      final svc = CalendarService();
+      final okApi = _FakeCalendarHostApi(
+        eventsResponse: CalendarEventsResponseDto(
+          authorized: true,
+          events: [
+            CalendarEventDto(
+              id: 'ev1',
+              title: 'ミーティング',
+              startIso: '2026-12-20T01:00:00Z',
+              endIso: '2026-12-20T02:00:00Z',
+              isAllDay: false,
+              calendarTitle: '仕事',
+              location: 'オンライン',
+            ),
+          ],
+        ),
+      );
+      final svc = CalendarService(api: okApi);
       final ok = await svc.getEvents(start: start, end: end);
       expect(ok.authorized, isTrue);
       expect(ok.events, hasLength(1));
@@ -453,73 +446,62 @@ void main() {
       expect(ok.events.first.toToolJson()['calendar'], '仕事');
       expect(ok.events.first.toToolJson()['location'], 'オンライン');
 
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            channel,
-            (call) async => {
-              'authorized': false,
-              'status': 'denied',
-              'events': <Object>[],
-            },
-          );
-      final denied = await svc.getEvents(start: start, end: end);
+      final deniedSvc = CalendarService(
+        api: _FakeCalendarHostApi(
+          eventsResponse: CalendarEventsResponseDto(
+            authorized: false,
+            status: 'denied',
+            events: const [],
+          ),
+        ),
+      );
+      final denied = await deniedSvc.getEvents(start: start, end: end);
       expect(denied.authorized, isFalse);
       expect(denied.status, 'denied');
       expect(denied.events, isEmpty);
 
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
-      final missing = await svc.getEvents(start: start, end: end);
+      final missingSvc = CalendarService();
+      final missing = await missingSvc.getEvents(start: start, end: end);
       expect(missing.authorized, isFalse);
       expect(missing.status, 'unavailable');
     });
   });
 
-  group('LocationService channel contract', () {
-    const channel = MethodChannel('ai_bot/location');
-
+  group('LocationService Pigeon contract', () {
     setUp(TestWidgetsFlutterBinding.ensureInitialized);
-    tearDown(() {
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
-    });
 
     test('parses location response and handles denied / missing', () async {
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            expect(call.method, 'getCurrentLocation');
-            expect(call.arguments, {'forceRefresh': true});
-            return {
-              'authorized': true,
-              'latitude': 35.6812,
-              'longitude': 139.7671,
-              'accuracyM': 100.0,
-              'areaName': '東京都千代田区',
-              'country': '日本',
-            };
-          });
-
-      final svc = LocationService();
+      final okApi = _FakeLocationHostApi(
+        LocationResponseDto(
+          authorized: true,
+          latitude: 35.6812,
+          longitude: 139.7671,
+          accuracyM: 100,
+          areaName: '東京都千代田区',
+          country: '日本',
+        ),
+      );
+      final svc = LocationService(api: okApi);
       final ok = await svc.getCurrentLocation(forceRefresh: true);
+      expect(okApi.lastForceRefresh, isTrue);
       expect(ok.authorized, isTrue);
       expect(ok.hasCoordinates, isTrue);
       expect(ok.areaName, '東京都千代田区');
       expect(ok.toToolJson()['area_name'], '東京都千代田区');
       expect(ok.toToolJson()['accuracy_m'], 100.0);
 
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            channel,
-            (call) async => {'authorized': false, 'status': 'denied'},
-          );
-      final denied = await svc.getCurrentLocation();
+      final deniedSvc = LocationService(
+        api: _FakeLocationHostApi(
+          LocationResponseDto(authorized: false, status: 'denied'),
+        ),
+      );
+      final denied = await deniedSvc.getCurrentLocation();
       expect(denied.authorized, isFalse);
       expect(denied.hasCoordinates, isFalse);
       expect(denied.status, 'denied');
 
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
-      final missing = await svc.getCurrentLocation();
+      final missingSvc = LocationService();
+      final missing = await missingSvc.getCurrentLocation();
       expect(missing.authorized, isFalse);
       expect(missing.status, 'unavailable');
     });
@@ -562,38 +544,11 @@ void main() {
     test(
       'NotificationService, MusicService, OCR & Reminders contracts',
       () async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const notifCh = MethodChannel('ai_bot/notifications');
-      const musicCh = MethodChannel('ai_bot/music');
-      const camCh = MethodChannel('ai_bot/camera');
-      const calCh = MethodChannel('ai_bot/calendar');
-      addTearDown(() {
-        messenger
-          ..setMockMethodCallHandler(notifCh, null)
-          ..setMockMethodCallHandler(musicCh, null)
-          ..setMockMethodCallHandler(camCh, null)
-          ..setMockMethodCallHandler(calCh, null);
-      });
-
-      messenger
-        ..setMockMethodCallHandler(notifCh, (call) async {
-          return switch (call.method) {
-            'scheduleTimer' => {'scheduled': true, 'id': 't1'},
-            'listTimers' => {
-              'timers': [
-                {'id': 't1', 'label': 'ラーメン'},
-              ],
-            },
-            'cancelTimer' => {'cancelled': true, 'count': 1},
-            _ => null,
-          };
-        })
-        ..setMockMethodCallHandler(
-          musicCh,
-          (call) async => {'ok': true, 'authorized': true, 'isPlaying': true},
-        )
-        ..setMockMethodCallHandler(
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const camCh = MethodChannel('ai_bot/camera');
+        addTearDown(() => messenger.setMockMethodCallHandler(camCh, null));
+        messenger.setMockMethodCallHandler(
           camCh,
           (call) async => {
             'ok': true,
@@ -601,44 +556,46 @@ void main() {
             'text': '牛乳 2026-12-25',
             'lines': ['牛乳 2026-12-25'],
           },
-        )
-        ..setMockMethodCallHandler(calCh, (call) async {
-          return switch (call.method) {
-            'getReminders' => {
-              'authorized': true,
-              'reminders': [
-                {'id': 'r1', 'title': '牛乳を買う', 'completed': false},
+        );
+
+        final notif = NotificationService(api: _FakeNotificationHostApi());
+        expect(
+          (await notif.scheduleTimer(id: 't1', label: 'ラーメン', seconds: 180))[
+            'scheduled'
+          ],
+          isTrue,
+        );
+        expect(await notif.listTimers(), hasLength(1));
+        expect((await notif.cancelTimer(id: 't1'))['cancelled'], isTrue);
+
+        final music = MusicService(api: _FakeMusicHostApi());
+        expect((await music.control('play'))['isPlaying'], isTrue);
+
+        final cam = DualCameraService();
+        expect((await cam.recognizeText())['text'], '牛乳 2026-12-25');
+
+        final cal = CalendarService(
+          api: _FakeCalendarHostApi(
+            remindersResponse: RemindersResponseDto(
+              authorized: true,
+              reminders: [
+                ReminderDto(
+                  id: 'r1',
+                  title: '牛乳を買う',
+                  completed: false,
+                  listTitle: '買い物',
+                ),
               ],
-            },
-            'addReminder' => {'authorized': true, 'added': true, 'id': 'r2'},
-            'completeReminder' => {'authorized': true, 'completed': true},
-            _ => null,
-          };
-        });
-
-      final notif = NotificationService();
-      expect(
-        (await notif.scheduleTimer(id: 't1', label: 'ラーメン', seconds: 180))[
-          'scheduled'
-        ],
-        isTrue,
-      );
-      expect(await notif.listTimers(), hasLength(1));
-      expect((await notif.cancelTimer(id: 't1'))['cancelled'], isTrue);
-
-      final music = MusicService();
-      expect((await music.control('play'))['isPlaying'], isTrue);
-
-      final cam = DualCameraService();
-      expect((await cam.recognizeText())['text'], '牛乳 2026-12-25');
-
-      final cal = CalendarService();
-      final rems = await cal.getReminders();
-      expect(rems.authorized, isTrue);
-      expect(rems.reminders.first.title, '牛乳を買う');
-      expect((await cal.addReminder(title: '卵を買う'))['added'], isTrue);
-      expect((await cal.completeReminder(id: 'r1'))['completed'], isTrue);
-    });
+            ),
+          ),
+        );
+        final rems = await cal.getReminders();
+        expect(rems.authorized, isTrue);
+        expect(rems.reminders.first.title, '牛乳を買う');
+        expect((await cal.addReminder(title: '卵を買う'))['added'], isTrue);
+        expect((await cal.completeReminder(id: 'r1'))['completed'], isTrue);
+      },
+    );
 
     test('buildPromptMemoryBlock prioritizes recent turns and 3 diaries', () {
       var snap = BotMemorySnapshot.empty;
@@ -722,4 +679,97 @@ class _FakeWebSocketChannel({
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeCalendarHostApi({
+  final CalendarEventsResponseDto? eventsResponse,
+  final RemindersResponseDto? remindersResponse,
+}) extends CalendarHostApi {
+  @override
+  Future<CalendarEventsResponseDto> getEvents(
+    int startMs,
+    int endMs,
+    int maxEvents,
+  ) async =>
+      eventsResponse ??
+      CalendarEventsResponseDto(authorized: true, events: const []);
+
+  @override
+  Future<RemindersResponseDto> getReminders(
+    bool includeCompleted,
+    int maxItems,
+  ) async =>
+      remindersResponse ??
+      RemindersResponseDto(authorized: true, reminders: const []);
+
+  @override
+  Future<ReminderMutationResponseDto> addReminder(
+    String title,
+    int? dueMs,
+    String? listTitle,
+  ) async => ReminderMutationResponseDto(
+    authorized: true,
+    succeeded: true,
+    id: 'r2',
+    title: title,
+    listTitle: listTitle,
+  );
+
+  @override
+  Future<ReminderMutationResponseDto> completeReminder(
+    String? id,
+    String? title,
+  ) async => ReminderMutationResponseDto(
+    authorized: true,
+    succeeded: true,
+    id: id,
+    title: title,
+  );
+}
+
+class _FakeLocationHostApi(final LocationResponseDto response)
+    extends LocationHostApi {
+  bool? lastForceRefresh;
+
+  @override
+  Future<LocationResponseDto> getCurrentLocation(bool forceRefresh) async {
+    lastForceRefresh = forceRefresh;
+    return response;
+  }
+}
+
+class _FakeNotificationHostApi() extends NotificationHostApi {
+  @override
+  Future<TimerScheduleResponseDto> scheduleTimer(
+    String id,
+    String label,
+    int seconds,
+  ) async => TimerScheduleResponseDto(
+    scheduled: true,
+    authorized: true,
+    id: id,
+    label: label,
+    seconds: seconds,
+  );
+
+  @override
+  Future<TimerCancelResponseDto> cancelTimer(
+    String? id,
+    bool cancelAll,
+  ) async => TimerCancelResponseDto(cancelled: true, count: 1);
+
+  @override
+  Future<List<ScheduledTimerDto>> listTimers() async => [
+    ScheduledTimerDto(id: 't1', label: 'ラーメン'),
+  ];
+}
+
+class _FakeMusicHostApi() extends MusicHostApi {
+  @override
+  Future<MusicResponseDto> control(String action) async => MusicResponseDto(
+    ok: true,
+    authorized: true,
+    isPlaying: action == 'play',
+    playbackState: action == 'play' ? 'playing' : 'paused',
+  );
 }

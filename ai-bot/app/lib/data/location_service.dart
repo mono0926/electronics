@@ -1,3 +1,4 @@
+import 'package:ai_bot_app/src/generated/ai_bot_api.g.dart';
 import 'package:flutter/services.dart';
 
 /// iPhone の現在地取得結果（オンデマンド単発・プライバシー配慮の約10m〜100m丸め座標）。
@@ -26,49 +27,34 @@ class const DeviceLocationResult({
   };
 }
 
-/// iOS ネイティブ (`LocationPlugin.swift` / CoreLocation) から現在地を取得するサービス。
-class LocationService() {
-  static const _channel = MethodChannel('ai_bot/location');
+/// iOS ネイティブ (`LocationPlugin.swift` / Pigeon `LocationHostApi`) から
+/// 現在地を取得するサービス。
+class LocationService({LocationHostApi? api}) {
+  final LocationHostApi _api = api ?? LocationHostApi();
 
   Future<DeviceLocationResult> getCurrentLocation({
     bool forceRefresh = false,
   }) async {
     try {
-      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
-        'getCurrentLocation',
-        {'forceRefresh': forceRefresh},
-      );
-      if (raw == null) {
-        return const DeviceLocationResult(
-          authorized: false,
-          status: 'unavailable',
-        );
-      }
-      final authorized = raw['authorized'] == true;
-      final status = raw['status'] as String?;
-      final lat = (raw['latitude'] as num?)?.toDouble();
-      final lon = (raw['longitude'] as num?)?.toDouble();
-      final acc = (raw['accuracyM'] as num?)?.toDouble();
-      final areaName = (raw['areaName'] as String?)?.trim() ?? '';
-      final country = (raw['country'] as String?)?.trim() ?? '';
+      final res = await _api.getCurrentLocation(forceRefresh);
       return DeviceLocationResult(
-        authorized: authorized,
-        status: status,
-        latitude: lat,
-        longitude: lon,
-        accuracyM: acc,
-        areaName: areaName,
-        country: country,
+        authorized: res.authorized,
+        status: res.status,
+        latitude: res.latitude,
+        longitude: res.longitude,
+        accuracyM: res.accuracyM,
+        areaName: res.areaName ?? '',
+        country: res.country ?? '',
       );
     } on MissingPluginException {
       return const DeviceLocationResult(
         authorized: false,
         status: 'unavailable',
       );
-    } on PlatformException {
-      return const DeviceLocationResult(
+    } on PlatformException catch (e) {
+      return DeviceLocationResult(
         authorized: false,
-        status: 'error',
+        status: e.code == 'channel-error' ? 'unavailable' : 'error',
       );
     }
   }

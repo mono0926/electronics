@@ -4,15 +4,14 @@ import Foundation
 
 /// iPhone の現在地をオンデマンド単発で取得し、市区町村名へ逆ジオコーディングするプラグイン。
 ///
-/// 発熱・電池消費を抑えるため常時 GPS 更新は行わず、`kCLLocationAccuracyHundredMeters` と
-/// `requestLocation()` ＋ 5 分間キャッシュを使用する。
-final class LocationPlugin: NSObject, FlutterPlugin, CLLocationManagerDelegate {
+/// Pigeon (`LocationHostApi`) で型安全契約を保証する。
+final class LocationPlugin: NSObject, FlutterPlugin, CLLocationManagerDelegate, LocationHostApi {
   private let manager = CLLocationManager()
   private let geocoder = CLGeocoder()
-  private var pendingResults: [FlutterResult] = []
+  private var pendingContinuations: [CheckedContinuation<LocationResponseDto, Never>] = []
   private var waitingForAuth = false
   private var timeoutWorkItem: DispatchWorkItem?
-  private var cachedPayload: [String: Any]?
+  private var cachedResponse: LocationResponseDto?
   private var cachedAt: Date?
   private let cacheLifetimeSec: TimeInterval = 300
 
@@ -24,61 +23,48 @@ final class LocationPlugin: NSObject, FlutterPlugin, CLLocationManagerDelegate {
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = LocationPlugin()
-    let channel = FlutterMethodChannel(
-      name: "ai_bot/location",
-      binaryMessenger: registrar.messenger()
-    )
-    registrar.addMethodCallDelegate(instance, channel: channel)
+    LocationHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "getCurrentLocation":
-      let args = call.arguments as? [String: Any]
-      let forceRefresh = args?["forceRefresh"] as? Bool ?? false
-      DispatchQueue.main.async { [weak self] in
-        self?.handleGetLocation(forceRefresh: forceRefresh, result: result)
+  func getCurrentLocation(forceRefresh: Bool) async throws -> LocationResponseDto {
+    await MainActor.run { () async -> LocationResponseDto in
+      await withCheckedContinuation { continuation in
+        self.handleGetLocation(forceRefresh: forceRefresh, continuation: continuation)
       }
-    default:
-      result(FlutterMethodNotImplemented)
     }
   }
 
-  private func handleGetLocation(forceRefresh: Bool, result: @escaping FlutterResult) {
+  private func handleGetLocation(
+    forceRefresh: Bool,
+    continuation: CheckedContinuation<LocationResponseDto, Never>
+  ) {
     if !forceRefresh,
-      let cached = cachedPayload,
+      let cached = cachedResponse,
       let cachedAt = cachedAt,
       Date().timeIntervalSince(cachedAt) < cacheLifetimeSec
     {
-      result(cached)
+      continuation.resume(returning: cached)
       return
     }
 
-    let status = manager.authorizationStatus
-    switch status {
+    switch manager.authorizationStatus {
     case .denied, .restricted:
-      result([
-        "authorized": false,
-        "status": "denied",
-      ])
+      continuation.resume(returning: LocationResponseDto(authorized: false, status: "denied"))
     case .notDetermined:
-      pendingResults.append(result)
+      pendingContinuations.append(continuation)
       if !waitingForAuth {
         waitingForAuth = true
         scheduleTimeout()
         manager.requestWhenInUseAuthorization()
       }
     case .authorizedWhenInUse, .authorizedAlways:
-      pendingResults.append(result)
-      if pendingResults.count == 1 {
+      pendingContinuations.append(continuation)
+      if pendingContinuations.count == 1 {
         scheduleTimeout()
         manager.requestLocation()
       }
     @unknown default:
-      result([
-        "authorized": false,
-        "status": "unavailable",
-      ])
+      continuation.resume(returning: LocationResponseDto(authorized: false, status: "unavailable"))
     }
   }
 
@@ -87,97 +73,75 @@ final class LocationPlugin: NSObject, FlutterPlugin, CLLocationManagerDelegate {
     let item = DispatchWorkItem { [weak self] in
       guard let self = self else { return }
       self.waitingForAuth = false
-      self.finishPending(with: [
-        "authorized": true,
-        "status": "timeout",
-      ])
+      self.finishPending(with: LocationResponseDto(authorized: true, status: "timeout"))
     }
     timeoutWorkItem = item
     DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: item)
   }
 
-  private func finishPending(with payload: [String: Any]) {
+  private func finishPending(with response: LocationResponseDto) {
     timeoutWorkItem?.cancel()
     timeoutWorkItem = nil
     waitingForAuth = false
-    let callbacks = pendingResults
-    pendingResults.removeAll()
+    let callbacks = pendingContinuations
+    pendingContinuations.removeAll()
     for cb in callbacks {
-      cb(payload)
+      cb.resume(returning: response)
     }
   }
 
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     guard waitingForAuth else { return }
-    let status = manager.authorizationStatus
-    switch status {
+    switch manager.authorizationStatus {
     case .authorizedWhenInUse, .authorizedAlways:
       waitingForAuth = false
       scheduleTimeout()
       manager.requestLocation()
     case .denied, .restricted:
-      finishPending(with: [
-        "authorized": false,
-        "status": "denied",
-      ])
+      finishPending(with: LocationResponseDto(authorized: false, status: "denied"))
     case .notDetermined:
       break
     @unknown default:
-      finishPending(with: [
-        "authorized": false,
-        "status": "unavailable",
-      ])
+      finishPending(with: LocationResponseDto(authorized: false, status: "unavailable"))
     }
   }
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
     guard let loc = locations.last else {
-      finishPending(with: [
-        "authorized": true,
-        "status": "unavailable",
-      ])
+      finishPending(with: LocationResponseDto(authorized: true, status: "unavailable"))
       return
     }
-    let lat = loc.coordinate.latitude
-    let lon = loc.coordinate.longitude
-    let accuracyM = max(0, loc.horizontalAccuracy)
+    let lat = (loc.coordinate.latitude * 10000).rounded() / 10000
+    let lon = (loc.coordinate.longitude * 10000).rounded() / 10000
+    let accuracyM = max(0, loc.horizontalAccuracy).rounded()
 
     geocoder.cancelGeocode()
     geocoder.reverseGeocodeLocation(loc) { [weak self] placemarks, _ in
       guard let self = self else { return }
       let p = placemarks?.first
-      let parts = [
-        p?.administrativeArea,
-        p?.locality,
-        p?.subLocality,
-      ]
-      .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-      let areaName = parts.joined()
-      var payload: [String: Any] = [
-        "authorized": true,
-        "latitude": (lat * 10000).rounded() / 10000,
-        "longitude": (lon * 10000).rounded() / 10000,
-        "accuracyM": accuracyM.rounded(),
-      ]
-      if !areaName.isEmpty {
-        payload["areaName"] = areaName
-      }
-      if let country = p?.country, !country.isEmpty {
-        payload["country"] = country
-      }
-      self.cachedPayload = payload
-      self.cachedAt = Date()
+      let areaParts = [p?.administrativeArea, p?.locality, p?.subLocality]
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+      let areaName = areaParts.joined()
+      let country = (p?.country ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let response = LocationResponseDto(
+        authorized: true,
+        status: nil,
+        latitude: lat,
+        longitude: lon,
+        accuracyM: accuracyM,
+        areaName: areaName.isEmpty ? nil : areaName,
+        country: country.isEmpty ? nil : country
+      )
       DispatchQueue.main.async {
-        self.finishPending(with: payload)
+        self.cachedResponse = response
+        self.cachedAt = Date()
+        self.finishPending(with: response)
       }
     }
   }
 
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-    finishPending(with: [
-      "authorized": true,
-      "status": "error",
-    ])
+    finishPending(with: LocationResponseDto(authorized: true, status: "error"))
   }
 }
