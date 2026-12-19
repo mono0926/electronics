@@ -188,7 +188,9 @@ void main() {
       );
       fakeBle.motorLog.clear();
 
-      // 加速度で 3 回傾きを流すと持ち上げ検知してタイヤ緊急停止＋isPickedUp == true
+      // まず基準姿勢（直立 ≈1g）をキャリブレーションしてから、45° 傾き 3 回で持ち上げ検知
+      accelCtrl.add(AccelerometerEvent(0, 9.8, 0, DateTime.now()));
+      await Future<void>.delayed(Duration.zero);
       for (var i = 0; i < 3; i++) {
         accelCtrl.add(AccelerometerEvent(7, 7, 0, DateTime.now()));
         await Future<void>.delayed(Duration.zero);

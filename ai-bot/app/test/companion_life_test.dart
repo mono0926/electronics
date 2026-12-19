@@ -198,6 +198,60 @@ void main() {
       );
     });
 
+    test(
+      'calibrates tilted cradle and landscape mount without false pickup',
+      () {
+      final tilted = BodySenseDetector();
+      final t0 = DateTime(2026, 12, 19, 12);
+
+      // 起動直後の衝撃・振動中は未キャリブレーションのまま誤発火しない
+      for (var i = 0; i < 4; i++) {
+        expect(
+          tilted.updateAccelerometer(x: 14, y: 0, z: 0, now: t0),
+          BodyPostureEvent.none,
+        );
+      }
+      expect(tilted.isPickedUp, isFalse);
+
+      // 45° 傾斜クレードル装着 (≈1g) の静止姿勢を 0° 基準として確定
+      expect(
+        tilted.updateAccelerometer(x: 7, y: 7, z: 0, now: t0),
+        BodyPostureEvent.none,
+      );
+      for (var i = 0; i < 4; i++) {
+        expect(
+          tilted.updateAccelerometer(x: 7, y: 7, z: 0, now: t0),
+          BodyPostureEvent.none,
+        );
+      }
+      expect(tilted.isPickedUp, isFalse);
+
+      // 基準から 45° 以上傾けて 3 サンプル連続で初めて pickedUp
+      expect(
+        tilted.updateAccelerometer(x: 0, y: 9.8, z: 0, now: t0),
+        BodyPostureEvent.none,
+      );
+      expect(
+        tilted.updateAccelerometer(x: 0, y: 9.8, z: 0, now: t0),
+        BodyPostureEvent.none,
+      );
+      expect(
+        tilted.updateAccelerometer(x: 0, y: 9.8, z: 0, now: t0),
+        BodyPostureEvent.pickedUp,
+      );
+      expect(tilted.isPickedUp, isTrue);
+
+      // 横向き装着 (landscapeRight) も誤発火しない
+      final landscape = BodySenseDetector();
+      for (var i = 0; i < 5; i++) {
+        expect(
+          landscape.updateAccelerometer(x: -9.8, y: 0, z: 0, now: t0),
+          BodyPostureEvent.none,
+        );
+      }
+      expect(landscape.isPickedUp, isFalse);
+    });
+
     test('classifies facial touch zones and hand gesture enums', () {
       expect(
         TouchZoneClassifier.classify(normalizedX: 0.5, normalizedY: 0.2),

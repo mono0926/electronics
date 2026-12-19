@@ -492,14 +492,18 @@ extension RobotControllerCompanion on RobotController {
       case HandGesture.none:
         return;
       case HandGesture.openPalm:
-        if (_ui.followMode != FollowMode.off ||
+        final wasActiveMotion =
+            _ui.followMode != FollowMode.off ||
             _ui.spatial.isNavigating ||
-            _isDrainingQueue) {
-          _cancelQueuedActions();
-          _cancelSpatialNavigation();
-          _clearFollowState(clearModeToIdle: true);
-          unawaited(sendMotor(0, 0));
+            _isDrainingQueue;
+        if (!wasActiveMotion) {
+          // 停止中に偶発的な手のひら検出で会話コンテキストへストップ命令を注入しない
+          return;
         }
+        _cancelQueuedActions();
+        _cancelSpatialNavigation();
+        _clearFollowState(clearModeToIdle: true);
+        unawaited(sendMotor(0, 0));
         unawaited(_playEffect(RobotSoundEffect.gestureAck));
         _showThought('✋', 'ストップ了解！ピタッ');
         if (_live.isConnected) {

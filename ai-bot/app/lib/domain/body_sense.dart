@@ -139,16 +139,17 @@ class BodySenseDetector({
     final gy = y / mag;
     final gz = z / mag;
 
-    // 起動直後の静止状態（≈1g かつ 25°以内の安定姿勢）から設置基準の単位重力ベクトルを自動キャリブレーション
-    // 18°傾斜クレードルでも 0° 基準となり、逆に 45° 傾斜で開始した場合は既定 (0,1,0) のまま持ち上げ検知する
-    if (!_baseCalibrated && (mag - 9.80665).abs() <= 1.8) {
-      final maxAxisRatio = math.max(gx.abs(), math.max(gy.abs(), gz.abs()));
-      if (maxAxisRatio >= 0.90) {
+    // 起動直後の静止状態（≈1g）から設置基準の単位重力ベクトルを自動キャリブレーション
+    // 横向き・30〜45°傾斜クレードルでの起動でも 0° 基準となり誤って「抱っこ中」に張り付かない。
+    // 基準未確定の間は持ち上げ判定を行わず、最初の静止姿勢を待つ。
+    if (!_baseCalibrated) {
+      if ((mag - 9.80665).abs() <= 1.8) {
         _baseX = gx;
         _baseY = gy;
         _baseZ = gz;
         _baseCalibrated = true;
       }
+      return BodyPostureEvent.none;
     }
 
     // 符号付き内積で真の傾き角 [0°..180°] を算出（逆さま 180°・横持ち 90° で 0° 誤復帰しない）

@@ -1006,7 +1006,7 @@ class const _ControlDrawer() extends ConsumerWidget {
         ),
       ),
       child: Container(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: 0.86),
           borderRadius: BorderRadius.circular(16),
@@ -1051,7 +1051,7 @@ class const _ControlDrawer() extends ConsumerWidget {
           const SizedBox(width: 10),
           // モード・アクションボタン（左上 HUD と被らない高さに収めつつ折り返し一覧表示）
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 196),
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 142),
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1211,7 +1211,7 @@ class const _ControlDrawer() extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 2),
               Wrap(
                 spacing: 6,
                 children: [

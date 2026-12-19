@@ -128,6 +128,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private var lastHandCy: Double = 0.5
   private var lastHandConfidence: Double = 0.0
   private var lastHandEvalTs: CFAbsoluteTime = 0
+  private var openPalmStreak: Int = 0
   private var lastBodyPose: String = "none"
   private var lastBodyPoseTs: CFAbsoluteTime = 0
   private var wristXHistory: [(ts: CFAbsoluteTime, x: Double)] = []
@@ -1294,6 +1295,7 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         lastHandCy = 0.5
         lastHandConfidence = 0.0
         lastHandEvalTs = 0
+        openPalmStreak = 0
         lastBodyPose = "none"
         lastBodyPoseTs = 0
         if !isFront || !hasPersonOrFace {
@@ -1306,18 +1308,41 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
           lastHandEvalTs = now
           if let obs = handReq.results?.first {
             let classified = classifyHandPose(obs, now: now)
-            lastHandGesture = classified.gesture
-            lastHandCx = classified.cx
-            lastHandCy = classified.cy
-            lastHandConfidence = classified.confidence
+            // open_palm（ストップ）の1フレーム誤検知を防ぐため信頼度・連続フレームを確認する
+            if classified.gesture == "open_palm" {
+              if classified.confidence >= 0.55 {
+                openPalmStreak += 1
+              } else {
+                openPalmStreak = 0
+              }
+              if openPalmStreak >= 2 {
+                lastHandGesture = classified.gesture
+                lastHandCx = classified.cx
+                lastHandCy = classified.cy
+                lastHandConfidence = classified.confidence
+              } else {
+                lastHandGesture = "none"
+                lastHandCx = 0.5
+                lastHandCy = 0.5
+                lastHandConfidence = 0.0
+              }
+            } else {
+              openPalmStreak = 0
+              lastHandGesture = classified.gesture
+              lastHandCx = classified.cx
+              lastHandCy = classified.cy
+              lastHandConfidence = classified.confidence
+            }
           } else {
             wristXHistory.removeAll(where: { (now - $0.ts) > 1.2 })
+            openPalmStreak = 0
             lastHandGesture = "none"
             lastHandCx = 0.5
             lastHandCy = 0.5
             lastHandConfidence = 0.0
           }
         } else if (now - lastHandEvalTs) > handPoseMinIntervalSec * 1.6 {
+          openPalmStreak = 0
           lastHandGesture = "none"
           lastHandCx = 0.5
           lastHandCy = 0.5
