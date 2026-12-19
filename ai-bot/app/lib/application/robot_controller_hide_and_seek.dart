@@ -29,7 +29,10 @@ extension RobotControllerHideAndSeek on RobotController {
       }
     }
     if (_ui.spatial.isActive) {
-      await stopSpatialExploration(updateStatusBanner: false);
+      await stopSpatialExploration(
+        updateStatusBanner: false,
+        preserveHideAndSeek: true,
+      );
       if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
         return false;
       }
@@ -256,7 +259,10 @@ extension RobotControllerHideAndSeek on RobotController {
       if (!kIsWeb && !_ui.spatial.isDemoSimulated) {
         unawaited(_spatial.setPersonDetectionEnabled(enabled: false));
       }
-      await stopSpatialExploration(updateStatusBanner: false);
+      await stopSpatialExploration(
+        updateStatusBanner: false,
+        preserveHideAndSeek: true,
+      );
       if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
         return false;
       }
@@ -276,7 +282,10 @@ extension RobotControllerHideAndSeek on RobotController {
       if (!kIsWeb && !_ui.spatial.isDemoSimulated) {
         unawaited(_spatial.setPersonDetectionEnabled(enabled: false));
       }
-      await stopSpatialExploration(updateStatusBanner: false);
+      await stopSpatialExploration(
+        updateStatusBanner: false,
+        preserveHideAndSeek: true,
+      );
       if (!_ref.mounted || myEpoch != _hideAndSeekEpoch) {
         return false;
       }
@@ -312,7 +321,10 @@ extension RobotControllerHideAndSeek on RobotController {
     _cancelSpatialNavigation();
     await sendMotor(0, 0);
     if (_ui.spatial.isActive) {
-      await stopSpatialExploration(updateStatusBanner: false);
+      await stopSpatialExploration(
+        updateStatusBanner: false,
+        preserveHideAndSeek: true,
+      );
     }
     if (!_ref.mounted) {
       return;
@@ -345,7 +357,12 @@ extension RobotControllerHideAndSeek on RobotController {
     }
     _hideAndSeekUsesSpatial = false;
     if (stopSpatial && _ui.spatial.isActive) {
-      unawaited(stopSpatialExploration(updateStatusBanner: false));
+      unawaited(
+        stopSpatialExploration(
+          updateStatusBanner: false,
+          preserveHideAndSeek: true,
+        ),
+      );
     }
   }
 
@@ -463,10 +480,12 @@ extension RobotControllerHideAndSeek on RobotController {
       return;
     }
     final patrolEpoch = ++_hidePatrolEpoch;
+    _cancelQueuedActions();
 
     final spatialOk = await startSpatialExploration(
       autoTurn180: false,
       updateStatusBanner: false,
+      preserveHideAndSeek: true,
     );
     if (!_ref.mounted ||
         epoch != _hideAndSeekEpoch ||
@@ -687,7 +706,8 @@ extension RobotControllerHideAndSeek on RobotController {
     unawaited(_playEffect(RobotSoundEffect.curious));
     _showThought('🔎', '「$targetDesc」かな…確認中');
 
-    await _sendVisualFrameNow(forceImmediate: true);
+    // 本人確認の静止画は VisualChangeGate の 1 秒間引きをバイパスして確実に最新フレームを送る
+    await _sendVisualFrameNow(forceImmediate: true, bypassGate: true);
     if (!_ref.mounted ||
         epoch != _hideAndSeekEpoch ||
         _ui.hideAndSeek.phase != HideAndSeekPhase.verifyingTarget) {
@@ -807,33 +827,43 @@ extension RobotControllerHideAndSeek on RobotController {
       }
     }
 
-    unawaited(
-      _enqueueActions([
-        if (seenFromRear) const _TurnAction(180),
-        const _DanceAction(),
-      ]),
-    );
+    final celebrationFuture = _enqueueActions([
+      if (seenFromRear) const _TurnAction(180),
+      const _DanceAction(),
+    ]);
+    unawaited(celebrationFuture);
 
     if (needsMoreTargets) {
-      _hideNextSearchTimer = Timer(const Duration(milliseconds: 2400), () {
-        _hideNextSearchTimer = null;
-        if (!_ref.mounted ||
-            myEpoch != _hideAndSeekEpoch ||
-            _ui.hideAndSeek.phase != HideAndSeekPhase.celebratingNext) {
-          return;
-        }
-        _hideAndSeekVerifyIgnoreUntil = DateTime.now().add(
-          const Duration(seconds: 5),
-        );
-        _hideAndSeekDetectionFilter.reset();
-        _ui = _ui.copyWith(
-          mood: RobotMood.curious,
-          hideAndSeek: _ui.hideAndSeek.copyWith(
-            phase: HideAndSeekPhase.searching,
-          ),
-        );
-        unawaited(_runHideAndSeekPatrolLoop(myEpoch, initialTurn: false));
-      });
+      // お祝い演出（180°旋回＋ダンス）の完了を待ってから次ターゲット探索へ戻る
+      unawaited(
+        celebrationFuture.whenComplete(() {
+          if (!_ref.mounted ||
+              myEpoch != _hideAndSeekEpoch ||
+              _ui.hideAndSeek.phase != HideAndSeekPhase.celebratingNext) {
+            return;
+          }
+          _hideNextSearchTimer?.cancel();
+          _hideNextSearchTimer = Timer(const Duration(milliseconds: 800), () {
+            _hideNextSearchTimer = null;
+            if (!_ref.mounted ||
+                myEpoch != _hideAndSeekEpoch ||
+                _ui.hideAndSeek.phase != HideAndSeekPhase.celebratingNext) {
+              return;
+            }
+            _hideAndSeekVerifyIgnoreUntil = DateTime.now().add(
+              const Duration(seconds: 5),
+            );
+            _hideAndSeekDetectionFilter.reset();
+            _ui = _ui.copyWith(
+              mood: RobotMood.curious,
+              hideAndSeek: _ui.hideAndSeek.copyWith(
+                phase: HideAndSeekPhase.searching,
+              ),
+            );
+            unawaited(_runHideAndSeekPatrolLoop(myEpoch, initialTurn: false));
+          });
+        }),
+      );
     }
   }
 

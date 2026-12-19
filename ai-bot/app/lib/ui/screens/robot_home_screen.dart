@@ -104,6 +104,7 @@ class const _AmbientAuraLayer({
           activeThought: ui.activeThought,
           isNightMode: ui.isNightMode,
           isCharging: ui.deviceEnv.isCharging,
+          thermalLevel: ui.thermalLevel,
         ),
       ),
     );
@@ -116,6 +117,7 @@ class const _AmbientAuraLayer({
       touchPulse: touchPulse,
       isNightMode: aura.isNightMode,
       isCharging: aura.isCharging,
+      thermalLevel: aura.thermalLevel,
       showThoughtBubble: false,
     );
   }
@@ -922,31 +924,10 @@ class const _ControlDrawer() extends ConsumerWidget {
     BuildContext context,
     RobotController ctrl,
   ) async {
-    final textCtrl = TextEditingController(text: 'お気に入りスポット');
     final saved = await showDialog<String>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('今いる場所を覚える'),
-        content: TextField(
-          controller: textCtrl,
-          decoration: const InputDecoration(
-            labelText: '場所の名前（例: リビング、キッチン）',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('キャンセル'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(textCtrl.text.trim()),
-            child: const Text('覚える'),
-          ),
-        ],
-      ),
+      builder: (_) => const _RememberPlaceDialog(),
     );
-    textCtrl.dispose();
     if (saved != null && saved.isNotEmpty) {
       await ctrl.rememberCurrentPlace(saved);
     }
@@ -1232,6 +1213,51 @@ class const _ControlDrawer() extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class const _RememberPlaceDialog() extends StatefulWidget {
+  @override
+  State<_RememberPlaceDialog> createState() => _RememberPlaceDialogState();
+}
+
+class _RememberPlaceDialogState() extends State<_RememberPlaceDialog> {
+  late final TextEditingController _textCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl = TextEditingController(text: 'お気に入りスポット');
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('今いる場所を覚える'),
+      content: TextField(
+        controller: _textCtrl,
+        decoration: const InputDecoration(
+          labelText: '場所の名前（例: リビング、キッチン）',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_textCtrl.text.trim()),
+          child: const Text('覚える'),
+        ),
+      ],
     );
   }
 }

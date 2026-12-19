@@ -154,7 +154,11 @@ extension RobotControllerPlay on RobotController {
       < 0 => ExpressiveBehavior.excitedSpin,
       _ => ExpressiveBehavior.nodYes,
     };
-    await performBehavior(reaction, customThought: summary);
+    await performBehavior(
+      reaction,
+      customThought: summary,
+      fromPlayActivity: true,
+    );
     if (!_ref.mounted ||
         myEpoch != _playEpoch ||
         _ui.playActivity.type != PlayActivityType.rockPaperScissors) {
@@ -265,13 +269,50 @@ extension RobotControllerPlay on RobotController {
       unawaited(_playEffect(RobotSoundEffect.gestureAck));
       _showThought('👀', 'ころんだ！ピタッと止まって！');
 
-      await Future<void>.delayed(const Duration(milliseconds: 3500));
+      // 静止監視は 100ms 刻みで最大 3.5 秒待機し、動き検知やタッチ勝利時は競合せず同期遷移する
+      const watchSliceMs = 100;
+      for (var waited = 0; waited < 3500; waited += watchSliceMs) {
+        await Future<void>.delayed(const Duration(milliseconds: watchSliceMs));
+        if (!_ref.mounted ||
+            epoch != _playEpoch ||
+            _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
+          return;
+        }
+        if (_ui.playActivity.redLightPhase != RedLightPhase.watchingStillness) {
+          break;
+        }
+      }
       if (!_ref.mounted ||
           epoch != _playEpoch ||
           _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
         return;
       }
-      if (_ui.playActivity.redLightPhase == RedLightPhase.watchingStillness) {
+      if (_ui.playActivity.redLightPhase == RedLightPhase.playerWon) {
+        return;
+      }
+      if (_ui.playActivity.redLightPhase == RedLightPhase.caughtMoving) {
+        // 動き検知時のびっくりリアクション完了と余韻を待ってから次ラウンドへ進む
+        for (var waited = 0; waited < 2200; waited += watchSliceMs) {
+          await Future<void>.delayed(
+            const Duration(milliseconds: watchSliceMs),
+          );
+          if (!_ref.mounted ||
+              epoch != _playEpoch ||
+              _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
+            return;
+          }
+          if (!_isDrainingQueue && waited >= 900) {
+            break;
+          }
+        }
+      }
+      if (!_ref.mounted ||
+          epoch != _playEpoch ||
+          _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
+        return;
+      }
+      if (_ui.playActivity.redLightPhase == RedLightPhase.watchingStillness ||
+          _ui.playActivity.redLightPhase == RedLightPhase.caughtMoving) {
         _ui = _ui.copyWith(
           playActivity: _ui.playActivity.copyWith(
             round: _ui.playActivity.round + 1,
@@ -310,9 +351,11 @@ extension RobotControllerPlay on RobotController {
 
   Future<void> _onDarumaCaughtMoving() async {
     if (!_ref.mounted ||
-        _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
+        _ui.playActivity.type != PlayActivityType.redLightGreenLight ||
+        _ui.playActivity.redLightPhase != RedLightPhase.watchingStillness) {
       return;
     }
+    final myEpoch = _playEpoch;
     _ui = _ui.copyWith(
       playActivity: _ui.playActivity.copyWith(
         redLightPhase: RedLightPhase.caughtMoving,
@@ -324,8 +367,11 @@ extension RobotControllerPlay on RobotController {
     await performBehavior(
       ExpressiveBehavior.startledJump,
       customThought: '見つけた！いま動いたでしょ〜！',
+      fromPlayActivity: true,
     );
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        myEpoch != _playEpoch ||
+        _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
       return;
     }
     if (_live.isConnected) {
@@ -336,10 +382,12 @@ extension RobotControllerPlay on RobotController {
   /// だるまさんがころんだでプレイヤーがタッチ成功したときのお祝い処理。
   Future<void> triggerDarumaPlayerTouch() async {
     if (!_ref.mounted ||
-        _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
+        _ui.playActivity.type != PlayActivityType.redLightGreenLight ||
+        _ui.playActivity.redLightPhase == RedLightPhase.playerWon) {
       return;
     }
     _cancelPlayActivityTimers();
+    final myEpoch = _playEpoch;
     _ui = _ui.copyWith(
       playActivity: _ui.playActivity.copyWith(
         redLightPhase: RedLightPhase.playerWon,
@@ -352,8 +400,11 @@ extension RobotControllerPlay on RobotController {
     await performBehavior(
       ExpressiveBehavior.celebrateParade,
       customThought: 'タッチされた〜！すごい！',
+      fromPlayActivity: true,
     );
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        myEpoch != _playEpoch ||
+        _ui.playActivity.type != PlayActivityType.redLightGreenLight) {
       return;
     }
     if (_live.isConnected) {
@@ -365,6 +416,7 @@ extension RobotControllerPlay on RobotController {
     await performBehavior(
       ExpressiveBehavior.curiousPeek,
       customThought: 'なにを見せてくれるの？カメラに見せて！',
+      fromPlayActivity: true,
     );
     if (!_ref.mounted || epoch != _playEpoch) {
       return;
@@ -378,6 +430,7 @@ extension RobotControllerPlay on RobotController {
         _ui.playActivity.type != PlayActivityType.showAndTell) {
       return;
     }
+    final myEpoch = _playEpoch;
     final now = DateTime.now();
     _lastActivityAt = now;
     _lastUserInteractionAt = now;
@@ -398,7 +451,12 @@ extension RobotControllerPlay on RobotController {
       mode: _ui.cameraMode,
       quality: 0.78,
     );
-    if (jpeg != null && _live.isConnected && _ref.mounted) {
+    if (!_ref.mounted ||
+        myEpoch != _playEpoch ||
+        _ui.playActivity.type != PlayActivityType.showAndTell) {
+      return;
+    }
+    if (jpeg != null && _live.isConnected) {
       _live.sendVideoFrameJpeg(jpeg);
       final topic = cur.focusPrompt?.trim();
       final topicNote = (topic?.isNotEmpty ?? false) ? '（お題: $topic）' : '';
@@ -425,7 +483,11 @@ extension RobotControllerPlay on RobotController {
           _ui.playActivity.type != PlayActivityType.danceParty) {
         return;
       }
-      await performBehavior(stepBehavior, customThought: '🎵 いっしょにおどろう！');
+      await performBehavior(
+        stepBehavior,
+        customThought: '🎵 いっしょにおどろう！',
+        fromPlayActivity: true,
+      );
       await Future<void>.delayed(const Duration(milliseconds: 280));
     }
     if (_ref.mounted &&

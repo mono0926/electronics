@@ -212,9 +212,11 @@ class const SpatialMapCanvas({
   final Key? canvasKey,
   super.key,
 }) extends StatelessWidget {
+  static final OccupancyGrid _emptyGrid = OccupancyGrid.empty();
+
   @override
   Widget build(BuildContext context) {
-    final grid = spatial.grid ?? OccupancyGrid.empty();
+    final grid = spatial.grid ?? _emptyGrid;
     return GestureDetector(
       key: canvasKey,
       onTapDown: (details) {
@@ -229,23 +231,29 @@ class const SpatialMapCanvas({
       child: SizedBox(
         width: size,
         height: size,
-        child: RepaintBoundary(
-          child: CustomPaint(
-            painter: _SpatialGridPainter(
-              grid: grid,
-              spatial: spatial,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _StaticOccupancyGridPainter(grid: grid),
+              ),
             ),
-          ),
+            CustomPaint(
+              painter: _DynamicSpatialOverlayPainter(
+                grid: grid,
+                spatial: spatial,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class const _SpatialGridPainter({
-  required final OccupancyGrid grid,
-  required final SpatialNavigationState spatial,
-}) extends CustomPainter {
+class const _StaticOccupancyGridPainter({required final OccupancyGrid grid})
+    extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final bgPaint = Paint()..color = const Color(0xFF121722);
@@ -288,6 +296,21 @@ class const _SpatialGridPainter({
         canvas.drawRect(rect, paint);
       }
     }
+  }
+
+  @override
+  bool shouldRepaint(_StaticOccupancyGridPainter oldDelegate) =>
+      oldDelegate.grid != grid;
+}
+
+class const _DynamicSpatialOverlayPainter({
+  required final OccupancyGrid grid,
+  required final SpatialNavigationState spatial,
+}) extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cellW = size.width / grid.width;
+    final cellH = size.height / grid.height;
 
     Offset worldToPx(double x, double z) {
       final gx = (x - grid.originX) / grid.cellSizeM;
@@ -375,6 +398,10 @@ class const _SpatialGridPainter({
   }
 
   @override
-  bool shouldRepaint(_SpatialGridPainter oldDelegate) =>
-      oldDelegate.grid != grid || oldDelegate.spatial != spatial;
+  bool shouldRepaint(_DynamicSpatialOverlayPainter oldDelegate) =>
+      oldDelegate.grid != grid ||
+      oldDelegate.spatial.pose != spatial.pose ||
+      oldDelegate.spatial.plannedPath != spatial.plannedPath ||
+      oldDelegate.spatial.candidateWaypoints != spatial.candidateWaypoints ||
+      oldDelegate.spatial.activeGoal != spatial.activeGoal;
 }

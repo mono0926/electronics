@@ -413,16 +413,30 @@ class const PathPlanner._() {
     required double lookaheadM,
   }) {
     final finalGoal = path.last;
-    if (path.length == 1 ||
-        pose.distanceTo(finalGoal.x, finalGoal.z) <= lookaheadM) {
+    if (path.length == 1) {
       return finalGoal;
     }
-    // ポリラインの先頭（現在位置→path[0] および path[i]→path[i+1]）に対して
-    // 半径 lookaheadM の円との交点のうち最も進行方向寄り（最大 t）を採用する
-    SpatialPoint? bestIntersection;
+    // 全中間頂点が lookaheadM 以内に収まる単純直近経路のみ finalGoal を直接返す
+    // （U 字・仕切り迂回経路で障害物越しに finalGoal へショートカットするのを防ぐ）
+    var allWithinLookahead = true;
+    for (final pt in path) {
+      if (pose.distanceTo(pt.x, pt.z) > lookaheadM) {
+        allWithinLookahead = false;
+        break;
+      }
+    }
+    if (allWithinLookahead) {
+      return finalGoal;
+    }
+
+    // ポリラインを先頭から順に辿り、現在位置を中心とする半径 lookaheadM の円から
+    // 初めて外へ出る線分の交点を採用した時点で打ち切る（非隣接の後続区間へ飛び越えない）
     for (var i = 0; i < path.length; i++) {
       final a = i == 0 ? SpatialPoint(pose.x, pose.z) : path[i - 1];
       final b = path[i];
+      if (pose.distanceTo(b.x, b.z) < lookaheadM) {
+        continue;
+      }
       final dx = b.x - a.x;
       final dz = b.z - a.z;
       final fx = a.x - pose.x;
@@ -435,20 +449,20 @@ class const PathPlanner._() {
       final qc = fx * fx + fz * fz - lookaheadM * lookaheadM;
       final disc = qb * qb - 4.0 * qa * qc;
       if (disc < 0) {
-        continue;
+        // この線分自体が円の完全に外側にあるため、手前の未到達頂点へ復帰する
+        return i == 0 ? b : a;
       }
       final sqrtDisc = math.sqrt(disc);
       final t1 = (-qb - sqrtDisc) / (2.0 * qa);
       final t2 = (-qb + sqrtDisc) / (2.0 * qa);
-      // 交点が存在する場合、進行方向側（大きい t ∈ [0, 1]）を優先
+      // 円から外へ抜ける交点（大きい方の t ∈ [0, 1]）を優先して即座に返す
       if (t2 >= 0.0 && t2 <= 1.0) {
-        bestIntersection = SpatialPoint(a.x + dx * t2, a.z + dz * t2);
-      } else if (t1 >= 0.0 && t1 <= 1.0) {
-        bestIntersection = SpatialPoint(a.x + dx * t1, a.z + dz * t1);
+        return SpatialPoint(a.x + dx * t2, a.z + dz * t2);
       }
-    }
-    if (bestIntersection != null) {
-      return bestIntersection;
+      if (t1 >= 0.0 && t1 <= 1.0) {
+        return SpatialPoint(a.x + dx * t1, a.z + dz * t1);
+      }
+      return i == 0 ? b : a;
     }
     // 経路から lookaheadM 以上外れている場合は先頭の未到達頂点へ安全復帰
     return path.first;

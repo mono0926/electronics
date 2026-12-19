@@ -396,6 +396,8 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var previewSfxStopItem: DispatchWorkItem?
   private var previewSfxOwnsSession = false
   private var sfxSuppressEpoch: UInt64 = 0
+  private var pendingSfxBuffers = 0
+  private var sfxScheduleEpoch: UInt64 = 0
   private var activeTapConverter: TapAudioConverter?
   private var activeLevelMonitor: TapLevelMonitor?
   private let outputLevelHandler = OutputLevelStreamHandler()
@@ -650,6 +652,8 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     restartWorkItem = nil
     playbackScheduleEpoch &+= 1
     pendingScheduledBuffers = 0
+    pendingSfxBuffers = 0
+    sfxScheduleEpoch &+= 1
     if previewSfxEngine == nil {
       sfxSuppressEpoch &+= 1
       AmbientSoundClassifier.shared.setSfxSuppressed(false)
@@ -872,7 +876,10 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     audioQueue.async { [weak self] in
       guard let self = self else { return }
       self.isCapturing = false
+      self.pendingSfxBuffers = 0
+      self.sfxScheduleEpoch &+= 1
       self.teardownEngineLocked()
+      AmbientSoundClassifier.shared.setSfxSuppressed(false)
       AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
       AmbientSoundClassifier.shared.reset()
       if AudioSessionCoordinator.shared.release(.liveAudio) {
@@ -934,15 +941,14 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         let expectedEpoch = self.playbackScheduleEpoch
         self.pendingScheduledBuffers += 1
         AmbientSoundClassifier.shared.setLiveSpeechSuppressed(true)
-        weak var weakSelf = self
         do {
-          try ObjCGuard.run("schedulePcmBuffer") {
+          try ObjCGuard.run("schedulePcmBuffer") { [weak self] in
             if !player.isPlaying {
               player.play()
             }
-            player.scheduleBuffer(pcmBuffer) {
-              weakSelf?.audioQueue.async {
-                guard let self = weakSelf, self.playbackScheduleEpoch == expectedEpoch else { return }
+            player.scheduleBuffer(pcmBuffer) { [weak self] in
+              self?.audioQueue.async {
+                guard let self = self, self.playbackScheduleEpoch == expectedEpoch else { return }
                 self.pendingScheduledBuffers = max(0, self.pendingScheduledBuffers - 1)
                 if self.pendingScheduledBuffers == 0 {
                   AmbientSoundClassifier.shared.setLiveSpeechSuppressed(false)
@@ -1045,30 +1051,39 @@ final class LiveAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     result: @escaping FlutterResult
   ) {
       // Case A: Live Audio 稼働中は既存 VoiceProcessingIO の sfxPlayerNode へ相乗り再生
-      if self.isCapturing,
-        let engine = self.audioEngine,
-        engine.isRunning,
-        let sfxPlayer = self.sfxPlayerNode
-      {
-        self.sfxSuppressEpoch &+= 1
-        let expectedEpoch = self.sfxSuppressEpoch
+      if self.isCapturing {
+        guard let engine = self.audioEngine,
+          engine.isRunning,
+          let sfxPlayer = self.sfxPlayerNode
+        else {
+          // 音声割り込み等で Live エンジンが停止中の場合は Case B へフォールスルーしない
+          DispatchQueue.main.async { result(nil) }
+          return
+        }
+        let expectedEpoch = self.sfxScheduleEpoch
+        self.pendingSfxBuffers += 1
         AmbientSoundClassifier.shared.setSfxSuppressed(true)
         do {
-          try ObjCGuard.run("playLiveSfx") {
+          try ObjCGuard.run("playLiveSfx") { [weak self] in
             if !sfxPlayer.isPlaying {
               sfxPlayer.play()
             }
-            sfxPlayer.scheduleBuffer(rendered.buffer, completionHandler: nil)
-          }
-          self.audioQueue.asyncAfter(
-            deadline: .now() + rendered.totalDurationSec + 0.35
-          ) { [weak self] in
-            guard let self = self, self.sfxSuppressEpoch == expectedEpoch else { return }
-            AmbientSoundClassifier.shared.setSfxSuppressed(false)
+            sfxPlayer.scheduleBuffer(rendered.buffer) { [weak self] in
+              self?.audioQueue.async {
+                guard let self = self, self.sfxScheduleEpoch == expectedEpoch else { return }
+                self.pendingSfxBuffers = max(0, self.pendingSfxBuffers - 1)
+                if self.pendingSfxBuffers == 0 {
+                  AmbientSoundClassifier.shared.setSfxSuppressed(false)
+                }
+              }
+            }
           }
         } catch {
-          if self.sfxSuppressEpoch == expectedEpoch {
-            AmbientSoundClassifier.shared.setSfxSuppressed(false)
+          if self.sfxScheduleEpoch == expectedEpoch {
+            self.pendingSfxBuffers = max(0, self.pendingSfxBuffers - 1)
+            if self.pendingSfxBuffers == 0 {
+              AmbientSoundClassifier.shared.setSfxSuppressed(false)
+            }
           }
           NSLog("[LiveAudioPlugin] Live SFX failed: %@", error.localizedDescription)
         }

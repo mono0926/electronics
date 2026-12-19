@@ -51,8 +51,12 @@ extension RobotControllerCompanion on RobotController {
     String? customEmoji,
     String? customThought,
     bool allowBodyMotion = true,
+    bool fromPlayActivity = false,
   }) async {
     if (!_ref.mounted) {
+      return;
+    }
+    if (!fromPlayActivity && _ui.hideAndSeek.isAntiCheatBlind) {
       return;
     }
     final spec = ExpressiveChoreography.specFor(behavior);
@@ -79,7 +83,8 @@ extension RobotControllerCompanion on RobotController {
     final modeFree =
         _ui.followMode == FollowMode.off &&
         !_ui.spatial.isActive &&
-        !_ui.hideAndSeek.isActive;
+        !_ui.hideAndSeek.isActive &&
+        (fromPlayActivity || !_ui.playActivity.isActive);
 
     if (!allowBodyMotion ||
         !modeFree ||
@@ -254,6 +259,10 @@ extension RobotControllerCompanion on RobotController {
         return;
       }
       final isCritical = _ui.thermalLevel == DeviceThermalLevel.critical;
+      final keepSleepy =
+          isCritical ||
+          _ui.isNightMode ||
+          _ui.hideAndSeek.isAntiCheatBlind;
       final canResetMood = _ui.mood == RobotMood.happy;
       final canResetBanner =
           _ui.statusBanner == petBanner &&
@@ -262,9 +271,9 @@ extension RobotControllerCompanion on RobotController {
       _ui = _ui.copyWith(
         isBeingPetted: false,
         mood: canResetMood
-            ? (_ui.liveConnected
+            ? (_ui.liveConnected && !keepSleepy
                   ? RobotMood.listening
-                  : (isCritical ? RobotMood.sleepy : RobotMood.neutral))
+                  : (keepSleepy ? RobotMood.sleepy : RobotMood.neutral))
             : null,
         statusBanner: canResetBanner
             ? (isCritical
@@ -307,7 +316,10 @@ extension RobotControllerCompanion on RobotController {
     double normalizedX = 0.5,
     double normalizedY = 0.5,
   }) async {
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        _ui.playActivity.isActive ||
+        _ui.hideAndSeek.isAntiCheatBlind ||
+        _ui.isNightMode) {
       return;
     }
     final now = DateTime.now();
@@ -381,8 +393,9 @@ extension RobotControllerCompanion on RobotController {
   }
 
   void _haltAllSafeForPickup() {
+    _spatialEpoch++;
     if (_ui.hideAndSeek.isActive) {
-      _cancelHideAndSeekSync(stopSpatial: true);
+      _cancelHideAndSeekSync(stopSpatial: false);
     }
     if (_ui.playActivity.isActive) {
       _cancelPlayActivityTimers();
@@ -390,6 +403,14 @@ extension RobotControllerCompanion on RobotController {
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     _clearFollowState(clearModeToIdle: true);
+    if (_ui.spatial.isActive || _isStartingSpatial) {
+      unawaited(
+        stopSpatialExploration(
+          updateStatusBanner: false,
+          preserveHideAndSeek: true,
+        ),
+      );
+    }
     if (_ui.hideAndSeek.isActive || _ui.playActivity.isActive) {
       _ui = _ui.copyWith(
         hideAndSeek: const HideAndSeekState(),
@@ -543,7 +564,10 @@ extension RobotControllerCompanion on RobotController {
 
   /// 覚えているお気に入りスポットへ A* ナビで移動する。
   Future<bool> goToSavedPlace(String name) async {
-    if (!_ref.mounted) {
+    if (!_ref.mounted ||
+        _ui.isPickedUp ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive) {
       return false;
     }
     final place = _memorySnapshot.findPlaceByName(name);
@@ -556,22 +580,58 @@ extension RobotControllerCompanion on RobotController {
         autoTurn180: false,
         updateStatusBanner: false,
       );
-      if (!ok || !_ref.mounted) {
+      if (!ok ||
+          !_ref.mounted ||
+          !_ui.spatial.isActive ||
+          _ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
         return false;
       }
-      // 保存済みマップからの起動時は座標系一致（再ローカライズ）を最大 4 秒待機する
+      // 保存済みマップからの起動時は座標系一致（再ローカライズ）を待機し、
+      // 未整列のままタイムアウトした場合は安全側（fail-closed）で走行を中止する
       if (!_ui.spatial.isDemoSimulated && _ui.spatial.hasSavedWorldMap) {
-        final deadline = DateTime.now().add(const Duration(seconds: 4));
+        final spatialEpoch = _spatialEpoch;
+        final navEpoch = _navEpoch;
+        final deadline = DateTime.now().add(
+          _ref.read(relocalizeTimeoutProvider),
+        );
         while (_ref.mounted &&
             _ui.spatial.isActive &&
+            spatialEpoch == _spatialEpoch &&
+            navEpoch == _navEpoch &&
+            !_ui.isPickedUp &&
+            !_ui.telemetry.isCliffBlocked &&
+            !_ui.telemetry.isEstopActive &&
             !_ui.spatial.relocalizedFromSavedMap &&
             DateTime.now().isBefore(deadline)) {
-          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await Future<void>.delayed(const Duration(milliseconds: 50));
         }
-        if (!_ref.mounted || !_ui.spatial.isActive) {
+        if (!_ref.mounted ||
+            !_ui.spatial.isActive ||
+            spatialEpoch != _spatialEpoch ||
+            navEpoch != _navEpoch ||
+            _ui.isPickedUp ||
+            _ui.telemetry.isCliffBlocked ||
+            _ui.telemetry.isEstopActive) {
+          return false;
+        }
+        if (!_ui.spatial.relocalizedFromSavedMap) {
+          _ui = _ui.copyWith(
+            statusBanner:
+                '保存済みマップの位置合わせが完了しなかったため「${place.name}」への移動を中止しました',
+          );
+          _showThought('🧭', 'お部屋の位置合わせがまだみたい…もう少し見回すね');
           return false;
         }
       }
+    }
+    if (!_ref.mounted ||
+        !_ui.spatial.isActive ||
+        _ui.isPickedUp ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive) {
+      return false;
     }
     _showThought('🧭', '「${place.name}」へ出発！');
     return await navigateToWorldPoint(place.x, place.z, label: place.name);
@@ -619,13 +679,15 @@ extension RobotControllerCompanion on RobotController {
 
   void _triggerCoSpeechBehaviorIfAppropriate(String aiText) {
     if (!_ref.mounted ||
+        _ui.isNightMode ||
         _ui.isPickedUp ||
         _ui.followMode != FollowMode.off ||
         _ui.spatial.isActive ||
         _ui.hideAndSeek.isActive ||
         _ui.playActivity.isActive ||
         _isDrainingQueue ||
-        _ui.isTurning) {
+        _ui.isTurning ||
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration) {
       return;
     }
     final now = DateTime.now();

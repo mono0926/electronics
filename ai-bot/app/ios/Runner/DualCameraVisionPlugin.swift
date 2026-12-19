@@ -414,10 +414,14 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       captureJpeg(mode: mode, maxWidth: maxWidth, quality: quality, result: result)
     case "enrollFace":
       let args = call.arguments as? [String: Any]
-      let name = (args?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      enrollCurrentFace(name: name, result: result)
+      let rawName = args?["name"] as? String ?? ""
+      enrollCurrentFace(name: rawName, result: result)
     case "listEnrolledFaces":
-      result(FaceIdentityStore.shared.enrolledNames())
+      FaceIdentityStore.shared.enrolledNames { names in
+        DispatchQueue.main.async {
+          result(names)
+        }
+      }
     case "deleteEnrolledFace":
       let args = call.arguments as? [String: Any]
       let name = (args?["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1008,12 +1012,12 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
 
       let currentFront = frontOutput
       let isFront = (output === currentFront)
+      let shouldRunVision = isFront || (!isDualActive && currentFront == nil)
       let now = CFAbsoluteTimeGetCurrent()
-      if (now - lastBrightnessTimestamp) >= 1.0 {
+      if shouldRunVision && (now - lastBrightnessTimestamp) >= 1.0 {
         lastBrightnessTimestamp = now
         latestAmbientBrightness = Self.computeAverageBrightness(from: pixelBuffer)
       }
-      let shouldRunVision = isFront || (!isDualActive && currentFront == nil)
       let visionDue =
         shouldRunVision && !visionBusy && (now - lastVisionTimestamp) >= visionMinIntervalSec
       let snapshotDue = isFront
@@ -1586,14 +1590,19 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     return max(0.0, min(1.0, lumaSum / Double(count)))
   }
 
-  private func enrollCurrentFace(name: String, result: @escaping FlutterResult) {
+  private func enrollCurrentFace(name rawName: String, result: @escaping FlutterResult) {
+    let name = FaceIdentityStore.sanitizePersonName(rawName)
     guard !name.isEmpty else {
-      result([
-        "enrolled": false,
-        "sampleCount": 0,
-        "names": FaceIdentityStore.shared.enrolledNames(),
-        "error": "empty_name",
-      ])
+      FaceIdentityStore.shared.enrolledNames { names in
+        DispatchQueue.main.async {
+          result([
+            "enrolled": false,
+            "sampleCount": 0,
+            "names": names,
+            "error": "invalid_name",
+          ])
+        }
+      }
       return
     }
     encodeQueue.async { [weak self] in
@@ -1606,9 +1615,10 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
       self.frameLock.unlock()
 
       guard let cgImage = front else {
-        let names = FaceIdentityStore.shared.enrolledNames()
-        DispatchQueue.main.async {
-          result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_camera_frame"])
+        FaceIdentityStore.shared.enrolledNames { names in
+          DispatchQueue.main.async {
+            result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_camera_frame"])
+          }
         }
         return
       }
@@ -1621,32 +1631,38 @@ final class DualCameraVisionPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
           ($0.boundingBox.width * $0.boundingBox.height)
             < ($1.boundingBox.width * $1.boundingBox.height)
         }) else {
-          let names = FaceIdentityStore.shared.enrolledNames()
-          DispatchQueue.main.async {
-            result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_face_detected"])
+          FaceIdentityStore.shared.enrolledNames { names in
+            DispatchQueue.main.async {
+              result(["enrolled": false, "sampleCount": 0, "names": names, "error": "no_face_detected"])
+            }
           }
           return
         }
 
-        if let count = FaceIdentityStore.shared.enroll(
+        if let enrolled = FaceIdentityStore.shared.enroll(
           name: name,
           in: cgImage,
           faceBox: largest.boundingBox
         ) {
-          let names = FaceIdentityStore.shared.enrolledNames()
           DispatchQueue.main.async {
-            result(["enrolled": true, "sampleCount": count, "names": names])
+            result([
+              "enrolled": true,
+              "sampleCount": enrolled.sampleCount,
+              "names": enrolled.names,
+            ])
           }
         } else {
-          let names = FaceIdentityStore.shared.enrolledNames()
-          DispatchQueue.main.async {
-            result(["enrolled": false, "sampleCount": 0, "names": names, "error": "feature_print_failed"])
+          FaceIdentityStore.shared.enrolledNames { names in
+            DispatchQueue.main.async {
+              result(["enrolled": false, "sampleCount": 0, "names": names, "error": "feature_print_failed"])
+            }
           }
         }
       } catch {
-        let names = FaceIdentityStore.shared.enrolledNames()
-        DispatchQueue.main.async {
-          result(["enrolled": false, "sampleCount": 0, "names": names, "error": error.localizedDescription])
+        FaceIdentityStore.shared.enrolledNames { names in
+          DispatchQueue.main.async {
+            result(["enrolled": false, "sampleCount": 0, "names": names, "error": error.localizedDescription])
+          }
         }
       }
     }

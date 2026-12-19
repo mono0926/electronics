@@ -27,9 +27,46 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
   static const _keyAutoFileGap = 'ai_bot_auto_file_capability_gap';
   static const _keyFaceStyle = 'ai_bot_face_style';
 
+  static const _allKeys = <String>[
+    _keyApiKey,
+    _keyToken,
+    _keyModel,
+    _keyBlePin,
+    _keyMaxSpeed,
+    _keyLeftTrim,
+    _keyRightTrim,
+    _keyDualCam,
+    _keyDemoMode,
+    _keyWakeWord,
+    _keyAutonomousLife,
+    _keyProactiveVideo,
+    _keySoundEffects,
+    _keyShowTelemetryHud,
+    _keyAmbientSound,
+    _keyNightModeAuto,
+    _keyReflection,
+    _keyGitHubToken,
+    _keyGitHubRepo,
+    _keyAutoFileGap,
+    _keyFaceStyle,
+  ];
+
+  bool _lastLoadFailed = false;
+  bool get lastLoadFailed => _lastLoadFailed;
+
   Future<RobotSettings> load() async {
     try {
-      final values = await _storage.readAll();
+      // readAll() による他 Keychain エントリ（MemoryRepository 等）の不要復号を避けるため
+      // 設定専用キーのみを並列取得する
+      final entries = await Future.wait([
+        for (final key in _allKeys)
+          _storage.read(key: key).then((v) => MapEntry(key, v)),
+      ]);
+      final values = <String, String>{
+        for (final e in entries)
+          if (e.value != null) e.key: e.value!,
+      };
+      _lastLoadFailed = false;
       final faceRaw = values[_keyFaceStyle];
       final rawModel = (values[_keyModel] ?? '').trim();
       final resolvedModel =
@@ -78,6 +115,7 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
         },
       );
     } on Object catch (_) {
+      _lastLoadFailed = true;
       return const RobotSettings();
     }
   }
@@ -139,5 +177,6 @@ class SettingsRepository([FlutterSecureStorage? storage]) {
       ),
       _storage.write(key: _keyFaceStyle, value: settings.faceStyle.name),
     ]);
+    _lastLoadFailed = false;
   }
 }

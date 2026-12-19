@@ -96,6 +96,7 @@ extension RobotControllerSpatial on RobotController {
         _ambientSound.setEnabled(
           enabled:
               _ui.settings.ambientSoundEnabled &&
+              !_ui.isNightMode &&
               !profile.pauseSpatialExploration,
         ),
       );
@@ -235,8 +236,10 @@ extension RobotControllerSpatial on RobotController {
       _handleHideAndSeekVision(
         faceDetected: update.faceDetected,
         personDetected: update.personDetected,
-        faceWidth: update.targetWidth,
-        personHeight: update.targetHeight,
+        faceWidth: update.faceWidth > 0 ? update.faceWidth : update.targetWidth,
+        personHeight: update.personHeight > 0
+            ? update.personHeight
+            : update.targetHeight,
         seenFromRear: true,
         recognizedPersonName: update.recognizedPersonName,
       );
@@ -247,6 +250,7 @@ extension RobotControllerSpatial on RobotController {
   Future<bool> startSpatialExploration({
     bool autoTurn180 = true,
     bool updateStatusBanner = true,
+    bool preserveHideAndSeek = false,
   }) async {
     if (!_ref.mounted) {
       return false;
@@ -268,6 +272,12 @@ extension RobotControllerSpatial on RobotController {
     try {
       _cancelQueuedActions();
       _cancelSpatialNavigation();
+      if (!preserveHideAndSeek && _ui.hideAndSeek.isActive) {
+        await stopHideAndSeek();
+        if (!_ref.mounted || mySpatialEpoch != _spatialEpoch) {
+          return false;
+        }
+      }
       if (_ui.playActivity.isActive) {
         await stopPlayActivity();
         if (!_ref.mounted || mySpatialEpoch != _spatialEpoch) {
@@ -405,8 +415,13 @@ extension RobotControllerSpatial on RobotController {
   Future<void> stopSpatialExploration({
     bool autoTurnBack = false,
     bool updateStatusBanner = true,
+    bool preserveHideAndSeek = false,
   }) async {
     final mySpatialEpoch = ++_spatialEpoch;
+    if (!preserveHideAndSeek && _ui.hideAndSeek.isActive) {
+      _cancelHideAndSeekSync(stopSpatial: false);
+      _ui = _ui.copyWith(hideAndSeek: const HideAndSeekState());
+    }
     _cancelQueuedActions();
     _cancelSpatialNavigation();
     await sendMotor(0, 0);
@@ -553,12 +568,25 @@ extension RobotControllerSpatial on RobotController {
     bool manageUiFeedback = true,
     Completer<bool>? completion,
   }) async {
+    if (!_ref.mounted ||
+        _ui.isPickedUp ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive) {
+      if (completion != null && !completion.isCompleted) {
+        completion.complete(false);
+      }
+      return false;
+    }
     if (!_ui.spatial.isActive) {
       final started = await startSpatialExploration(
         autoTurn180: false,
         updateStatusBanner: manageUiFeedback,
       );
-      if (!started || !_ref.mounted) {
+      if (!started ||
+          !_ref.mounted ||
+          _ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
         if (completion != null && !completion.isCompleted) {
           completion.complete(false);
         }
@@ -578,6 +606,13 @@ extension RobotControllerSpatial on RobotController {
     );
     if (path.isEmpty) {
       _isNavigating = false;
+      await sendMotor(0, 0);
+      if (!_ref.mounted) {
+        if (completion != null && !completion.isCompleted) {
+          completion.complete(false);
+        }
+        return false;
+      }
       _ui = _ui.copyWith(
         mood: manageUiFeedback ? RobotMood.surprised : null,
         spatial: _ui.spatial.copyWith(
@@ -651,6 +686,7 @@ extension RobotControllerSpatial on RobotController {
   void _cancelSpatialNavigation() {
     _navEpoch++;
     _isNavigating = false;
+    _velocityRamper.emergencyStop();
     _completeActiveNav(false);
     if (_ui.spatial.isNavigating ||
         _ui.spatial.plannedPath.isNotEmpty ||
@@ -715,10 +751,12 @@ extension RobotControllerSpatial on RobotController {
       }
       trackingLostTicks = 0;
 
-      // ファーム側の崖・ESTOP・後方衝突ガード作動時は無限押し付けを防ぐ
-      if (_ui.telemetry.isCliffBlocked || _ui.telemetry.isEstopActive) {
+      // 持ち上げ・ファーム側の崖・ESTOP 作動時はフェイルクローズで即時停止する
+      if (_ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
         await sendMotor(0, 0);
-        abortReason = '段差または緊急停止';
+        abortReason = _ui.isPickedUp ? '持ち上げ検知' : '段差または緊急停止';
         break;
       }
 

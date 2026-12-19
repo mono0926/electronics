@@ -14,6 +14,10 @@ class const ArkitSpatialUpdate({
   final double targetCenterY = 0.5,
   final double targetWidth = 0.0,
   final double targetHeight = 0.0,
+  final double faceWidth = 0.0,
+  final double faceHeight = 0.0,
+  final double personWidth = 0.0,
+  final double personHeight = 0.0,
   final bool meshClassificationActive = false,
   final WorldMappingStatus worldMappingStatus = WorldMappingStatus.notAvailable,
   final bool relocalizedFromSavedMap = false,
@@ -123,6 +127,21 @@ class ArkitSpatialService() {
 
     final rawRecName = (event['recognizedPersonName'] as String? ?? '').trim();
 
+    final targetWidth = (event['targetWidth'] as num?)?.toDouble() ?? 0.0;
+    final targetHeight = (event['targetHeight'] as num?)?.toDouble() ?? 0.0;
+    final faceWidth =
+        (event['faceWidth'] as num?)?.toDouble() ??
+        (event['faceDetected'] == true ? targetWidth : 0.0);
+    final faceHeight =
+        (event['faceHeight'] as num?)?.toDouble() ??
+        (event['faceDetected'] == true ? targetHeight : 0.0);
+    final personWidth =
+        (event['personWidth'] as num?)?.toDouble() ??
+        (event['personDetected'] == true ? targetWidth : 0.0);
+    final personHeight =
+        (event['personHeight'] as num?)?.toDouble() ??
+        (event['personDetected'] == true ? targetHeight : 0.0);
+
     return ArkitSpatialUpdate(
       pose: pose,
       grid: _cachedGrid,
@@ -131,8 +150,12 @@ class ArkitSpatialService() {
       faceDetected: event['faceDetected'] == true,
       targetCenterX: (event['targetCx'] as num?)?.toDouble() ?? 0.5,
       targetCenterY: (event['targetCy'] as num?)?.toDouble() ?? 0.5,
-      targetWidth: (event['targetWidth'] as num?)?.toDouble() ?? 0.0,
-      targetHeight: (event['targetHeight'] as num?)?.toDouble() ?? 0.0,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight,
+      faceWidth: faceWidth,
+      faceHeight: faceHeight,
+      personWidth: personWidth,
+      personHeight: personHeight,
       meshClassificationActive: event['meshClassificationActive'] == true,
       worldMappingStatus: WorldMappingStatus.parse(
         event['worldMappingStatus'] as String?,

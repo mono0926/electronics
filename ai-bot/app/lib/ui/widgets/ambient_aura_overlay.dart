@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:ai_bot_app/domain/companion_life.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/domain/thermal_policy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
@@ -137,6 +138,7 @@ class const AmbientAuraOverlay({
   final bool isNightMode = false,
   final bool isCharging = false,
   final bool showThoughtBubble = true,
+  final DeviceThermalLevel thermalLevel = DeviceThermalLevel.nominal,
   super.key,
 }) extends StatefulWidget {
   @override
@@ -151,14 +153,22 @@ class _AmbientAuraOverlayState()
   final ValueNotifier<double> _phaseNotifier = ValueNotifier<double>(0);
   late final Ticker _ticker;
   Duration _lastElapsed = Duration.zero;
+  Duration _lastNotifyElapsed = Duration.zero;
   double _phaseSec = 0;
   int _lastPulseSeq = -1;
   bool _tickerModeEnabled = true;
 
   bool get _hasActiveSoundPulse => widget.speechLevel > 0.01;
 
+  bool get _isHot =>
+      widget.thermalLevel == DeviceThermalLevel.serious ||
+      widget.thermalLevel == DeviceThermalLevel.critical;
+
   bool get _shouldAnimate {
     if (!_tickerModeEnabled) {
+      return false;
+    }
+    if (_isHot && _particles.isEmpty) {
       return false;
     }
     if (_particles.isNotEmpty ||
@@ -174,11 +184,13 @@ class _AmbientAuraOverlayState()
     if (_shouldAnimate) {
       if (!_ticker.isActive) {
         _lastElapsed = Duration.zero;
+        _lastNotifyElapsed = Duration.zero;
         _ticker.start();
       }
     } else if (_ticker.isActive) {
       _ticker.stop();
       _lastElapsed = Duration.zero;
+      _lastNotifyElapsed = Duration.zero;
     }
   }
 
@@ -259,7 +271,8 @@ class _AmbientAuraOverlayState()
     final dt = rawDt.clamp(0.0, 0.05);
     _phaseSec += dt;
 
-    if (_particles.isNotEmpty) {
+    final hadParticles = _particles.isNotEmpty;
+    if (hadParticles) {
       for (var i = _particles.length - 1; i >= 0; i--) {
         final p = _particles[i];
         if (p.life + dt >= p.maxLife) {
@@ -273,10 +286,21 @@ class _AmbientAuraOverlayState()
           ..vy *= 0.985;
       }
     }
-    _phaseNotifier.value = _phaseSec;
+    final isQuiet =
+        !hadParticles &&
+        !_hasActiveSoundPulse &&
+        !widget.isBeingPetted &&
+        !widget.isPickedUp;
+    if (!isQuiet ||
+        _lastNotifyElapsed == Duration.zero ||
+        elapsed - _lastNotifyElapsed >= const Duration(milliseconds: 66)) {
+      _lastNotifyElapsed = elapsed;
+      _phaseNotifier.value = _phaseSec;
+    }
     if (!_shouldAnimate) {
       _ticker.stop();
       _lastElapsed = Duration.zero;
+      _lastNotifyElapsed = Duration.zero;
     }
   }
 

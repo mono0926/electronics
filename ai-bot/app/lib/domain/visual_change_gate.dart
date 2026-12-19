@@ -27,6 +27,8 @@ class VisualChangeGate() {
     required bool spatialActive,
     required bool playActive,
     bool forceImmediate = false,
+    bool bypassRateLimit = false,
+    double minActiveIntervalSec = 1.0,
   }) {
     final faceVisible = face.detected || face.personDetected;
     final smiling = face.isSmiling;
@@ -45,14 +47,15 @@ class VisualChangeGate() {
         distChanged;
 
     final lastSent = _lastSentAt;
-    if (lastSent == null) {
+    if (bypassRateLimit || lastSent == null) {
       _recordSent(now, faceVisible, smiling, gesture, distMm);
       return true;
     }
 
     final elapsedSec = now.difference(lastSent).inMilliseconds / 1000.0;
+    final floorSec = math.max(1, minActiveIntervalSec).toDouble();
     final minAllowedSec = (spatialActive || playActive || hasSceneChange)
-        ? 1.0
+        ? floorSec
         : math.max(baseIntervalSec * 3, 6).toDouble();
 
     if (elapsedSec >= minAllowedSec) {

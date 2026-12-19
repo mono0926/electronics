@@ -354,6 +354,7 @@ extension RobotControllerLive on RobotController {
   Future<void> _sendVisualFrameNow({
     int? baseIntervalSec,
     bool forceImmediate = false,
+    bool bypassGate = false,
   }) async {
     if (!_ref.mounted || !_live.isConnected) {
       return;
@@ -369,6 +370,12 @@ extension RobotControllerLive on RobotController {
           spatialActive: _ui.spatial.isActive,
         );
     final forced = forceImmediate || _forceNextLiveFrame;
+    // 熱保護（serious / critical）時は VisualChangeGate の最短間隔も ThermalPolicy に揃える
+    final minActiveSec =
+        (_ui.thermalLevel == DeviceThermalLevel.serious ||
+            _ui.thermalLevel == DeviceThermalLevel.critical)
+        ? effectiveBase.toDouble()
+        : 1.0;
     if (_ui.settings.proactiveVideoEnabled) {
       final shouldSend = _visualGate.shouldSendFrame(
         now: DateTime.now(),
@@ -378,6 +385,8 @@ extension RobotControllerLive on RobotController {
         playActive:
             _ui.playActivity.isActive || _ui.hideAndSeek.isActive,
         forceImmediate: forced,
+        bypassRateLimit: bypassGate,
+        minActiveIntervalSec: minActiveSec,
       );
       if (!shouldSend) {
         return;
@@ -698,6 +707,13 @@ extension RobotControllerLive on RobotController {
     var result = <String, dynamic>{'status': 'ok'};
     switch (call.name) {
       case 'move_robot':
+        if (_ui.hideAndSeek.isAntiCheatBlind) {
+          result = {
+            'queued': false,
+            'error': 'blocked_during_hide_and_seek_countdown',
+          };
+          break;
+        }
         final rawDir = _asString(call.args['direction'])?.trim();
         if (rawDir == null || !_validMoveDirections.contains(rawDir)) {
           result = {
@@ -731,6 +747,13 @@ extension RobotControllerLive on RobotController {
           },
         };
       case 'turn_angle':
+        if (_ui.hideAndSeek.isAntiCheatBlind) {
+          result = {
+            'queued': false,
+            'error': 'blocked_during_hide_and_seek_countdown',
+          };
+          break;
+        }
         final rawDeg = _asNum(call.args['degrees'])?.toDouble();
         if (rawDeg == null || !rawDeg.isFinite) {
           result = {
@@ -743,6 +766,13 @@ extension RobotControllerLive on RobotController {
         unawaited(_enqueueActions([_TurnAction(deg)]));
         result = {'queued': true, 'turned_degrees': deg};
       case 'run_action_sequence':
+        if (_ui.hideAndSeek.isAntiCheatBlind) {
+          result = {
+            'queued_steps': 0,
+            'error': 'blocked_during_hide_and_seek_countdown',
+          };
+          break;
+        }
         final rawSteps = call.args['steps'];
         final actions = <_QueuedAction>[];
         if (rawSteps is List) {
@@ -844,6 +874,13 @@ extension RobotControllerLive on RobotController {
         setMood(mood);
         result = {'mood': mood.name};
       case 'do_happy_dance':
+        if (_ui.hideAndSeek.isAntiCheatBlind) {
+          result = {
+            'queued': false,
+            'error': 'blocked_during_hide_and_seek_countdown',
+          };
+          break;
+        }
         unawaited(_enqueueActions([const _DanceAction()]));
         result = {'queued': true, 'dance': true};
       case 'stop_robot':
@@ -946,6 +983,13 @@ extension RobotControllerLive on RobotController {
         );
         result = {'stopped': true, 'returned_home': returnHomeFirst};
       case 'perform_behavior':
+        if (_ui.hideAndSeek.isAntiCheatBlind || _ui.playActivity.isActive) {
+          result = {
+            'queued': false,
+            'error': 'blocked_during_active_game',
+          };
+          break;
+        }
         final rawBehavior = _asString(call.args['behavior']);
         final behavior = ExpressiveChoreography.parse(rawBehavior);
         if (behavior == null) {
@@ -1111,15 +1155,27 @@ extension RobotControllerLive on RobotController {
 
   /// 保存済みの長期記憶（facts）と直近会話のみを消去し、特技・スポット・日記・絆・顔登録は保持する。
   Future<void> clearFactsOnly() async {
+    _memoryResetEpoch++;
+    _pendingUserTranscript.clear();
+    _pendingAiTranscript.clear();
     _memorySnapshot = _memorySnapshot.clearFactsAndTurns();
     await _persistMemorySnapshot();
     if (_ref.mounted) {
-      _ui = _ui.copyWith(memories: const []);
+      _ui = _ui.copyWith(
+        memories: const [],
+        userTranscript: '',
+        aiTranscript: '',
+      );
     }
   }
 
   /// 全データ（長期記憶・スポット・特技・日記・進化メモ・絆・オンデバイス顔登録）を完全に消去する。
   Future<void> clearAllMemories() async {
+    _memoryResetEpoch++;
+    _pendingUserTranscript.clear();
+    _pendingAiTranscript.clear();
+    _lastGreetedByPerson.clear();
+    _lastRecognizedPersonSeenAt = null;
     _memorySnapshot = BotMemorySnapshot.empty;
     await _clearMemoryStorage();
     if (!kIsWeb) {
@@ -1137,6 +1193,8 @@ extension RobotControllerLive on RobotController {
       bond: const CompanionBondProfile(),
       enrolledFaceNames: const [],
       clearActivePersonName: true,
+      userTranscript: '',
+      aiTranscript: '',
     );
   }
 

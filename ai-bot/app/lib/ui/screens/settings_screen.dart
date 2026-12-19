@@ -44,6 +44,13 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     _githubRepoCtrl = TextEditingController(
       text: s.githubRepo.isEmpty ? 'mono0926/electronics' : s.githubRepo,
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(
+          ref.read(robotControllerProvider.notifier).refreshEnrolledFaces(),
+        );
+      }
+    });
   }
 
   @override
@@ -790,6 +797,14 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                   child: TextField(
                     key: const Key('enroll_face_name_field'),
                     controller: _enrollFaceNameCtrl,
+                    maxLength: 24,
+                    buildCounter:
+                        (
+                          _, {
+                          required currentLength,
+                          required isFocused,
+                          maxLength,
+                        }) => null,
                     decoration: const InputDecoration(
                       labelText: '登録する名前',
                       hintText: '例: パパ、ママ',
@@ -1009,6 +1024,15 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
               value: s.autoFileCapabilityGap,
               onChanged: (v) => unawaited(
                 ctrl.updateSettings(s.copyWith(autoFileCapabilityGap: v)),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '※ ON にすると公開リポジトリへ自動起票されます（10分あたり最大2件）。家族名・トークンは自動伏せ字化されます。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
             Row(

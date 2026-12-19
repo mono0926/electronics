@@ -26,7 +26,10 @@ String _safeText(Object? raw, {required int maxLen, String fallback = ''}) {
   if (cleaned.isEmpty) {
     return fallback;
   }
-  return cleaned.length > maxLen ? cleaned.substring(0, maxLen) : cleaned;
+  if (cleaned.runes.length <= maxLen) {
+    return cleaned;
+  }
+  return String.fromCharCodes(cleaned.runes.take(maxLen));
 }
 
 /// AI が動的に作曲するプロシージャル効果音ノート（RobotSoundSynthesizer 互換）。
@@ -279,9 +282,9 @@ class const CustomBehaviorPlan({
       switch (step) {
         CustomDriveArcStep() => step.durationMs,
         CustomWaitStep() => step.durationMs,
-        // _performGyroTurn の実最大タイムアウト (deg * 22ms, max 6500ms) に整合させ
-        // 360° 旋回の連続投入で 12 秒エンベロープを突破できないようにする
-        CustomTurnStep() => (step.degrees.abs() * 22).round().clamp(300, 6500),
+        // _performGyroTurn の実タイムアウト下限/上限 (deg * 22ms, 600..6500ms) に整合させ
+        // 小角度連打や 360° 連打で 12 秒エンベロープを突破できないようにする
+        CustomTurnStep() => (step.degrees.abs() * 22).round().clamp(600, 6500),
         CustomMoodStep() => 0,
       };
 

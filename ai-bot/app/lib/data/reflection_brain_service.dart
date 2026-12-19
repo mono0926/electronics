@@ -401,6 +401,7 @@ class ReflectionBrainService({
       final request = await client
           .postUrl(uri)
           .timeout(const Duration(seconds: 15));
+      request.followRedirects = false;
       headers.forEach(request.headers.set);
       request.add(utf8.encode(body));
       final response = await request.close().timeout(

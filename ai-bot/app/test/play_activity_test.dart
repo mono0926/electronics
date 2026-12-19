@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ai_bot_app/application/robot_controller.dart';
 import 'package:ai_bot_app/data/arkit_spatial_service.dart';
@@ -15,6 +16,8 @@ import 'package:ai_bot_app/domain/choreography.dart';
 import 'package:ai_bot_app/domain/hide_and_seek.dart';
 import 'package:ai_bot_app/domain/play_activity.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/domain/spatial_map.dart';
+import 'package:ai_bot_app/domain/thermal_policy.dart';
 import 'package:ai_bot_app/main.dart';
 import 'package:ai_bot_app/ui/screens/settings_screen.dart';
 import 'package:ai_bot_app/ui/widgets/ambient_aura_overlay.dart';
@@ -25,6 +28,16 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+
+Future<void> _waitUntil(
+  bool Function() predicate, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!predicate() && DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
 
 void main() {
   setUp(() {
@@ -118,7 +131,11 @@ void main() {
           accelerometerStreamProvider.overrideWithValue(accelCtrl.stream),
           bodySenseConfirmDurationProvider.overrideWithValue(Duration.zero),
           rpsCooldownDurationProvider.overrideWithValue(
-            const Duration(milliseconds: 60),
+            const Duration(milliseconds: 40),
+          ),
+          playRandomProvider.overrideWithValue(_SequencedRandom([0, 1, 2])),
+          relocalizeTimeoutProvider.overrideWithValue(
+            const Duration(milliseconds: 120),
           ),
           hideAndSeekTickDurationProvider.overrideWithValue(
             const Duration(milliseconds: 20),
@@ -291,8 +308,13 @@ void main() {
         isFalse,
       );
 
-      // クールダウン後に再入力可能になり、次の手（グー）で round=3 へ進む
-      await Future<void>.delayed(const Duration(milliseconds: 900));
+      // クールダウン完了後に再入力可能になり、全3パターンの勝敗を決定論的に検証
+      await _waitUntil(
+        () => container
+            .read(robotControllerProvider)
+            .playActivity
+            .waitingForPlayerHand,
+      );
       expect(
         container
             .read(robotControllerProvider)
@@ -319,12 +341,313 @@ void main() {
       );
       expect(container.read(robotControllerProvider).playActivity.round, 3);
 
-      await ctrl.stopPlayActivity();
+      // stop_play_activity ツール経由で終了できること
+      fakeLive.emitToolCall(
+        id: 'p_stop',
+        name: 'stop_play_activity',
+        args: const {},
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(
         container.read(robotControllerProvider).playActivity.isActive,
         isFalse,
       );
+      expect(fakeLive.toolResponses.last.result['stopped'], isTrue);
     });
+
+    test(
+      'go_to_place & goToSavedPlace validate relocalization and fail closed '
+      'on timeout',
+      () async {
+        container.read(robotControllerProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final ctrl = container.read(robotControllerProvider.notifier);
+        await ctrl.updateSettings(
+          container.read(robotControllerProvider).settings.copyWith(
+            apiKey: 'dummy-api-key',
+          ),
+        );
+        expect(await ctrl.startLiveSession(), isTrue);
+
+        // 空名・未登録スポットは navigating: false
+        fakeLive
+          ..emitToolCall(
+            id: 'g1',
+            name: 'go_to_place',
+            args: const {'name': ''},
+          )
+          ..emitToolCall(
+            id: 'g2',
+            name: 'go_to_place',
+            args: const {'name': '存在しない場所'},
+          );
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(fakeLive.toolResponses[0].result['navigating'], isFalse);
+        expect(fakeLive.toolResponses[1].result['navigating'], isFalse);
+
+        // デモ空間でスポットを登録して go_to_place で移動開始できること
+        expect(await ctrl.startSpatialExploration(), isTrue);
+        expect(await ctrl.rememberCurrentPlace('リビング中央'), isTrue);
+        await ctrl.stopSpatialExploration();
+
+        fakeLive.emitToolCall(
+          id: 'g3',
+          name: 'go_to_place',
+          args: const {'name': 'リビング中央'},
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(fakeLive.toolResponses.last.result['navigating'], isTrue);
+        await ctrl.stopSpatialExploration();
+
+        // 実機保存済みマップあり・未再ローカライズでタイムアウト時は fail-closed（誤走行しない）
+        fakeSpatial
+          ..supported = true
+          ..loadedSavedMap = true;
+        fakeBle.motorLog.clear();
+        final failedReloc = await ctrl.goToSavedPlace('リビング中央');
+        expect(failedReloc, isFalse);
+        expect(
+          fakeBle.motorLog.where((m) => m.left != 0 || m.right != 0),
+          isEmpty,
+        );
+        await ctrl.stopSpatialExploration();
+
+        // 再ローカライズ成功イベントが届けば正常にナビ開始する
+        final relocFuture = ctrl.goToSavedPlace('リビング中央');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        fakeSpatial.emitSpatial(
+          ArkitSpatialUpdate(
+            pose: const SpatialPose(
+              trackingState: SpatialTrackingState.normal,
+              lidarMeshActive: true,
+            ),
+            grid: OccupancyGrid.demoLivingRoom(),
+            gridUpdated: true,
+            hasSavedWorldMap: true,
+            relocalizedFromSavedMap: true,
+          ),
+        );
+        expect(await relocFuture, isTrue);
+        await ctrl.stopSpatialExploration();
+      },
+    );
+
+    test(
+      'supports Hide-and-Seek 3.0 on-device face ID, ARKit rear box split, '
+      'and bypassGate verification shot',
+      () async {
+        container.read(robotControllerProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final ctrl = container.read(robotControllerProvider.notifier);
+        await ctrl.updateSettings(
+          container.read(robotControllerProvider).settings.copyWith(
+            apiKey: 'dummy-api-key',
+          ),
+        );
+        expect(await ctrl.startLiveSession(), isTrue);
+
+        // 2名の家族を登録
+        expect((await ctrl.enrollCurrentFace('パパ')).enrolled, isTrue);
+        expect((await ctrl.enrollCurrentFace('タロウ')).enrolled, isTrue);
+
+        // オフラインでも登録済み別家族（パパ）は誤確定せずスキップし、本人（タロウ）で即確定
+        await ctrl.stopLiveSession();
+        expect(
+          await ctrl.startHideAndSeek(
+            countdownSec: 5,
+            targetDescription: 'タロウ',
+          ),
+          isTrue,
+        );
+        await ctrl.startHideAndSeekSearchNow();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        const wrongPerson = FaceDetectionResult(
+          detected: true,
+          centerX: 0.5,
+          centerY: 0.5,
+          width: 0.16,
+          height: 0.2,
+          dualCameraActive: true,
+          activeCamera: 'front',
+          recognizedPersonName: 'パパ',
+        );
+        fakeCamera
+          ..emitFace(wrongPerson)
+          ..emitFace(wrongPerson);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          container.read(robotControllerProvider).hideAndSeek.phase,
+          HideAndSeekPhase.searching,
+        );
+        expect(
+          container.read(robotControllerProvider).hideAndSeek.foundCount,
+          0,
+        );
+        await ctrl.stopHideAndSeek();
+
+        // ARKit 背面検出：顔は小さく (0.04) 全身が大きい (0.42) 場合も personHeight で捕捉＋本人確定
+        fakeSpatial
+          ..supported = true
+          ..loadedSavedMap = false;
+        expect(
+          await ctrl.startHideAndSeek(
+            countdownSec: 5,
+            targetDescription: 'タロウ',
+          ),
+          isTrue,
+        );
+        await ctrl.startHideAndSeekSearchNow();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        const rearUpdate = ArkitSpatialUpdate(
+          pose: SpatialPose(
+            trackingState: SpatialTrackingState.normal,
+            lidarMeshActive: true,
+          ),
+          faceDetected: true,
+          personDetected: true,
+          targetWidth: 0.04,
+          targetHeight: 0.06,
+          faceWidth: 0.04,
+          faceHeight: 0.06,
+          personWidth: 0.18,
+          personHeight: 0.42,
+          recognizedPersonName: 'タロウ',
+        );
+        fakeSpatial
+          ..emitSpatial(rearUpdate)
+          ..emitSpatial(rearUpdate);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(
+          container.read(robotControllerProvider).hideAndSeek.phase,
+          HideAndSeekPhase.found,
+        );
+        await ctrl.stopHideAndSeek();
+
+        // Live 接続時：直前にフレーム送信済みでも本人確認ショットは bypassGate で必ず送信される
+        fakeSpatial.supported = false;
+        expect(await ctrl.startLiveSession(), isTrue);
+        fakeLive.sentVideoFrames = 0;
+        expect(
+          await ctrl.startHideAndSeek(
+            countdownSec: 5,
+            targetDescription: '緑の服の子',
+          ),
+          isTrue,
+        );
+        await ctrl.startHideAndSeekSearchNow();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        const unknownFace = FaceDetectionResult(
+          detected: true,
+          centerX: 0.5,
+          centerY: 0.5,
+          width: 0.16,
+          height: 0.2,
+          dualCameraActive: true,
+          activeCamera: 'front',
+        );
+        fakeCamera
+          ..emitFace(unknownFace)
+          ..emitFace(unknownFace);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(
+          container.read(robotControllerProvider).hideAndSeek.phase,
+          HideAndSeekPhase.verifyingTarget,
+        );
+        expect(fakeLive.sentVideoFrames, greaterThanOrEqualTo(1));
+        await ctrl.stopHideAndSeek();
+      },
+    );
+
+    test(
+      'Daruma redLightGreenLight handles stillness catch, deduplicated touch '
+      'win, and canTurnBack safety',
+      () async {
+        container.read(robotControllerProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final ctrl = container.read(robotControllerProvider.notifier);
+
+        expect(
+          await ctrl.startPlayActivity(PlayActivityType.redLightGreenLight),
+          isTrue,
+        );
+        await _waitUntil(
+          () =>
+              container
+                  .read(robotControllerProvider)
+                  .playActivity
+                  .redLightPhase ==
+              RedLightPhase.watchingStillness,
+        );
+        expect(
+          container.read(robotControllerProvider).playActivity.redLightPhase,
+          RedLightPhase.watchingStillness,
+        );
+
+        // 基準フレーム → 2フレーム連続で大きく動いたフレームで caughtMoving & botWins++
+        fakeCamera
+          ..emitFace(
+            const FaceDetectionResult(
+              detected: true,
+              centerX: 0.5,
+              centerY: 0.5,
+              width: 0.2,
+              height: 0.2,
+              dualCameraActive: true,
+              activeCamera: 'front',
+              frontDepthMm: 1000,
+            ),
+          )
+          ..emitFace(
+            const FaceDetectionResult(
+              detected: true,
+              centerX: 0.72,
+              centerY: 0.5,
+              width: 0.2,
+              height: 0.2,
+              dualCameraActive: true,
+              activeCamera: 'front',
+              frontDepthMm: 1000,
+            ),
+          )
+          ..emitFace(
+            const FaceDetectionResult(
+              detected: true,
+              centerX: 0.74,
+              centerY: 0.5,
+              width: 0.2,
+              height: 0.2,
+              dualCameraActive: true,
+              activeCamera: 'front',
+              frontDepthMm: 1000,
+            ),
+          );
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(
+          container.read(robotControllerProvider).playActivity.redLightPhase,
+          RedLightPhase.caughtMoving,
+        );
+        expect(
+          container.read(robotControllerProvider).playActivity.botWins,
+          1,
+        );
+
+        // タッチ勝利の二重連打でも playerWins は 1 のみ加算
+        await Future.wait([
+          ctrl.triggerDarumaPlayerTouch(),
+          ctrl.triggerDarumaPlayerTouch(),
+        ]);
+        expect(
+          container.read(robotControllerProvider).playActivity.redLightPhase,
+          RedLightPhase.playerWon,
+        );
+        expect(
+          container.read(robotControllerProvider).playActivity.playerWins,
+          1,
+        );
+        await ctrl.stopPlayActivity();
+      },
+    );
 
     test('supports Hide-and-Seek 2.0 target verification and multi-person',
         () async {
@@ -540,7 +863,62 @@ void main() {
       expect(placeFinder, findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'AmbientAuraOverlay pauses animation on sleepy/nightMode/serious thermal '
+      'and wakes cleanly on touchPulse',
+      (tester) async {
+        final touchNotifier = ValueNotifier<TouchPulseEvent?>(null);
+        addTearDown(touchNotifier.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  AmbientAuraOverlay(
+                    mood: RobotMood.sleepy,
+                    isNightMode: true,
+                    thermalLevel: DeviceThermalLevel.serious,
+                    isBeingPetted: false,
+                    isPickedUp: false,
+                    speechLevel: 0,
+                    activeThought: null,
+                    touchPulse: touchNotifier,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        // Ticker が静止しているため pumpAndSettle がタイムアウトせず即完了する
+        await tester.pumpAndSettle();
+        touchNotifier.value = const TouchPulseEvent(
+          position: Offset(100, 100),
+          sequence: 1,
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle(const Duration(seconds: 2));
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _SequencedRandom(final List<int> _values) implements math.Random {
+  int _idx = 0;
+
+  @override
+  int nextInt(int max) {
+    final v = _values[_idx % _values.length];
+    _idx++;
+    return v % max;
+  }
+
+  @override
+  bool nextBool() => nextInt(2) == 0;
+
+  @override
+  double nextDouble() => 0.5;
 }
 
 class _FakePlayBleService() extends BleRobotService {
@@ -573,6 +951,7 @@ class _FakePlayBleService() extends BleRobotService {
 
 class _FakePlayCameraService() extends DualCameraService {
   final _visionCtrl = StreamController<FaceDetectionResult>.broadcast();
+  final List<String> _enrolled = [];
 
   @override
   Stream<FaceDetectionResult> get visionStream => _visionCtrl.stream;
@@ -596,17 +975,70 @@ class _FakePlayCameraService() extends DualCameraService {
     double quality = 0.70,
   }) async => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
 
+  @override
+  Future<({bool enrolled, int sampleCount, List<String> names, String? error})>
+  enrollFace(String name) async {
+    if (!_enrolled.contains(name)) {
+      _enrolled.add(name);
+    }
+    return (
+      enrolled: true,
+      sampleCount: 1,
+      names: List<String>.from(_enrolled),
+      error: null,
+    );
+  }
+
+  @override
+  Future<List<String>> listEnrolledFaces() async =>
+      List<String>.from(_enrolled);
+
+  @override
+  Future<void> clearEnrolledFaces() async => _enrolled.clear();
+
   Future<void> dispose() => _visionCtrl.close();
 }
 
 class _FakePlaySpatialService() extends ArkitSpatialService {
   final _spatialCtrl = StreamController<ArkitSpatialUpdate>.broadcast();
+  bool supported = false;
+  bool loadedSavedMap = false;
+
+  void emitSpatial(ArkitSpatialUpdate update) => _spatialCtrl.add(update);
 
   @override
   Stream<ArkitSpatialUpdate> get spatialStream => _spatialCtrl.stream;
 
   @override
-  Future<bool> isSupported() async => false;
+  Future<bool> isSupported() async => supported;
+
+  @override
+  Future<bool> hasSavedWorldMap() async => loadedSavedMap;
+
+  @override
+  Future<
+    ({
+      bool started,
+      bool lidarMeshActive,
+      bool meshClassificationActive,
+      bool loadedSavedMap,
+    })
+  >
+  start({bool loadSavedMap = true}) async => (
+    started: true,
+    lidarMeshActive: true,
+    meshClassificationActive: true,
+    loadedSavedMap: loadedSavedMap,
+  );
+
+  @override
+  Future<void> setPersonDetectionEnabled({required bool enabled}) async {}
+
+  @override
+  Future<Uint8List?> captureAnnotatedJpeg({
+    List<SpatialWaypoint> waypoints = const [],
+    double quality = 0.72,
+  }) async => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
 
   @override
   Future<void> stop() async {}
@@ -649,6 +1081,7 @@ class _FakePlayLiveService() extends GeminiLiveService {
   final _eventsCtrl = StreamController<GeminiLiveServerEvent>.broadcast();
   final _errCtrl = StreamController<String>.broadcast();
   final List<String> sentTexts = [];
+  int sentVideoFrames = 0;
   final List<({String id, String name, Map<String, dynamic> result})>
   toolResponses = [];
   bool _connected = false;
@@ -679,6 +1112,9 @@ class _FakePlayLiveService() extends GeminiLiveService {
 
   @override
   void sendText(String text) => sentTexts.add(text);
+
+  @override
+  void sendVideoFrameJpeg(Uint8List jpeg) => sentVideoFrames++;
 
   @override
   void sendToolResponse({

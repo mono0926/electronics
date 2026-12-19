@@ -164,7 +164,9 @@ extension RobotControllerSenses on RobotController {
       }
     } else if (merged.isLowBattery && !_lowBatteryNotified) {
       _lowBatteryNotified = true;
-      unawaited(_playEffect(RobotSoundEffect.sleepy));
+      if (!_ui.isNightMode) {
+        unawaited(_playEffect(RobotSoundEffect.sleepy));
+      }
       _showThought('🔋', 'お腹すいてきたかも…（電池 ${merged.batteryPercent ?? 20}%）');
       if (_live.isConnected) {
         _live.sendText(
@@ -203,14 +205,29 @@ extension RobotControllerSenses on RobotController {
     if (!_ref.mounted) {
       return;
     }
+    final canWakeFromSleepy =
+        !_ui.hideAndSeek.isAntiCheatBlind &&
+        !_ui.playActivity.isActive &&
+        _ui.thermalLevel != DeviceThermalLevel.critical;
+    final thermalPaused = ThermalPolicy.forLevel(
+      _ui.thermalLevel,
+    ).pauseSpatialExploration;
+
     if (!_ui.settings.nightModeAutoEnabled) {
       if (_ui.isNightMode) {
         _ui = _ui.copyWith(
           isNightMode: false,
-          mood: _ui.mood == RobotMood.sleepy
+          mood: (_ui.mood == RobotMood.sleepy && canWakeFromSleepy)
               ? (_ui.liveConnected ? RobotMood.listening : RobotMood.neutral)
               : null,
         );
+        if (!kIsWeb) {
+          unawaited(
+            _ambientSound.setEnabled(
+              enabled: _ui.settings.ambientSoundEnabled && !thermalPaused,
+            ),
+          );
+        }
       }
       return;
     }
@@ -221,6 +238,16 @@ extension RobotControllerSenses on RobotController {
       return;
     }
     _ui = _ui.copyWith(isNightMode: currentlyDark);
+    if (!kIsWeb) {
+      unawaited(
+        _ambientSound.setEnabled(
+          enabled:
+              _ui.settings.ambientSoundEnabled &&
+              !currentlyDark &&
+              !thermalPaused,
+        ),
+      );
+    }
     if (currentlyDark) {
       _showThought('🌙', '暗くなったね…おやすみナイトモードだよ');
       if (!_ui.liveConnected &&
@@ -233,7 +260,7 @@ extension RobotControllerSenses on RobotController {
       }
     } else {
       _showThought('☀️', 'あ、明るくなった！おはよう！');
-      if (_ui.mood == RobotMood.sleepy) {
+      if (_ui.mood == RobotMood.sleepy && canWakeFromSleepy) {
         _ui = _ui.copyWith(
           mood: _ui.liveConnected ? RobotMood.listening : RobotMood.neutral,
         );
@@ -325,7 +352,11 @@ extension RobotControllerSenses on RobotController {
         now.difference(lastGreet) >= const Duration(minutes: 3)) {
       _lastGreetedByPerson[trimmed] = now;
       _showThought('💖', '$trimmedだ！あえてうれしい！');
-      unawaited(_playEffect(RobotSoundEffect.greet));
+      if (!_ui.isNightMode &&
+          !_ui.hideAndSeek.isActive &&
+          !_ui.playActivity.isActive) {
+        unawaited(_playEffect(RobotSoundEffect.greet));
+      }
       if (_live.isConnected) {
         _live.sendContextNote('[家族認識] 目の前にいるのは「$trimmed」です。自然に名前を呼んでね！');
       }
@@ -384,7 +415,8 @@ extension RobotControllerSenses on RobotController {
     final modeFree =
         _ui.followMode == FollowMode.off &&
         !_ui.spatial.isActive &&
-        !_ui.hideAndSeek.isActive;
+        !_ui.hideAndSeek.isActive &&
+        !_ui.playActivity.isActive;
 
     if (!allowBodyMotion || !modeFree || !safeFloor || plan.steps.isEmpty) {
       return true;
@@ -445,11 +477,23 @@ extension RobotControllerSenses on RobotController {
     }
   }
 
+  /// 顔登録名の制御文字・改行を除去し、最大 24 文字へ正規化する（プロンプトインジェクション防止）。
+  static String _sanitizeFaceName(String raw) {
+    final cleaned = raw
+        .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
+        .trim();
+    if (cleaned.runes.length <= 24) {
+      return cleaned;
+    }
+    return String.fromCharCodes(cleaned.runes.take(24));
+  }
+
   /// フロントカメラに映っている人の顔をオンデバイス（Apple Vision）へ登録する。
   Future<({bool enrolled, int sampleCount, String message})> enrollCurrentFace(
     String name,
   ) async {
-    final trimmed = name.trim();
+    final trimmed = _sanitizeFaceName(name);
     if (trimmed.isEmpty) {
       return (enrolled: false, sampleCount: 0, message: '名前を入力してください');
     }
@@ -540,6 +584,7 @@ extension RobotControllerSenses on RobotController {
     if (!_ref.mounted || _ui.isReflecting || !_ui.settings.reflectionEnabled) {
       return null;
     }
+    final startResetEpoch = _memoryResetEpoch;
     _ui = _ui.copyWith(isReflecting: true);
     try {
       final result = await _reflectionBrain.reflectAndCreateDiary(
@@ -548,7 +593,8 @@ extension RobotControllerSenses on RobotController {
         memory: _memorySnapshot,
         enrolledFamilyNames: _ui.enrolledFaceNames,
       );
-      if (!_ref.mounted) {
+      // 外部 API 待機中に記憶消去／全データ初期化が行われた場合は結果を破棄して復活を防ぐ
+      if (!_ref.mounted || startResetEpoch != _memoryResetEpoch) {
         return null;
       }
       var nextMem = _memorySnapshot.addDiaryEntry(result.diary);
@@ -560,7 +606,7 @@ extension RobotControllerSenses on RobotController {
       }
       _memorySnapshot = nextMem;
       await _persistMemorySnapshot();
-      if (!_ref.mounted) {
+      if (!_ref.mounted || startResetEpoch != _memoryResetEpoch) {
         return null;
       }
       _ui = _ui.copyWith(
@@ -571,7 +617,9 @@ extension RobotControllerSenses on RobotController {
             : '思い出日記「${result.diary.title}」を記録したよ📖',
       );
       _showThought('📖', '思い出日記を書いたよ！');
-      unawaited(_playEffect(RobotSoundEffect.purrChime));
+      if (!_ui.isNightMode) {
+        unawaited(_playEffect(RobotSoundEffect.purrChime));
+      }
       return result.diary;
     } finally {
       if (_ref.mounted) {
@@ -580,23 +628,45 @@ extension RobotControllerSenses on RobotController {
     }
   }
 
-  List<String> _collectPrivateNamesForSanitization() {
-    final names = <String>{..._ui.enrolledFaceNames};
-    for (final fact in _memorySnapshot.facts) {
-      if (fact.category == 'profile') {
-        final content = fact.content.trim();
-        if (content.isNotEmpty) {
-          names.add(content);
-          for (final piece in content.split(RegExp(r'[\s　・,、。:：/()（）はのがを]+'))) {
-            final t = piece.trim();
-            if (t.length >= 2 && t.length <= 16) {
-              names.add(t);
-            }
-          }
+  ({List<String> fuzzyNames, List<String> exactNames})
+  _collectPrivateNamesForSanitization() {
+    final exact = <String>{
+      for (final n in _ui.enrolledFaceNames)
+        if (n.trim().isNotEmpty) n.trim(),
+      if (_ui.activePersonName?.trim().isNotEmpty ?? false)
+        _ui.activePersonName!.trim(),
+    };
+    final fuzzy = <String>{...exact};
+    void addPieces(String raw) {
+      final text = raw.trim();
+      if (text.isEmpty) {
+        return;
+      }
+      fuzzy.add(text);
+      for (final piece in text.split(
+        RegExp(r'[\s　・,、。:：/()（）「」『』ともはがをにで]+'),
+      )) {
+        final t = piece.trim();
+        if (t.runes.length >= 2 && t.runes.length <= 16) {
+          fuzzy.add(t);
         }
       }
     }
-    return names.toList();
+
+    for (final fact in _memorySnapshot.facts) {
+      if (fact.category == 'profile') {
+        addPieces(fact.content);
+      }
+    }
+    for (final diary in _memorySnapshot.diaryEntries) {
+      diary.familyNotes.forEach(addPieces);
+    }
+    for (final place in _memorySnapshot.places) {
+      if (place.note.trim().isNotEmpty) {
+        addPieces(place.note);
+      }
+    }
+    return (fuzzyNames: fuzzy.toList(), exactNames: exact.toList());
   }
 
   List<String> _collectExtraSecretsForSanitization() => [
@@ -614,8 +684,10 @@ extension RobotControllerSenses on RobotController {
     String improvisedAction = '',
     String proposedImplementation = '',
   }) async {
-    final trimmedTitle = title.trim();
-    if (trimmedTitle.isEmpty) {
+    final normalizedTitle = BotMemorySnapshot.normalizeCapabilityGapTitle(
+      title,
+    );
+    if (normalizedTitle.isEmpty) {
       return (
         recorded: false,
         filed: false,
@@ -625,7 +697,7 @@ extension RobotControllerSenses on RobotController {
     }
 
     _memorySnapshot = _memorySnapshot.recordCapabilityGap(
-      title: trimmedTitle,
+      title: normalizedTitle,
       userRequest: userRequest,
       improvisedAction: improvisedAction,
       proposedImplementation: proposedImplementation,
@@ -641,7 +713,7 @@ extension RobotControllerSenses on RobotController {
     }
     _ui = _ui.copyWith(capabilityGaps: _memorySnapshot.capabilityGaps);
 
-    final targetLower = trimmedTitle.toLowerCase();
+    final targetLower = normalizedTitle.toLowerCase();
     CapabilityGapRecord? matched;
     for (var i = _memorySnapshot.capabilityGaps.length - 1; i >= 0; i--) {
       final candidate = _memorySnapshot.capabilityGaps[i];
@@ -679,7 +751,26 @@ extension RobotControllerSenses on RobotController {
       );
     }
 
-    return await filePendingCapabilityGap(matched.id);
+    // 公開リポジトリへの自律連投を防ぐため、10 分あたり最大 2 件のレート制限を適用する
+    final now = DateTime.now();
+    _autoFiledGapTimestamps.removeWhere(
+      (ts) => now.difference(ts) >= const Duration(minutes: 10),
+    );
+    if (_autoFiledGapTimestamps.length >= 2) {
+      _showThought('📝', '進化メモに記録したよ（連続自動起票を制限中）');
+      return (
+        recorded: true,
+        filed: false,
+        issueUrl: null,
+        message: '短時間の連続自動起票を制限しました（設定画面から手動起票できます）',
+      );
+    }
+
+    final res = await filePendingCapabilityGap(matched.id);
+    if (res.filed) {
+      _autoFiledGapTimestamps.add(DateTime.now());
+    }
+    return res;
   }
 
   Future<({bool recorded, bool filed, String? issueUrl, String message})>
@@ -726,12 +817,26 @@ extension RobotControllerSenses on RobotController {
 
     _filingCapabilityGapIds.add(gapId);
     try {
+      // 起票直前にネイティブ側の登録済み家族顔リストを最新同期し、コールドスタート直後のマスク漏れを防ぐ
+      if (!kIsWeb) {
+        await refreshEnrolledFaces();
+        if (!_ref.mounted) {
+          return (
+            recorded: true,
+            filed: false,
+            issueUrl: null,
+            message: '中断されました',
+          );
+        }
+      }
+      final privacyNames = _collectPrivateNamesForSanitization();
       final res = await _capabilityGapService.fileCapabilityGap(
         token: _ui.settings.githubToken,
         repo: _ui.settings.githubRepo,
         gap: target,
         characterName: _ui.settings.faceStyle.profile.displayName,
-        privateNames: _collectPrivateNamesForSanitization(),
+        privateNames: privacyNames.fuzzyNames,
+        exactPrivateNames: privacyNames.exactNames,
         extraSecrets: _collectExtraSecretsForSanitization(),
       );
       if (!_ref.mounted) {

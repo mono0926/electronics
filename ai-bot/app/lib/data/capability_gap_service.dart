@@ -32,7 +32,95 @@ class CapabilityGapService({
     r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',
   );
   static final RegExp _phonePattern = RegExp(
-    r'(?<!\d)0\d{1,4}[-\s]?\d{1,4}[-\s]?\d{3,4}(?!\d)',
+    r'(?<!\d)(?:\+81[-\s]?0?\d{1,4}|0\d{1,4})(?:[-\s(]?\d{1,4}\)?[-\s]?\d{3,4})(?!\d)',
+  );
+
+  static const _halfWidthKataBase =
+      'ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン';
+
+  /// NFD 結合濁点/半濁点・半角カナ・全角英数記号を正規化し、表記ゆらぎによる PII 検出回避を防ぐ。
+  static String _normalizeForSanitization(String input) {
+    final buf = StringBuffer();
+    final units = input.runes.toList();
+    for (var i = 0; i < units.length; i++) {
+      final r = units[i];
+      // NFD 結合濁点 (U+3099) / 半濁点 (U+309A) を直前の仮名へ合成
+      if ((r == 0x3099 || r == 0x309A) && buf.isNotEmpty) {
+        final s = buf.toString();
+        final lastRune = s.runes.last;
+        final combined = _combineVoiceMark(lastRune, isHandakuten: r == 0x309A);
+        if (combined != null) {
+          final prefix = String.fromCharCodes(s.runes.take(s.runes.length - 1));
+          buf
+            ..clear()
+            ..write(prefix)
+            ..writeCharCode(combined);
+          continue;
+        }
+      }
+      // 半角カタカナ (U+FF66..U+FF9D) + 続く半角濁点/半濁点 (U+FF9E/U+FF9F)
+      if (r >= 0xFF66 && r <= 0xFF9D) {
+        var fullRune = _halfWidthKataBase.runes.elementAt(r - 0xFF66);
+        if (i + 1 < units.length &&
+            (units[i + 1] == 0xFF9E || units[i + 1] == 0xFF9F)) {
+          final combined = _combineVoiceMark(
+            fullRune,
+            isHandakuten: units[i + 1] == 0xFF9F,
+          );
+          if (combined != null) {
+            fullRune = combined;
+            i++;
+          }
+        }
+        buf.writeCharCode(fullRune);
+        continue;
+      }
+      // 全角英数字およびメール/電話に使う全角記号 (0-9, A-Z, a-z, @, ., -, +, _)
+      if ((r >= 0xFF10 && r <= 0xFF19) ||
+          (r >= 0xFF21 && r <= 0xFF3A) ||
+          (r >= 0xFF41 && r <= 0xFF5A) ||
+          r == 0xFF20 ||
+          r == 0xFF0E ||
+          r == 0xFF0D ||
+          r == 0xFF0B ||
+          r == 0xFF3F) {
+        buf.writeCharCode(r - 0xFEE0);
+        continue;
+      }
+      buf.writeCharCode(r);
+    }
+    return buf.toString();
+  }
+
+  static int? _combineVoiceMark(int base, {required bool isHandakuten}) {
+    if (isHandakuten) {
+      // は行 (306F..307B step 3) / ハ行 (30CF..30DB step 3)
+      if ((base >= 0x306F && base <= 0x307B && (base - 0x306F) % 3 == 0) ||
+          (base >= 0x30CF && base <= 0x30DB && (base - 0x30CF) % 3 == 0)) {
+        return base + 2;
+      }
+      return null;
+    }
+    // か行・さ行・た行 (ひらがな/カタカナ)
+    if ((base >= 0x304B && base <= 0x3061 && base.isOdd) ||
+        (base >= 0x3064 && base <= 0x3068 && base.isEven) ||
+        (base >= 0x306F && base <= 0x307B && (base - 0x306F) % 3 == 0) ||
+        (base >= 0x30AB && base <= 0x30C1 && base.isOdd) ||
+        (base >= 0x30C4 && base <= 0x30C8 && base.isEven) ||
+        (base >= 0x30CF && base <= 0x30DB && (base - 0x30CF) % 3 == 0)) {
+      return base + 1;
+    }
+    if (base == 0x3046) {
+      return 0x3094; // う -> ゔ
+    }
+    if (base == 0x30A6) {
+      return 0x30F4; // ウ -> ヴ
+    }
+    return null;
+  }
+
+  static final RegExp _jpHonorificSuffix = RegExp(
+    r'(?:ちゃん|くん|さん|さま|様|殿|先生|ですよ|です|だよ|だね|だ)$',
   );
 
   static bool isValidRepo(String repo) => RobotSettings.isValidGitHubRepo(repo);
@@ -50,33 +138,40 @@ class CapabilityGapService({
   )
   _postJson = postJson ?? _defaultPostJson;
 
-  /// 公開リポジトリへの Issue 投稿前に家族名（大小文字/かなカナ/空白ゆらぎ含む）・
+  /// 公開リポジトリへの Issue 投稿前に家族名（大小文字/かなカナ/半角・全角/敬称/1文字登録名含む）・
   /// メール・電話番号・シークレットトークン文字列・実行時シークレット実値を除去する。
   static String sanitizeForPublicIssue(
     String text, {
     List<String> privateNames = const [],
+    List<String> exactPrivateNames = const [],
     List<String> extraSecrets = const [],
   }) {
-    var sanitized = text
+    var sanitized = _normalizeForSanitization(text)
         .replaceAll(_secretTokenPattern, '[REDACTED_TOKEN]')
         .replaceAll(_emailPattern, '[REDACTED_EMAIL]')
         .replaceAll(_phonePattern, '[REDACTED_PHONE]');
 
     final secretTargets = [
       for (final secret in extraSecrets)
-        if (secret.trim().length >= 4) secret.trim(),
+        if (secret.trim().length >= 4) _normalizeForSanitization(secret.trim()),
     ]..sort((a, b) => b.length.compareTo(a.length));
     for (final secret in secretTargets) {
       sanitized = sanitized.replaceAll(secret, '[REDACTED_TOKEN]');
     }
 
     final expandedNames = <String>{};
+    for (final raw in exactPrivateNames) {
+      final norm = _normalizeForSanitization(raw).trim();
+      if (norm.isNotEmpty) {
+        _collectNameVariants(norm, expandedNames, allowSingleChar: true);
+      }
+    }
     for (final raw in privateNames) {
-      final trimmed = raw.trim();
-      if (trimmed.isEmpty) {
+      final norm = _normalizeForSanitization(raw).trim();
+      if (norm.isEmpty) {
         continue;
       }
-      _collectNameVariants(trimmed, expandedNames);
+      _collectNameVariants(norm, expandedNames, allowSingleChar: false);
     }
     final sortedNames = expandedNames.toList()
       ..sort((a, b) => b.length.compareTo(a.length));
@@ -89,18 +184,30 @@ class CapabilityGapService({
     return sanitized;
   }
 
-  static void _collectNameVariants(String raw, Set<String> out) {
+  static void _collectNameVariants(
+    String raw,
+    Set<String> out, {
+    required bool allowSingleChar,
+  }) {
+    final minLen = allowSingleChar ? 1 : 2;
     void addIfValid(String candidate) {
       final c = candidate.trim();
-      if (c.length >= 2) {
-        out.add(c);
-        final hira = _toHiragana(c);
-        if (hira != c) {
-          out.add(hira);
-        }
-        final kata = _toKatakana(c);
-        if (kata != c) {
-          out.add(kata);
+      if (c.isEmpty) {
+        return;
+      }
+      // 敬称・語尾を剥がした語幹も併せて登録
+      final stripped = c.replaceAll(_jpHonorificSuffix, '').trim();
+      for (final item in {c, if (stripped.isNotEmpty) stripped}) {
+        if (item.runes.length >= minLen) {
+          out.add(item);
+          final hira = _toHiragana(item);
+          if (hira != item) {
+            out.add(hira);
+          }
+          final kata = _toKatakana(item);
+          if (kata != item) {
+            out.add(kata);
+          }
         }
       }
     }
@@ -108,7 +215,9 @@ class CapabilityGapService({
     addIfValid(raw);
     final spaceless = raw.replaceAll(RegExp(r'[\s　]+'), '');
     addIfValid(spaceless);
-    raw.split(RegExp(r'[\s　・,、/()（）]+')).forEach(addIfValid);
+    raw
+        .split(RegExp(r'[\s　・,、。:：/()（）「」『』ともはがをにで]+'))
+        .forEach(addIfValid);
   }
 
   static String _toHiragana(String input) {
@@ -132,32 +241,38 @@ class CapabilityGapService({
     required CapabilityGapRecord gap,
     required String characterName,
     List<String> privateNames = const [],
+    List<String> exactPrivateNames = const [],
     List<String> extraSecrets = const [],
     bool includeLabels = true,
   }) {
     final safeTitle = sanitizeForPublicIssue(
       gap.title.trim(),
       privateNames: privateNames,
+      exactPrivateNames: exactPrivateNames,
       extraSecrets: extraSecrets,
     );
     final safeChar = sanitizeForPublicIssue(
       characterName.trim(),
       privateNames: privateNames,
+      exactPrivateNames: exactPrivateNames,
       extraSecrets: extraSecrets,
     );
     final safeRequest = sanitizeForPublicIssue(
       gap.userRequest.trim(),
       privateNames: privateNames,
+      exactPrivateNames: exactPrivateNames,
       extraSecrets: extraSecrets,
     );
     final safeImprovised = sanitizeForPublicIssue(
       gap.improvisedAction.trim(),
       privateNames: privateNames,
+      exactPrivateNames: exactPrivateNames,
       extraSecrets: extraSecrets,
     );
     final safeProposed = sanitizeForPublicIssue(
       gap.proposedImplementation.trim(),
       privateNames: privateNames,
+      exactPrivateNames: exactPrivateNames,
       extraSecrets: extraSecrets,
     );
 
@@ -227,6 +342,7 @@ class CapabilityGapService({
     required CapabilityGapRecord gap,
     required String characterName,
     List<String> privateNames = const [],
+    List<String> exactPrivateNames = const [],
     List<String> extraSecrets = const [],
   }) async {
     final trimmedToken = token.trim();
@@ -268,6 +384,7 @@ class CapabilityGapService({
             gap: gap,
             characterName: characterName,
             privateNames: privateNames,
+            exactPrivateNames: exactPrivateNames,
             extraSecrets: allSecrets,
           ),
         ),
@@ -282,6 +399,7 @@ class CapabilityGapService({
               gap: gap,
               characterName: characterName,
               privateNames: privateNames,
+              exactPrivateNames: exactPrivateNames,
               extraSecrets: allSecrets,
               includeLabels: false,
             ),
@@ -341,6 +459,7 @@ class CapabilityGapService({
       final request = await client
           .getUrl(uri)
           .timeout(const Duration(seconds: 15));
+      request.followRedirects = false;
       headers.forEach(request.headers.set);
       final response = await request.close().timeout(
         const Duration(seconds: 20),
@@ -366,6 +485,7 @@ class CapabilityGapService({
       final request = await client
           .postUrl(uri)
           .timeout(const Duration(seconds: 15));
+      request.followRedirects = false;
       headers.forEach(request.headers.set);
       request.add(utf8.encode(body));
       final response = await request.close().timeout(

@@ -122,6 +122,12 @@ enum ObjCGuard {
 final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
   static let shared = AmbientSoundClassifier()
 
+  private struct PingPongSlot {
+    var buffer: AVAudioPCMBuffer?
+    var formatKey: String = ""
+    var inUse: Bool = false
+  }
+
   private let eventSink = LockedEventSink()
   private let analysisQueue = DispatchQueue(label: "ai_bot.sound_analysis", qos: .utility)
   private let stateLock = NSLock()
@@ -129,7 +135,7 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
   private var liveSpeechSuppressed = false
   private var sfxSuppressed = false
   private var thermalPaused = false
-  private var inFlightCount = 0
+  private var poolSlots: [PingPongSlot] = [PingPongSlot(), PingPongSlot()]
   private var lastEmitByCategory: [String: CFAbsoluteTime] = [:]
   private var lastAnyEmit: CFAbsoluteTime = 0
 
@@ -170,23 +176,45 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
   }
 
   func setLiveSpeechSuppressed(_ isSuppressed: Bool) {
+    let shouldReset: Bool
     stateLock.lock()
+    let wasSuppressed = isEffectivelySuppressedLocked
     liveSpeechSuppressed = isSuppressed
+    let nowSuppressed = isEffectivelySuppressedLocked
+    shouldReset = wasSuppressed && !nowSuppressed
     stateLock.unlock()
+    if shouldReset {
+      analysisQueue.async { [weak self] in
+        self?.resetAnalyzerLocked()
+      }
+    }
   }
 
   func setSfxSuppressed(_ isSuppressed: Bool) {
+    let shouldReset: Bool
     stateLock.lock()
+    let wasSuppressed = isEffectivelySuppressedLocked
     sfxSuppressed = isSuppressed
+    let nowSuppressed = isEffectivelySuppressedLocked
+    shouldReset = wasSuppressed && !nowSuppressed
     stateLock.unlock()
+    if shouldReset {
+      analysisQueue.async { [weak self] in
+        self?.resetAnalyzerLocked()
+      }
+    }
   }
 
   func setThermalPaused(_ isPaused: Bool) {
+    let shouldReset: Bool
     stateLock.lock()
+    let wasSuppressed = isEffectivelySuppressedLocked
     let changed = (thermalPaused != isPaused)
     thermalPaused = isPaused
+    let nowSuppressed = isEffectivelySuppressedLocked
+    shouldReset = (changed && isPaused) || (wasSuppressed && !nowSuppressed)
     stateLock.unlock()
-    if changed && isPaused {
+    if shouldReset {
       analysisQueue.async { [weak self] in
         self?.resetAnalyzerLocked()
       }
@@ -203,30 +231,68 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
     guard #available(iOS 15.0, *) else { return }
     guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return }
 
+    var acquiredSlotIdx: Int?
+    var slotBuffer: AVAudioPCMBuffer?
+    var slotFmtKey = ""
     stateLock.lock()
-    let canRun = enabled && !isEffectivelySuppressedLocked && inFlightCount < 2
-    if canRun {
-      inFlightCount += 1
+    if enabled && !isEffectivelySuppressedLocked,
+      let idx = poolSlots.firstIndex(where: { !$0.inUse })
+    {
+      poolSlots[idx].inUse = true
+      acquiredSlotIdx = idx
+      slotBuffer = poolSlots[idx].buffer
+      slotFmtKey = poolSlots[idx].formatKey
     }
     stateLock.unlock()
-    guard canRun else { return }
+    guard let slotIdx = acquiredSlotIdx else { return }
 
-    guard let copied = Self.copyBuffer(buffer) else {
+    let fmtKey = Self.formatKey(for: buffer.format)
+    let targetBuffer: AVAudioPCMBuffer
+    var reallocated = false
+    if let existing = slotBuffer,
+      slotFmtKey == fmtKey,
+      existing.frameCapacity >= buffer.frameLength
+    {
+      targetBuffer = existing
+    } else {
+      let capacity = max(buffer.frameLength, 4096)
+      guard let created = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: capacity) else {
+        stateLock.lock()
+        poolSlots[slotIdx].inUse = false
+        stateLock.unlock()
+        return
+      }
+      targetBuffer = created
+      reallocated = true
+    }
+
+    guard Self.copyBufferContents(from: buffer, to: targetBuffer) else {
       stateLock.lock()
-      inFlightCount = max(0, inFlightCount - 1)
+      if reallocated {
+        poolSlots[slotIdx].buffer = targetBuffer
+        poolSlots[slotIdx].formatKey = fmtKey
+      }
+      poolSlots[slotIdx].inUse = false
       stateLock.unlock()
       return
+    }
+
+    if reallocated {
+      stateLock.lock()
+      poolSlots[slotIdx].buffer = targetBuffer
+      poolSlots[slotIdx].formatKey = fmtKey
+      stateLock.unlock()
     }
 
     analysisQueue.async { [weak self] in
       guard let self else { return }
       defer {
         self.stateLock.lock()
-        self.inFlightCount = max(0, self.inFlightCount - 1)
+        self.poolSlots[slotIdx].inUse = false
         self.stateLock.unlock()
       }
       if #available(iOS 15.0, *) {
-        self.analyzeCopiedBufferLocked(copied)
+        self.analyzeCopiedBufferLocked(targetBuffer)
       }
     }
   }
@@ -244,8 +310,7 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
   private func analyzeCopiedBufferLocked(_ buffer: AVAudioPCMBuffer) {
     autoreleasepool {
       let fmt = buffer.format
-      let fmtKey =
-        "\(fmt.sampleRate)_\(fmt.channelCount)_\(fmt.commonFormat.rawValue)_\(fmt.isInterleaved)"
+      let fmtKey = Self.formatKey(for: fmt)
       if streamAnalyzer == nil || activeFormatKey != fmtKey {
         resetAnalyzerLocked()
         let analyzer = SNAudioStreamAnalyzer(format: fmt)
@@ -336,10 +401,12 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
     return nil
   }
 
-  private static func copyBuffer(_ src: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-    guard let dst = AVAudioPCMBuffer(pcmFormat: src.format, frameCapacity: src.frameLength) else {
-      return nil
-    }
+  private static func formatKey(for fmt: AVAudioFormat) -> String {
+    "\(fmt.sampleRate)_\(fmt.channelCount)_\(fmt.commonFormat.rawValue)_\(fmt.isInterleaved)"
+  }
+
+  private static func copyBufferContents(from src: AVAudioPCMBuffer, to dst: AVAudioPCMBuffer) -> Bool {
+    guard dst.frameCapacity >= src.frameLength else { return false }
     dst.frameLength = src.frameLength
     let frames = Int(src.frameLength)
     let channels = Int(src.format.channelCount)
@@ -351,7 +418,7 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
           memcpy(dstFloat[c], srcFloat[c], frames * MemoryLayout<Float>.size)
         }
       }
-      return dst
+      return true
     }
     if let srcInt16 = src.int16ChannelData, let dstInt16 = dst.int16ChannelData {
       if src.format.isInterleaved {
@@ -361,9 +428,9 @@ final class AmbientSoundClassifier: NSObject, FlutterStreamHandler {
           memcpy(dstInt16[c], srcInt16[c], frames * MemoryLayout<Int16>.size)
         }
       }
-      return dst
+      return true
     }
-    return nil
+    return false
   }
 }
 
@@ -396,14 +463,19 @@ final class FaceIdentityStore {
     var entries: [String: [Data]]
   }
 
+  private struct FaceSample {
+    let observation: VNFeaturePrintObservation
+    let archivedData: Data
+  }
+
   private let lock = NSLock()
-  private let fileLock = NSLock()
   private let ioQueue = DispatchQueue(label: "ai_bot.face_id.io", qos: .utility)
   private let maxPeople = 12
   private let maxSamplesPerPerson = 5
-  private var samplesByName: [String: [VNFeaturePrintObservation]] = [:]
+  private var samplesByName: [String: [FaceSample]] = [:]
   private var activeRevision: Int = 0
-  private var mutationEpoch: UInt64 = 0
+  // ioQueue 専用
+  private var loadedFromDisk = false
 
   private static var currentOSRevision: Int {
     if #available(iOS 17.0, *) {
@@ -413,9 +485,18 @@ final class FaceIdentityStore {
     }
   }
 
+  static func sanitizePersonName(_ raw: String) -> String {
+    let forbidden = CharacterSet.controlCharacters.union(.newlines)
+    let scalars = raw.unicodeScalars.filter { !forbidden.contains($0) }
+    let cleaned = String(String.UnicodeScalarView(scalars))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleaned.isEmpty else { return "" }
+    return String(cleaned.unicodeScalars.prefix(24)).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   private init() {
     ioQueue.async { [weak self] in
-      self?.loadFromDiskOnIoQueue()
+      self?.ensureLoadedOnIoQueue()
     }
   }
 
@@ -431,101 +512,113 @@ final class FaceIdentityStore {
     return samplesByName.keys.sorted()
   }
 
-  func deletePerson(name: String, completion: (([String]) -> Void)? = nil) {
-    lock.lock()
-    samplesByName.removeValue(forKey: name)
-    let remaining = samplesByName.keys.sorted()
-    let snapshot = samplesByName
-    let revSnapshot = activeRevision
-    mutationEpoch &+= 1
-    let expectedEpoch = mutationEpoch
-    lock.unlock()
-
+  func enrolledNames(completion: @escaping ([String]) -> Void) {
     ioQueue.async { [weak self] in
       guard let self else {
-        completion?(remaining)
+        completion([])
         return
       }
+      self.ensureLoadedOnIoQueue()
+      completion(self.enrolledNames())
+    }
+  }
+
+  func deletePerson(name: String, completion: (([String]) -> Void)? = nil) {
+    ioQueue.async { [weak self] in
+      guard let self else {
+        completion?([])
+        return
+      }
+      self.ensureLoadedOnIoQueue()
       self.lock.lock()
-      let isLatest = (self.mutationEpoch == expectedEpoch)
+      self.samplesByName.removeValue(forKey: name)
+      if self.samplesByName.isEmpty {
+        self.activeRevision = 0
+      }
+      let remaining = self.samplesByName.keys.sorted()
+      let snapshot = self.samplesByName
+      let revSnapshot = self.activeRevision
       self.lock.unlock()
-      if isLatest {
-        if snapshot.isEmpty {
-          self.removeStoreFile()
-        } else {
-          _ = self.writeStoreToDisk(revision: revSnapshot, snapshot: snapshot)
-        }
+
+      if snapshot.isEmpty {
+        self.removeStoreFileOnIoQueue()
+      } else {
+        _ = self.writeStoreToDiskOnIoQueue(revision: revSnapshot, snapshot: snapshot)
       }
       completion?(remaining)
     }
   }
 
   func clearAll(completion: (() -> Void)? = nil) {
-    lock.lock()
-    samplesByName.removeAll()
-    activeRevision = 0
-    mutationEpoch &+= 1
-    let expectedEpoch = mutationEpoch
-    lock.unlock()
-
     ioQueue.async { [weak self] in
       guard let self else {
         completion?()
         return
       }
+      self.ensureLoadedOnIoQueue()
       self.lock.lock()
-      let isLatest = (self.mutationEpoch == expectedEpoch)
+      self.samplesByName.removeAll()
+      self.activeRevision = 0
       self.lock.unlock()
-      if isLatest {
-        self.removeStoreFile()
-      }
+
+      self.removeStoreFileOnIoQueue()
       completion?()
     }
   }
 
-  /// 呼び出し元バックグラウンドキュー（encodeQueue 等）で同期的にディスク保存し、
-  /// 書き込み失敗時はメモリをロールバックして nil を返す。
-  func enroll(name: String, in cgImage: CGImage, faceBox: CGRect) -> Int? {
-    guard let obs = computeFeaturePrint(in: cgImage, faceBox: faceBox) else {
+  /// 特徴量抽出・アーカイブは呼び出し元バックグラウンドキュー（encodeQueue 等）で実施し、
+  /// 状態更新とディスク永続化は ioQueue 上で直列実行する。失敗時はメモリをロールバックして nil を返す。
+  func enroll(name rawName: String, in cgImage: CGImage, faceBox: CGRect) -> (sampleCount: Int, names: [String])? {
+    let name = Self.sanitizePersonName(rawName)
+    guard !name.isEmpty else { return nil }
+    guard let obs = computeFeaturePrint(in: cgImage, faceBox: faceBox),
+      let archivedBlob = try? NSKeyedArchiver.archivedData(
+        withRootObject: obs,
+        requiringSecureCoding: true
+      )
+    else {
       return nil
     }
-    lock.lock()
-    let prevSamples = samplesByName
-    let prevRevision = activeRevision
-    if activeRevision != 0 && activeRevision != obs.requestRevision {
-      samplesByName.removeAll()
-    }
-    activeRevision = obs.requestRevision
-    var list = samplesByName[name] ?? []
-    if samplesByName[name] == nil && samplesByName.count >= maxPeople {
-      samplesByName = prevSamples
-      activeRevision = prevRevision
-      lock.unlock()
-      return nil
-    }
-    list.append(obs)
-    if list.count > maxSamplesPerPerson {
-      list.removeFirst(list.count - maxSamplesPerPerson)
-    }
-    samplesByName[name] = list
-    let newCount = list.count
-    let snapshot = samplesByName
-    let revSnapshot = activeRevision
-    mutationEpoch &+= 1
-    let expectedEpoch = mutationEpoch
-    lock.unlock()
+    let sample = FaceSample(observation: obs, archivedData: archivedBlob)
 
-    let saved = writeStoreToDisk(revision: revSnapshot, snapshot: snapshot)
-    if !saved {
+    return ioQueue.sync {
+      ensureLoadedOnIoQueue()
+
       lock.lock()
-      if mutationEpoch == expectedEpoch {
+      let prevSamples = samplesByName
+      let prevRevision = activeRevision
+      if activeRevision != 0 && activeRevision != obs.requestRevision {
+        samplesByName.removeAll()
+      }
+      activeRevision = obs.requestRevision
+      var list = samplesByName[name] ?? []
+      if samplesByName[name] == nil && samplesByName.count >= maxPeople {
         samplesByName = prevSamples
         activeRevision = prevRevision
+        lock.unlock()
+        return nil
       }
+      list.append(sample)
+      if list.count > maxSamplesPerPerson {
+        list.removeFirst(list.count - maxSamplesPerPerson)
+      }
+      samplesByName[name] = list
+      let newCount = list.count
+      let names = samplesByName.keys.sorted()
+      let snapshot = samplesByName
+      let revSnapshot = activeRevision
       lock.unlock()
-      return nil
+
+      let saved = writeStoreToDiskOnIoQueue(revision: revSnapshot, snapshot: snapshot)
+      if !saved {
+        lock.lock()
+        samplesByName = prevSamples
+        activeRevision = prevRevision
+        lock.unlock()
+        return nil
+      }
+      return (sampleCount: newCount, names: names)
     }
-    return newCount
   }
 
   func identifyFace(
@@ -547,10 +640,10 @@ final class FaceIdentityStore {
     for (name, samples) in snapshot {
       var personBest: Float = .greatestFiniteMagnitude
       for sample in samples {
-        guard sample.requestRevision == query.requestRevision else { continue }
+        guard sample.observation.requestRevision == query.requestRevision else { continue }
         var dist: Float = .greatestFiniteMagnitude
         do {
-          try query.computeDistance(&dist, to: sample)
+          try query.computeDistance(&dist, to: sample.observation)
           if dist < personBest {
             personBest = dist
           }
@@ -640,21 +733,17 @@ final class FaceIdentityStore {
     return base.appendingPathComponent("ai_bot_faces_v1.json")
   }
 
-  private func removeStoreFile() {
-    fileLock.lock()
-    defer { fileLock.unlock() }
+  private func removeStoreFileOnIoQueue() {
     try? FileManager.default.removeItem(at: Self.storeFileURL())
   }
 
-  private func writeStoreToDisk(
+  private func writeStoreToDiskOnIoQueue(
     revision: Int,
-    snapshot: [String: [VNFeaturePrintObservation]]
+    snapshot: [String: [FaceSample]]
   ) -> Bool {
     var encodedEntries: [String: [Data]] = [:]
     for (name, list) in snapshot {
-      let blobs = list.compactMap {
-        try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true)
-      }
+      let blobs = list.map(\.archivedData)
       if !blobs.isEmpty {
         encodedEntries[name] = blobs
       }
@@ -662,8 +751,6 @@ final class FaceIdentityStore {
     let payload = PersistedStore(revision: revision, entries: encodedEntries)
     do {
       let data = try JSONEncoder().encode(payload)
-      fileLock.lock()
-      defer { fileLock.unlock() }
       var url = Self.storeFileURL()
       try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
       var values = URLResourceValues()
@@ -676,55 +763,54 @@ final class FaceIdentityStore {
     }
   }
 
-  private func loadFromDiskOnIoQueue() {
-    lock.lock()
-    let expectedEpoch = mutationEpoch
-    lock.unlock()
+  private func ensureLoadedOnIoQueue() {
+    guard !loadedFromDisk else { return }
+    loadedFromDisk = true
 
-    fileLock.lock()
-    let data = try? Data(contentsOf: Self.storeFileURL())
-    fileLock.unlock()
-
-    guard let data,
+    guard let data = try? Data(contentsOf: Self.storeFileURL()),
       let payload = try? JSONDecoder().decode(PersistedStore.self, from: data)
     else {
       return
     }
 
     let osRev = Self.currentOSRevision
-    var restored: [String: [VNFeaturePrintObservation]] = [:]
+    var restored: [String: [FaceSample]] = [:]
     var needsPrunePersist = false
 
     if payload.revision != osRev {
       needsPrunePersist = true
     } else {
       for (name, blobs) in payload.entries {
-        let obsList = blobs.compactMap {
-          try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: $0)
-        }.filter { $0.requestRevision == osRev }
-        if obsList.count != blobs.count {
+        let sampleList = blobs.compactMap { blob -> FaceSample? in
+          guard let obs = try? NSKeyedUnarchiver.unarchivedObject(
+            ofClass: VNFeaturePrintObservation.self,
+            from: blob
+          ),
+            obs.requestRevision == osRev
+          else {
+            return nil
+          }
+          return FaceSample(observation: obs, archivedData: blob)
+        }
+        if sampleList.count != blobs.count {
           needsPrunePersist = true
         }
-        if !obsList.isEmpty {
-          restored[name] = obsList
+        if !sampleList.isEmpty {
+          restored[name] = sampleList
         }
       }
     }
 
     lock.lock()
-    guard mutationEpoch == expectedEpoch else {
-      lock.unlock()
-      return
-    }
     activeRevision = restored.isEmpty ? 0 : osRev
     samplesByName = restored
     lock.unlock()
 
     if needsPrunePersist {
       if restored.isEmpty {
-        removeStoreFile()
+        removeStoreFileOnIoQueue()
       } else {
-        _ = writeStoreToDisk(revision: osRev, snapshot: restored)
+        _ = writeStoreToDiskOnIoQueue(revision: osRev, snapshot: restored)
       }
     }
   }

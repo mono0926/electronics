@@ -294,11 +294,14 @@ class const BotMemorySnapshot({
   final List<DiaryEntry> diaryEntries = const [],
   final List<CapabilityGapRecord> capabilityGaps = const [],
 }) {
-  factory fromJsonString(String raw) {
+  factory fromJsonString(String raw) => tryFromJsonString(raw) ?? empty;
+
+  /// JSON 文字列を厳格に解析し、トップレベル破損時は null を返す（読み込み異常の検知用）。
+  static BotMemorySnapshot? tryFromJsonString(String raw) {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
-        return empty;
+        return null;
       }
       final rawFacts = decoded['facts'];
       final rawTurns = decoded['recentTurns'];
@@ -402,7 +405,7 @@ class const BotMemorySnapshot({
         ),
       );
     } on Object catch (_) {
-      return empty;
+      return null;
     }
   }
 
@@ -426,11 +429,15 @@ class const BotMemorySnapshot({
         .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
         .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
         .trim();
-    if (normalized.length <= maxChars) {
+    if (normalized.runes.length <= maxChars) {
       return normalized;
     }
-    return normalized.substring(0, maxChars);
+    return String.fromCharCodes(normalized.runes.take(maxChars));
   }
+
+  /// CapabilityGap のタイトルを保存時・重複判定時・検索時で統一正規化する。
+  static String normalizeCapabilityGapTitle(String raw) =>
+      _cleanField(raw, 100);
 
   BotMemorySnapshot _with({
     List<MemoryFact>? facts,
@@ -722,12 +729,12 @@ class const BotMemorySnapshot({
     int? issueNumber,
     DateTime? now,
   }) {
-    final trimmedTitle = title.trim();
-    if (trimmedTitle.isEmpty) {
+    final cleanTitle = normalizeCapabilityGapTitle(title);
+    if (cleanTitle.isEmpty) {
       return this;
     }
     final ts = now ?? DateTime.now();
-    final lowerTarget = trimmedTitle.toLowerCase();
+    final lowerTarget = cleanTitle.toLowerCase();
     for (final existing in capabilityGaps) {
       if (existing.title.trim().toLowerCase() == lowerTarget) {
         if (issueUrl != null && !existing.isFiled) {
@@ -744,7 +751,7 @@ class const BotMemorySnapshot({
       ...capabilityGaps,
       CapabilityGapRecord(
         id: _nextId('gap', ts),
-        title: _cleanField(trimmedTitle, 100),
+        title: cleanTitle,
         userRequest: _cleanField(userRequest, 240),
         improvisedAction: _cleanField(improvisedAction, 240),
         proposedImplementation: _cleanField(proposedImplementation, 240),
@@ -895,9 +902,9 @@ class const BotMemorySnapshot({
       }
     }
     final result = buf.toString().trimRight();
-    if (result.length <= maxPromptBlockChars) {
+    if (result.runes.length <= maxPromptBlockChars) {
       return result;
     }
-    return '${result.substring(0, maxPromptBlockChars)}…';
+    return '${String.fromCharCodes(result.runes.take(maxPromptBlockChars))}…';
   }
 }

@@ -146,6 +146,14 @@ final rpsCooldownDurationProvider = Provider<Duration>(
   (ref) => const Duration(milliseconds: 1200),
 );
 
+final playRandomProvider = Provider<math.Random>(
+  (ref) => math.Random(),
+);
+
+final relocalizeTimeoutProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 4),
+);
+
 final accelerometerStreamProvider = Provider<Stream<AccelerometerEvent>>(
   (ref) => accelerometerEventStream(),
 );
@@ -252,7 +260,9 @@ class RobotController() extends Notifier<RobotUiState> {
   DateTime? _lastCoSpeechAt;
   DateTime? _lastBondPersistAt;
   bool _forceNextLiveFrame = false;
-  final math.Random _playRng = math.Random();
+  late math.Random _playRng = math.Random();
+  int _memoryResetEpoch = 0;
+  final List<DateTime> _autoFiledGapTimestamps = [];
 
   final Queue<_QueuedAction> _actionQueue = Queue<_QueuedAction>();
   bool _isDrainingQueue = false;
@@ -310,6 +320,7 @@ class RobotController() extends Notifier<RobotUiState> {
     _bodySense = BodySenseDetector(
       minConfirmDuration: ref.read(bodySenseConfirmDurationProvider),
     );
+    _playRng = ref.read(playRandomProvider);
     final camera = ref.read(dualCameraServiceProvider);
     final audio = ref.read(liveAudioServiceProvider);
     final spatial = ref.read(arkitSpatialServiceProvider);
@@ -320,11 +331,15 @@ class RobotController() extends Notifier<RobotUiState> {
   }
 
   /// メモリの並行書き込み競合による古いデータ上書きを防ぐため、直列キュー経由で永続化する。
+  /// ストレージ読み込み失敗フラグが立っている間は、空状態での既存データ上書き破壊を防ぐ。
   Future<void> _persistMemorySnapshot() {
+    if (_memoryRepo.lastLoadFailed) {
+      return Future<void>.value();
+    }
     final snapshot = _memorySnapshot;
     return _memorySaveQueue = _memorySaveQueue
         .then((_) async {
-          if (!ref.mounted) {
+          if (!ref.mounted || _memoryRepo.lastLoadFailed) {
             return;
           }
           await _memoryRepo.save(snapshot);
@@ -688,7 +703,11 @@ class RobotController() extends Notifier<RobotUiState> {
         return;
       }
       if (state.mood == RobotMood.sleepy && !kIsWeb) {
-        unawaited(_haptics.play(PetHapticPattern.heartbeat));
+        // ナイトモード・熱保護中は夜間の不要振動を避ける
+        if (!state.isNightMode &&
+            state.thermalLevel != DeviceThermalLevel.critical) {
+          unawaited(_haptics.play(PetHapticPattern.heartbeat));
+        }
         return;
       }
       if (DateTime.now().difference(_lastActivityAt) >= _idleSleepTimeout &&
@@ -806,6 +825,9 @@ class RobotController() extends Notifier<RobotUiState> {
       if (state.mood == RobotMood.sleepy &&
           !state.liveConnected &&
           !state.isNightMode &&
+          !state.playActivity.isActive &&
+          !state.hideAndSeek.isActive &&
+          !state.isPickedUp &&
           !isThermalCritical) {
         state = state.copyWith(
           mood: RobotMood.happy,
@@ -813,6 +835,9 @@ class RobotController() extends Notifier<RobotUiState> {
         );
       } else if (!isThermalCritical &&
           !state.isNightMode &&
+          !state.playActivity.isActive &&
+          !state.hideAndSeek.isActive &&
+          !state.isPickedUp &&
           state.mood != RobotMood.sleepy &&
           face.sourceIsFront &&
           face.isSmiling &&
@@ -979,11 +1004,20 @@ class RobotController() extends Notifier<RobotUiState> {
 
   Future<void> emergencyStop() async {
     unawaited(_haptics.play(PetHapticPattern.shiver));
-    _cancelHideAndSeekSync(stopSpatial: true);
+    _spatialEpoch++;
+    _cancelHideAndSeekSync(stopSpatial: false);
     _cancelPlayActivityTimers();
     _cancelLiveIdleTimer();
     _cancelQueuedActions();
     _cancelSpatialNavigation();
+    if (state.spatial.isActive || _isStartingSpatial) {
+      unawaited(
+        stopSpatialExploration(
+          updateStatusBanner: false,
+          preserveHideAndSeek: true,
+        ),
+      );
+    }
     await sendMotor(0, 0, emergencyStop: true);
     state = state.copyWith(
       mode: RobotMode.idle,
@@ -1136,7 +1170,8 @@ class RobotController() extends Notifier<RobotUiState> {
       ).pauseSpatialExploration;
       unawaited(
         _ambientSound.setEnabled(
-          enabled: next.ambientSoundEnabled && !thermalPaused,
+          enabled:
+              next.ambientSoundEnabled && !state.isNightMode && !thermalPaused,
         ),
       );
     }
@@ -1148,6 +1183,7 @@ class RobotController() extends Notifier<RobotUiState> {
 
   /// BLE 切断・デモ切替などのトランスポート遷移時に、全ての自律走行ループ・キュー・追従を即座に停止する。
   void _haltActiveMotion() {
+    _spatialEpoch++;
     _cancelHideAndSeekSync(stopSpatial: false);
     if (state.hideAndSeek.isActive) {
       state = state.copyWith(hideAndSeek: const HideAndSeekState());

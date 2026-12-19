@@ -6,15 +6,13 @@ import Vision
 import simd
 
 final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, ARSessionDelegate {
-  private struct PersistedWorldBundle: Codable {
-    var worldMapData: Data
-    var grid: Data
-    var semanticGrid: Data
-  }
-
+  private static let worldBundleMagic: [UInt8] = [0x41, 0x49, 0x42, 0x57] // "AIBW"
+  private static let worldBundleVersion: UInt8 = 1
+  private static let worldBundleHeaderSize = 13 // 4B magic + 1B version + 4B gridLen + 4B semLen
   private static let maxWorldBundleBytes = 64 * 1024 * 1024
 
   private let spatialQueue = DispatchQueue(label: "ai_bot.spatial.worker")
+  private let worldIoQueue = DispatchQueue(label: "ai_bot.arkit.world_io", qos: .utility)
   private let encodeQueue = DispatchQueue(label: "ai_bot.spatial.encode", qos: .userInitiated)
   private let visionQueue = DispatchQueue(label: "ai_bot.spatial.vision", qos: .userInitiated)
   private let spatialQueueKey = DispatchSpecificKey<UInt8>()
@@ -50,7 +48,12 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private var floorAnchorId: UUID?
   private var meshAnchorIds = Set<UUID>()
   private var meshAnchorOccupiedCells: [UUID: Set<Int>] = [:]
-  private var meshAnchorSemanticCells: [UUID: Set<Int>] = [:]
+  private var meshAnchorFreeCells: [UUID: Set<Int>] = [:]
+  private var occupiedCellRefCount: [Int: Int] = [:]
+  private var freeCellRefCount: [Int: Int] = [:]
+  private var meshAnchorSemanticCells: [UUID: [Int: UInt8]] = [:]
+  private var semanticCellAnchors: [Int: [UUID: UInt8]] = [:]
+  private var meshAnchorLastProcessedAt: [UUID: CFAbsoluteTime] = [:]
   private var lifecycleObservers: [NSObjectProtocol] = []
   private var lastEventTime: CFAbsoluteTime = 0
   private var lastGridEmitTime: CFAbsoluteTime = 0
@@ -60,6 +63,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
   // 最新スナップショット（AnnotatingCamera 用、ARFrame / CVPixelBuffer 自体は保持しない）
   private var latestSnapshotImage: CGImage?
+  private var latestSnapshotTimestamp: CFAbsoluteTime = 0
   private var latestViewMatrix = matrix_identity_float4x4
   private var latestProjectionMatrix = matrix_identity_float4x4
   private var latestViewportSize = CGSize(width: 640, height: 480)
@@ -76,6 +80,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
   private var latestTargetCy = 0.5
   private var latestTargetWidth = 0.0
   private var latestTargetHeight = 0.0
+  private var latestFaceWidth = 0.0
+  private var latestFaceHeight = 0.0
+  private var latestPersonWidth = 0.0
+  private var latestPersonHeight = 0.0
   private var latestRecognizedPersonName = ""
 
   // visionQueue 専用（単一シリアルキュー上でのみ参照し毎フレーム再生成を抑制）
@@ -232,6 +240,20 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     stateLock.unlock()
   }
 
+  private func currentMapPersistenceEpoch() -> UInt64 {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return mapPersistenceEpoch
+  }
+
+  private func bumpMapPersistenceEpoch() -> UInt64 {
+    stateLock.lock()
+    mapPersistenceEpoch &+= 1
+    let next = mapPersistenceEpoch
+    stateLock.unlock()
+    return next
+  }
+
   private func currentEpoch() -> UInt64 {
     stateLock.lock()
     defer { stateLock.unlock() }
@@ -277,6 +299,65 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     try? fm.removeItem(at: legacyWorldGridFileURL())
   }
 
+  private static func encodeWorldBundle(
+    grid: Data,
+    semanticGrid: Data,
+    worldMapData: Data
+  ) -> Data? {
+    let totalSize = worldBundleHeaderSize + grid.count + semanticGrid.count + worldMapData.count
+    guard totalSize <= maxWorldBundleBytes,
+      grid.count <= Int(UInt32.max),
+      semanticGrid.count <= Int(UInt32.max)
+    else { return nil }
+    var out = Data()
+    out.reserveCapacity(totalSize)
+    out.append(contentsOf: worldBundleMagic)
+    out.append(worldBundleVersion)
+    var gLen = UInt32(grid.count).littleEndian
+    var sLen = UInt32(semanticGrid.count).littleEndian
+    withUnsafeBytes(of: &gLen) { out.append(contentsOf: $0) }
+    withUnsafeBytes(of: &sLen) { out.append(contentsOf: $0) }
+    out.append(grid)
+    out.append(semanticGrid)
+    out.append(worldMapData)
+    return out
+  }
+
+  private static func decodeWorldBundle(
+    _ raw: Data
+  ) -> (grid: Data, semanticGrid: Data, worldMapData: Data)? {
+    guard raw.count > worldBundleHeaderSize,
+      raw.count <= maxWorldBundleBytes
+    else { return nil }
+    let header = [UInt8](raw.prefix(worldBundleHeaderSize))
+    guard header[0] == worldBundleMagic[0],
+      header[1] == worldBundleMagic[1],
+      header[2] == worldBundleMagic[2],
+      header[3] == worldBundleMagic[3],
+      header[4] == worldBundleVersion
+    else { return nil }
+    let gridLen = Int(
+      UInt32(header[5])
+        | (UInt32(header[6]) << 8)
+        | (UInt32(header[7]) << 16)
+        | (UInt32(header[8]) << 24)
+    )
+    let semLen = Int(
+      UInt32(header[9])
+        | (UInt32(header[10]) << 8)
+        | (UInt32(header[11]) << 16)
+        | (UInt32(header[12]) << 24)
+    )
+    let gridStart = worldBundleHeaderSize
+    let semStart = gridStart + gridLen
+    let mapStart = semStart + semLen
+    guard gridLen >= 0, semLen >= 0, mapStart < raw.count else { return nil }
+    let gRange = raw.index(raw.startIndex, offsetBy: gridStart)..<raw.index(raw.startIndex, offsetBy: semStart)
+    let sRange = raw.index(raw.startIndex, offsetBy: semStart)..<raw.index(raw.startIndex, offsetBy: mapStart)
+    let mRange = raw.index(raw.startIndex, offsetBy: mapStart)..<raw.endIndex
+    return (Data(raw[gRange]), Data(raw[sRange]), Data(raw[mRange]))
+  }
+
   private func buildConfiguration(
     loadSavedMap: Bool
   ) -> (ARWorldTrackingConfiguration, Bool, Bool, Bool, (grid: [UInt8], semanticGrid: [UInt8])?) {
@@ -297,22 +378,30 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     var loadedGrids: (grid: [UInt8], semanticGrid: [UInt8])?
     if loadSavedMap {
       let bundleUrl = Self.worldBundleFileURL()
-      let expected = gridWidth * gridHeight
-      if let resourceValues = try? bundleUrl.resourceValues(forKeys: [.fileSizeKey]),
-        let fileSize = resourceValues.fileSize,
-        fileSize > 0,
-        fileSize <= Self.maxWorldBundleBytes,
-        let raw = try? Data(contentsOf: bundleUrl),
-        let bundle = try? JSONDecoder().decode(PersistedWorldBundle.self, from: raw),
-        let worldMap = try? NSKeyedUnarchiver.unarchivedObject(
-          ofClass: ARWorldMap.self,
-          from: bundle.worldMapData
-        )
-      {
-        config.initialWorldMap = worldMap
-        loadedMap = true
-        if bundle.grid.count == expected && bundle.semanticGrid.count == expected {
-          loadedGrids = (Array(bundle.grid), Array(bundle.semanticGrid))
+      let fm = FileManager.default
+      if fm.fileExists(atPath: bundleUrl.path) {
+        let expected = gridWidth * gridHeight
+        if let resourceValues = try? bundleUrl.resourceValues(forKeys: [.fileSizeKey]),
+          let fileSize = resourceValues.fileSize,
+          fileSize > Self.worldBundleHeaderSize,
+          fileSize <= Self.maxWorldBundleBytes,
+          let raw = try? Data(contentsOf: bundleUrl),
+          let bundle = Self.decodeWorldBundle(raw),
+          let worldMap = try? NSKeyedUnarchiver.unarchivedObject(
+            ofClass: ARWorldMap.self,
+            from: bundle.worldMapData
+          )
+        {
+          config.initialWorldMap = worldMap
+          loadedMap = true
+          if bundle.grid.count == expected && bundle.semanticGrid.count == expected {
+            loadedGrids = (Array(bundle.grid), Array(bundle.semanticGrid))
+          }
+        } else {
+          // 破損・旧形式バンドルを自動削除し、以後の自動保存が永久にロックされないよう自己修復する
+          NSLog("[ArkitSpatialPlugin] Removing corrupt or incompatible world bundle at %@", bundleUrl.path)
+          try? fm.removeItem(at: bundleUrl)
+          setHasSavedWorldMapCache(false)
         }
       }
     }
@@ -335,7 +424,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         return
       }
 
-      self.mapPersistenceEpoch &+= 1
+      _ = self.bumpMapPersistenceEpoch()
       self.session?.delegate = nil
       self.session?.pause()
       let arSession = ARSession()
@@ -380,7 +469,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         }
         return
       }
-      let expectedEpoch = self.mapPersistenceEpoch
+      let expectedEpoch = self.currentMapPersistenceEpoch()
       let gridCopy = Data(self.grid)
       let semCopy = Data(self.semanticGrid)
       arSession.getCurrentWorldMap { [weak self] worldMap, error in
@@ -396,8 +485,8 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
           }
           return
         }
-        self.spatialQueue.async {
-          guard self.mapPersistenceEpoch == expectedEpoch else {
+        self.worldIoQueue.async {
+          guard self.currentMapPersistenceEpoch() == expectedEpoch else {
             DispatchQueue.main.async {
               result(["saved": false, "reason": "stale_map_epoch"])
             }
@@ -408,15 +497,19 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
               withRootObject: map,
               requiringSecureCoding: true
             )
-            let bundle = PersistedWorldBundle(
-              worldMapData: mapData,
+            guard let encoded = Self.encodeWorldBundle(
               grid: gridCopy,
-              semanticGrid: semCopy
-            )
-            let encoded = try JSONEncoder().encode(bundle)
-            guard encoded.count <= Self.maxWorldBundleBytes else {
+              semanticGrid: semCopy,
+              worldMapData: mapData
+            ) else {
               DispatchQueue.main.async {
                 result(["saved": false, "reason": "bundle_too_large"])
+              }
+              return
+            }
+            guard self.currentMapPersistenceEpoch() == expectedEpoch else {
+              DispatchQueue.main.async {
+                result(["saved": false, "reason": "stale_map_epoch"])
               }
               return
             }
@@ -442,13 +535,19 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
   private func clearSavedWorldMap(result: @escaping FlutterResult) {
     spatialQueue.async { [weak self] in
-      self?.mapPersistenceEpoch &+= 1
-      try? FileManager.default.removeItem(at: Self.worldBundleFileURL())
-      Self.removeLegacyWorldFiles()
-      self?.setHasSavedWorldMapCache(false)
-      self?.loadedInitialWorldMap = false
-      self?.relocalizedFromSavedMap = false
-      DispatchQueue.main.async { result(nil) }
+      guard let self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      _ = self.bumpMapPersistenceEpoch()
+      self.setHasSavedWorldMapCache(false)
+      self.loadedInitialWorldMap = false
+      self.relocalizedFromSavedMap = false
+      self.worldIoQueue.async {
+        try? FileManager.default.removeItem(at: Self.worldBundleFileURL())
+        Self.removeLegacyWorldFiles()
+        DispatchQueue.main.async { result(nil) }
+      }
     }
   }
 
@@ -467,6 +566,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       self.stateLock.lock()
       self.streamEpoch &+= 1
       self.latestSnapshotImage = nil
+      self.latestSnapshotTimestamp = 0
       self.latestLidarMeshActive = false
       self.personDetectionEnabled = false
       self.visionBusy = false
@@ -482,7 +582,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         DispatchQueue.main.async { result(nil) }
         return
       }
-      self.mapPersistenceEpoch &+= 1
+      _ = self.bumpMapPersistenceEpoch()
       self.resetGridStateLocked(lidarActive: self.lidarMeshActive)
       self.loadedInitialWorldMap = false
       self.relocalizedFromSavedMap = false
@@ -510,7 +610,12 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     lastCamY = 0.0
     meshAnchorIds.removeAll()
     meshAnchorOccupiedCells.removeAll()
+    meshAnchorFreeCells.removeAll()
+    occupiedCellRefCount.removeAll()
+    freeCellRefCount.removeAll()
     meshAnchorSemanticCells.removeAll()
+    semanticCellAnchors.removeAll()
+    meshAnchorLastProcessedAt.removeAll()
     lastTrackingNormal = false
     lastEventTime = 0
     lastGridEmitTime = 0
@@ -518,11 +623,43 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     stateLock.lock()
     streamEpoch &+= 1
     latestSnapshotImage = nil
+    latestSnapshotTimestamp = 0
     latestFloorY = -0.11
     latestLidarMeshActive = lidarActive
     visionBusy = false
     clearCachedVisionLocked()
     stateLock.unlock()
+  }
+
+  private func rasterizeFrame(
+    pixelBuffer: CVPixelBuffer,
+    camera: ARCamera
+  ) -> (cgImage: CGImage, viewMatrix: simd_float4x4, projectionMatrix: simd_float4x4, viewportSize: CGSize)? {
+    let ciRaw = CIImage(cvPixelBuffer: pixelBuffer)
+    let ext = ciRaw.extent
+    guard ext.width > 0, ext.height > 0 else { return nil }
+    let targetWidth: CGFloat = 640
+    let targetHeight = max(1, (targetWidth * ext.height / ext.width).rounded())
+    let viewportSize = CGSize(width: targetWidth, height: targetHeight)
+    let sx = viewportSize.width / ext.width
+    let sy = viewportSize.height / ext.height
+    let normalized = ciRaw
+      .transformed(by: CGAffineTransform(translationX: -ext.origin.x, y: -ext.origin.y))
+      .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+    guard let cgImg = ciContext.createCGImage(
+      normalized,
+      from: CGRect(origin: .zero, size: viewportSize)
+    ) else {
+      return nil
+    }
+    let vMat = camera.viewMatrix(for: .landscapeRight)
+    let pMat = camera.projectionMatrix(
+      for: .landscapeRight,
+      viewportSize: viewportSize,
+      zNear: 0.05,
+      zFar: 10.0
+    )
+    return (cgImg, vMat, pMat, viewportSize)
   }
 
   // MARK: - ARSessionDelegate (serialized on spatialQueue)
@@ -586,48 +723,32 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     }
 
     let now = CFAbsoluteTimeGetCurrent()
-    if now - lastSnapshotTime >= 0.33 {
+    stateLock.lock()
+    let wantPersonDetection = personDetectionEnabled
+    stateLock.unlock()
+    let snapshotMinInterval = max(0.35, eventMinIntervalSec)
+    if wantPersonDetection && (now - lastSnapshotTime >= snapshotMinInterval) {
       lastSnapshotTime = now
       autoreleasepool {
-        let ciRaw = CIImage(cvPixelBuffer: frame.capturedImage)
-        let ext = ciRaw.extent
-        if ext.width > 0, ext.height > 0 {
-          let targetWidth: CGFloat = 640
-          let targetHeight = max(1, (targetWidth * ext.height / ext.width).rounded())
-          let viewportSize = CGSize(width: targetWidth, height: targetHeight)
-          let sx = viewportSize.width / ext.width
-          let sy = viewportSize.height / ext.height
-          let normalized = ciRaw
-            .transformed(by: CGAffineTransform(translationX: -ext.origin.x, y: -ext.origin.y))
-            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
-          if let cgImg = ciContext.createCGImage(
-            normalized,
-            from: CGRect(origin: .zero, size: viewportSize)
-          ) {
-            let vMat = frame.camera.viewMatrix(for: .landscapeRight)
-            let pMat = frame.camera.projectionMatrix(
-              for: .landscapeRight,
-              viewportSize: viewportSize,
-              zNear: 0.05,
-              zFar: 10.0
-            )
-            stateLock.lock()
-            latestSnapshotImage = cgImg
-            latestViewMatrix = vMat
-            latestProjectionMatrix = pMat
-            latestViewportSize = viewportSize
-            latestFloorY = estimatedFloorY
-            let shouldRunVision =
-              personDetectionEnabled && !visionBusy && (now - lastVisionTime >= 0.40)
-            if shouldRunVision {
-              visionBusy = true
-              lastVisionTime = now
-            }
-            stateLock.unlock()
-            if shouldRunVision {
-              visionQueue.async { [weak self] in
-                self?.runSpatialVisionDetection(on: cgImg)
-              }
+        if let rasterized = rasterizeFrame(pixelBuffer: frame.capturedImage, camera: frame.camera) {
+          stateLock.lock()
+          latestSnapshotImage = rasterized.cgImage
+          latestSnapshotTimestamp = now
+          latestViewMatrix = rasterized.viewMatrix
+          latestProjectionMatrix = rasterized.projectionMatrix
+          latestViewportSize = rasterized.viewportSize
+          latestFloorY = estimatedFloorY
+          let shouldRunVision =
+            personDetectionEnabled && !visionBusy && (now - lastVisionTime >= 0.40)
+          if shouldRunVision {
+            visionBusy = true
+            lastVisionTime = now
+          }
+          stateLock.unlock()
+          if shouldRunVision {
+            let cgImg = rasterized.cgImage
+            visionQueue.async { [weak self] in
+              self?.runSpatialVisionDetection(on: cgImg)
             }
           }
         }
@@ -679,44 +800,133 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
   func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
     guard isRunningSession else { return }
-    var removedCells = Set<Int>()
-    var removedSemanticCells = Set<Int>()
     for anchor in anchors {
-      if anchor.identifier == floorAnchorId {
+      let id = anchor.identifier
+      if id == floorAnchorId {
         hasFloorAnchor = false
         floorAnchorId = nil
       }
-      if let prevCells = meshAnchorOccupiedCells.removeValue(forKey: anchor.identifier) {
-        removedCells.formUnion(prevCells)
-      }
-      if let prevSemCells = meshAnchorSemanticCells.removeValue(forKey: anchor.identifier) {
-        removedSemanticCells.formUnion(prevSemCells)
-      }
-      meshAnchorIds.remove(anchor.identifier)
+      applyAnchorOccupancyLocked(anchorId: id, newOccupied: [], newFree: [])
+      applyAnchorSemanticCellsLocked(anchorId: id, newCells: [:])
+      meshAnchorIds.remove(id)
+      meshAnchorLastProcessedAt.removeValue(forKey: id)
     }
-    clearReleasedOccupiedCellsLocked(removedCells)
-    clearReleasedSemanticCellsLocked(removedSemanticCells)
   }
 
-  private func clearReleasedOccupiedCellsLocked(_ candidateIndices: Set<Int>) {
-    guard !candidateIndices.isEmpty else { return }
-    for idx in candidateIndices {
-      guard idx >= 0 && idx < grid.count && grid[idx] == 2 else { continue }
-      let stillOccupied = meshAnchorOccupiedCells.values.contains { $0.contains(idx) }
-      if !stillOccupied {
+  private static func semanticPriority(for code: UInt8) -> Int {
+    switch code {
+    case 3, 4, 5: // table, seat, door
+      return 3
+    case 2: // wall
+      return 2
+    case 1: // floor
+      return 1
+    default:
+      return 0
+    }
+  }
+
+  private func recomputeSemanticCellLocked(_ idx: Int) {
+    guard idx >= 0 && idx < semanticGrid.count else { return }
+    guard let contributors = semanticCellAnchors[idx], !contributors.isEmpty else {
+      semanticCellAnchors.removeValue(forKey: idx)
+      if semanticGrid[idx] != 0 {
+        semanticGrid[idx] = 0
+        gridDirty = true
+      }
+      return
+    }
+    var bestCode: UInt8 = 0
+    var bestPri = -1
+    for code in contributors.values {
+      let pri = Self.semanticPriority(for: code)
+      if pri > bestPri || (pri == bestPri && code > bestCode) {
+        bestPri = pri
+        bestCode = code
+      }
+    }
+    if semanticGrid[idx] != bestCode {
+      semanticGrid[idx] = bestCode
+      gridDirty = true
+    }
+  }
+
+  private func applyAnchorSemanticCellsLocked(anchorId: UUID, newCells: [Int: UInt8]) {
+    let prevCells = meshAnchorSemanticCells[anchorId] ?? [:]
+    if prevCells.isEmpty && newCells.isEmpty {
+      return
+    }
+    if newCells.isEmpty {
+      meshAnchorSemanticCells.removeValue(forKey: anchorId)
+    } else {
+      meshAnchorSemanticCells[anchorId] = newCells
+    }
+    for idx in prevCells.keys where newCells[idx] == nil {
+      semanticCellAnchors[idx]?.removeValue(forKey: anchorId)
+      recomputeSemanticCellLocked(idx)
+    }
+    for (idx, code) in newCells {
+      if prevCells[idx] == code {
+        continue
+      }
+      semanticCellAnchors[idx, default: [:]][anchorId] = code
+      recomputeSemanticCellLocked(idx)
+    }
+  }
+
+  private func applyAnchorOccupancyLocked(
+    anchorId: UUID,
+    newOccupied: Set<Int>,
+    newFree: Set<Int>
+  ) {
+    let prevOccupied = meshAnchorOccupiedCells[anchorId] ?? Set<Int>()
+    let prevFree = meshAnchorFreeCells[anchorId] ?? Set<Int>()
+    if prevOccupied.isEmpty && newOccupied.isEmpty && prevFree.isEmpty && newFree.isEmpty {
+      return
+    }
+    if newOccupied.isEmpty {
+      meshAnchorOccupiedCells.removeValue(forKey: anchorId)
+    } else {
+      meshAnchorOccupiedCells[anchorId] = newOccupied
+    }
+    if newFree.isEmpty {
+      meshAnchorFreeCells.removeValue(forKey: anchorId)
+    } else {
+      meshAnchorFreeCells[anchorId] = newFree
+    }
+
+    for idx in prevFree where !newFree.contains(idx) {
+      let next = (freeCellRefCount[idx] ?? 1) - 1
+      if next <= 0 {
+        freeCellRefCount.removeValue(forKey: idx)
+      } else {
+        freeCellRefCount[idx] = next
+      }
+    }
+    for idx in newFree where !prevFree.contains(idx) {
+      freeCellRefCount[idx, default: 0] += 1
+      if grid[idx] == 0 {
         grid[idx] = 1
         gridDirty = true
       }
     }
-  }
 
-  private func clearReleasedSemanticCellsLocked(_ candidateIndices: Set<Int>) {
-    guard !candidateIndices.isEmpty else { return }
-    for idx in candidateIndices {
-      guard idx >= 0 && idx < semanticGrid.count && semanticGrid[idx] != 0 else { continue }
-      let stillTagged = meshAnchorSemanticCells.values.contains { $0.contains(idx) }
-      if !stillTagged {
-        semanticGrid[idx] = 0
+    for idx in prevOccupied where !newOccupied.contains(idx) {
+      let next = (occupiedCellRefCount[idx] ?? 1) - 1
+      if next <= 0 {
+        occupiedCellRefCount.removeValue(forKey: idx)
+        if grid[idx] == 2 {
+          grid[idx] = (freeCellRefCount[idx] ?? 0) > 0 ? 1 : 0
+          gridDirty = true
+        }
+      } else {
+        occupiedCellRefCount[idx] = next
+      }
+    }
+    for idx in newOccupied where !prevOccupied.contains(idx) {
+      occupiedCellRefCount[idx, default: 0] += 1
+      if grid[idx] != 2 {
+        grid[idx] = 2
         gridDirty = true
       }
     }
@@ -729,6 +939,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     latestTargetCy = 0.5
     latestTargetWidth = 0.0
     latestTargetHeight = 0.0
+    latestFaceWidth = 0.0
+    latestFaceHeight = 0.0
+    latestPersonWidth = 0.0
+    latestPersonHeight = 0.0
     latestRecognizedPersonName = ""
   }
 
@@ -768,6 +982,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
 
         let faceDetected = largestFace != nil
         let personDetected = largestHuman != nil
+        let faceWidth = largestFace.map { Double($0.boundingBox.width) } ?? 0.0
+        let faceHeight = largestFace.map { Double($0.boundingBox.height) } ?? 0.0
+        let personWidth = largestHuman.map { Double($0.boundingBox.width) } ?? 0.0
+        let personHeight = largestHuman.map { Double($0.boundingBox.height) } ?? 0.0
         let targetBox = largestFace?.boundingBox ?? largestHuman?.boundingBox
         let cx = targetBox.map { Double($0.midX) } ?? 0.5
         let cy = targetBox.map { Double(1.0 - $0.midY) } ?? 0.5
@@ -790,6 +1008,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
           latestTargetCy = cy
           latestTargetWidth = width
           latestTargetHeight = height
+          latestFaceWidth = faceWidth
+          latestFaceHeight = faceHeight
+          latestPersonWidth = personWidth
+          latestPersonHeight = personHeight
           latestRecognizedPersonName = recognizedPersonName
         }
         stateLock.unlock()
@@ -814,6 +1036,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     let targetCy = latestTargetCy
     let targetWidth = latestTargetWidth
     let targetHeight = latestTargetHeight
+    let faceWidth = latestFaceWidth
+    let faceHeight = latestFaceHeight
+    let personWidth = latestPersonWidth
+    let personHeight = latestPersonHeight
     let recognizedPersonName = personDetectionEnabled ? latestRecognizedPersonName : ""
     let hasSavedMap = hasSavedWorldMapCache
     stateLock.unlock()
@@ -843,6 +1069,10 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       "targetCy": targetCy,
       "targetWidth": targetWidth,
       "targetHeight": targetHeight,
+      "faceWidth": faceWidth,
+      "faceHeight": faceHeight,
+      "personWidth": personWidth,
+      "personHeight": personHeight,
       "recognizedPersonName": recognizedPersonName,
     ]
   }
@@ -865,6 +1095,8 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     guard !((loadedInitialWorldMap && !relocalizedFromSavedMap) || !lastTrackingNormal) else {
       return
     }
+    let now = CFAbsoluteTimeGetCurrent()
+    let meshMinInterval = max(0.25, gridMinIntervalSec)
     for anchor in anchors {
       if let plane = anchor as? ARPlaneAnchor, plane.alignment == .horizontal {
         let planeY = plane.transform.columns.3.y + plane.center.y
@@ -897,7 +1129,12 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
           lx += cellSizeM
         }
       } else if let meshAnchor = anchor as? ARMeshAnchor {
-        meshAnchorIds.insert(meshAnchor.identifier)
+        let id = meshAnchor.identifier
+        let isNew = meshAnchorIds.insert(id).inserted
+        if !isNew, let lastAt = meshAnchorLastProcessedAt[id], (now - lastAt) < meshMinInterval {
+          continue
+        }
+        meshAnchorLastProcessedAt[id] = now
         updateGridFromMeshLocked(meshAnchor)
       }
     }
@@ -920,6 +1157,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     let rawBase = vertices.buffer.contents()
     let floatSize = MemoryLayout<Float>.size
     var newOccupied = Set<Int>()
+    var newFree = Set<Int>()
     for i in stride(from: 0, to: vertices.count, by: 4) {
       let ptr = rawBase.advanced(by: vertices.offset + vertices.stride * i)
       let lx = ptr.loadUnaligned(as: Float.self)
@@ -934,15 +1172,19 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
         if gx >= 0 && gx < gridWidth && gz >= 0 && gz < gridHeight {
           newOccupied.insert(gz * gridWidth + gx)
         }
-        markCellLocked(worldX: worldPos.x, worldZ: worldPos.z, value: 2, overwriteOccupied: true)
       } else if relY >= -0.06 && relY < 0.05 {
-        markCellLocked(worldX: worldPos.x, worldZ: worldPos.z, value: 1, overwriteOccupied: false)
+        let gx = Int(floor((worldPos.x - originX) / cellSizeM))
+        let gz = Int(floor((worldPos.z - originZ) / cellSizeM))
+        if gx >= 0 && gx < gridWidth && gz >= 0 && gz < gridHeight {
+          newFree.insert(gz * gridWidth + gx)
+        }
       }
     }
-    let prevOccupied = meshAnchorOccupiedCells[anchor.identifier] ?? Set<Int>()
-    meshAnchorOccupiedCells[anchor.identifier] = newOccupied
-    let released = prevOccupied.subtracting(newOccupied)
-    clearReleasedOccupiedCellsLocked(released)
+    applyAnchorOccupancyLocked(
+      anchorId: anchor.identifier,
+      newOccupied: newOccupied,
+      newFree: newFree
+    )
 
     // ARMeshClassification（床・壁・テーブル・椅子/ソファ・ドア）をセマンティック格子へ反映
     if let classification = geometry.classification,
@@ -954,7 +1196,7 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
       let idxPerFace = faces.indexCountPerPrimitive
       let bytesPerIdx = faces.bytesPerIndex
       if idxPerFace >= 3 && (bytesPerIdx == 2 || bytesPerIdx == 4) {
-        var newSemanticCells = Set<Int>()
+        var newSemanticCells: [Int: UInt8] = [:]
         let faceBufBase = faces.buffer.contents()
         let faceBufLen = faces.buffer.length
         let classBufBase = classification.buffer.contents()
@@ -1002,23 +1244,20 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
           let gz = Int(floor((worldPos.z - originZ) / cellSizeM))
           guard gx >= 0 && gx < gridWidth && gz >= 0 && gz < gridHeight else { continue }
           let idx = gz * gridWidth + gx
-          newSemanticCells.insert(idx)
-          // 家具・ドア（3..5）は床（1）や壁（2）より優先して表示
-          let cur = semanticGrid[idx]
-          if cur == 0 || cur == 1 || (semCode >= 3 && semCode <= 5) {
-            if cur != semCode {
-              semanticGrid[idx] = semCode
-              gridDirty = true
+          if let existing = newSemanticCells[idx] {
+            let existingPri = Self.semanticPriority(for: existing)
+            let newPri = Self.semanticPriority(for: semCode)
+            if newPri > existingPri || (newPri == existingPri && semCode > existing) {
+              newSemanticCells[idx] = semCode
             }
+          } else {
+            newSemanticCells[idx] = semCode
           }
         }
-        let prevSemantic = meshAnchorSemanticCells[anchor.identifier] ?? Set<Int>()
-        meshAnchorSemanticCells[anchor.identifier] = newSemanticCells
-        let releasedSemantic = prevSemantic.subtracting(newSemanticCells)
-        clearReleasedSemanticCellsLocked(releasedSemantic)
+        applyAnchorSemanticCellsLocked(anchorId: anchor.identifier, newCells: newSemanticCells)
       }
-    } else if let prevSemantic = meshAnchorSemanticCells.removeValue(forKey: anchor.identifier) {
-      clearReleasedSemanticCellsLocked(prevSemantic)
+    } else {
+      applyAnchorSemanticCellsLocked(anchorId: anchor.identifier, newCells: [:])
     }
   }
 
@@ -1073,20 +1312,100 @@ final class ArkitSpatialPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, A
     quality: Double,
     result: @escaping FlutterResult
   ) {
+    let now = CFAbsoluteTimeGetCurrent()
     stateLock.lock()
-    let cgImg = latestSnapshotImage
-    let vMat = latestViewMatrix
-    let pMat = latestProjectionMatrix
-    let viewport = latestViewportSize
-    let floorY = latestFloorY
-    let lidarOn = latestLidarMeshActive
+    let cachedImg = latestSnapshotImage
+    let cachedTs = latestSnapshotTimestamp
+    let cachedVMat = latestViewMatrix
+    let cachedPMat = latestProjectionMatrix
+    let cachedViewport = latestViewportSize
+    let cachedFloorY = latestFloorY
+    let cachedLidarOn = latestLidarMeshActive
     stateLock.unlock()
 
-    guard let image = cgImg else {
-      DispatchQueue.main.async { result(nil) }
+    if let image = cachedImg, (now - cachedTs) <= 0.5 {
+      encodeAnnotatedJpeg(
+        image: image,
+        vMat: cachedVMat,
+        pMat: cachedPMat,
+        viewport: cachedViewport,
+        floorY: cachedFloorY,
+        lidarOn: cachedLidarOn,
+        waypoints: waypoints,
+        quality: quality,
+        result: result
+      )
       return
     }
 
+    // キャッシュ未作成・古い場合は spatialQueue 上で currentFrame からオンデマンド生成
+    spatialQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      var captured: (cgImage: CGImage, viewMatrix: simd_float4x4, projectionMatrix: simd_float4x4, viewportSize: CGSize)?
+      let floorY = self.estimatedFloorY
+      let lidarOn = self.lidarMeshActive
+      if let frame = self.session?.currentFrame {
+        autoreleasepool {
+          captured = self.rasterizeFrame(pixelBuffer: frame.capturedImage, camera: frame.camera)
+        }
+      }
+      guard let rasterized = captured else {
+        if let fallbackImg = cachedImg {
+          self.encodeAnnotatedJpeg(
+            image: fallbackImg,
+            vMat: cachedVMat,
+            pMat: cachedPMat,
+            viewport: cachedViewport,
+            floorY: cachedFloorY,
+            lidarOn: cachedLidarOn,
+            waypoints: waypoints,
+            quality: quality,
+            result: result
+          )
+        } else {
+          DispatchQueue.main.async { result(nil) }
+        }
+        return
+      }
+      let snapNow = CFAbsoluteTimeGetCurrent()
+      self.stateLock.lock()
+      self.latestSnapshotImage = rasterized.cgImage
+      self.latestSnapshotTimestamp = snapNow
+      self.latestViewMatrix = rasterized.viewMatrix
+      self.latestProjectionMatrix = rasterized.projectionMatrix
+      self.latestViewportSize = rasterized.viewportSize
+      self.latestFloorY = floorY
+      self.latestLidarMeshActive = lidarOn
+      self.stateLock.unlock()
+
+      self.encodeAnnotatedJpeg(
+        image: rasterized.cgImage,
+        vMat: rasterized.viewMatrix,
+        pMat: rasterized.projectionMatrix,
+        viewport: rasterized.viewportSize,
+        floorY: floorY,
+        lidarOn: lidarOn,
+        waypoints: waypoints,
+        quality: quality,
+        result: result
+      )
+    }
+  }
+
+  private func encodeAnnotatedJpeg(
+    image: CGImage,
+    vMat: simd_float4x4,
+    pMat: simd_float4x4,
+    viewport: CGSize,
+    floorY: Float,
+    lidarOn: Bool,
+    waypoints: [[String: Any]],
+    quality: Double,
+    result: @escaping FlutterResult
+  ) {
     let vpMatrix = pMat * vMat
     // ARSessionDelegate の spatialQueue を止めないよう専用 encodeQueue + 1x レンダラーで生成
     encodeQueue.async {

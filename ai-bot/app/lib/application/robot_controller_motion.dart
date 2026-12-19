@@ -44,6 +44,7 @@ extension RobotControllerMotion on RobotController {
     _sequenceEpoch++;
     _actionQueue.clear();
     _isDrainingQueue = false;
+    _velocityRamper.emergencyStop();
     _finishGyroTurn();
     _ui = _ui.copyWith(queuedActionCount: 0);
   }
@@ -126,8 +127,8 @@ extension RobotControllerMotion on RobotController {
     );
     await sendMotor(initCmd.leftPct, initCmd.rightPct);
 
-    // 目標角度に応じたタイムアウト（90°≈2.0s / 180°≈4.0s / 360°≈6.5s）
-    final timeoutMs = (degrees.abs() * 22).round().clamp(1800, 6500);
+    // 目標角度に応じたタイムアウト（小角度は 600ms 下限 / 90°≈2.0s / 180°≈4.0s / 360°≈6.5s）
+    final timeoutMs = (degrees.abs() * 22).round().clamp(600, 6500);
     _turnTimeoutTimer?.cancel();
     _turnTimeoutTimer = Timer(
       Duration(milliseconds: timeoutMs),
@@ -171,6 +172,14 @@ extension RobotControllerMotion on RobotController {
   }
 
   Future<void> _performHappyDance(int epoch) async {
+    final thermalPause =
+        ThermalPolicy.forLevel(_ui.thermalLevel).pauseSpatialExploration;
+    if (_ui.isPickedUp ||
+        _ui.telemetry.isCliffBlocked ||
+        _ui.telemetry.isEstopActive ||
+        thermalPause) {
+      return;
+    }
     final profile = _ui.settings.faceStyle.profile;
     final preserveBanner = _ui.hideAndSeek.isActive;
     unawaited(_haptics.play(PetHapticPattern.dance));
@@ -188,7 +197,14 @@ extension RobotControllerMotion on RobotController {
       (0, 0, 50),
     ];
     for (final (l, r, ms) in steps) {
-      if (epoch != _sequenceEpoch || !_ref.mounted) {
+      if (epoch != _sequenceEpoch ||
+          !_ref.mounted ||
+          _ui.isPickedUp ||
+          _ui.telemetry.isCliffBlocked ||
+          _ui.telemetry.isEstopActive) {
+        if (_ref.mounted && epoch == _sequenceEpoch) {
+          await sendMotor(0, 0);
+        }
         return;
       }
       await sendMotor(l, r);
