@@ -777,6 +777,49 @@ void main() {
   );
 
   testWidgets(
+    'Control drawer chips preserve readable label colors in all states',
+    (tester) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(const ProviderScope(child: AiBotApp()));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byTooltip('操作パネル表示'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final defaultTextStyle = DefaultTextStyle.of(
+        tester.element(find.text('後ろ追従')),
+      ).style;
+      final selectedTextStyle = DefaultTextStyle.of(
+        tester.element(find.text('自律ライフ')),
+      ).style;
+      final cameraSelectedTextStyle = DefaultTextStyle.of(
+        tester.element(find.text('前後合成')),
+      ).style;
+
+      expect(defaultTextStyle.color, isNotNull);
+      expect(selectedTextStyle.color, isNotNull);
+      expect(cameraSelectedTextStyle.color, isNotNull);
+      expect(defaultTextStyle.color!.computeLuminance(), lessThan(0.3));
+      expect(selectedTextStyle.color!.computeLuminance(), lessThan(0.3));
+      expect(cameraSelectedTextStyle.color!.computeLuminance(), lessThan(0.3));
+
+      final chipTheme = Theme.of(
+        tester.element(find.text('後ろ追従')),
+      ).chipTheme;
+      final disabledStyle = WidgetStateProperty.resolveAs(
+        chipTheme.labelStyle,
+        const <WidgetState>{WidgetState.disabled},
+      );
+      expect(disabledStyle?.color, isNotNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'RiveFaceView uses fallback cleanly in tests and renders no errors',
     (tester) async {
       var fallbackBuilt = false;

@@ -952,19 +952,36 @@ class const _ControlDrawer() extends ConsumerWidget {
     );
     final ctrl = ref.read(robotControllerProvider.notifier);
 
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
     return Theme(
-      data: Theme.of(context).copyWith(
+      data: theme.copyWith(
         visualDensity: const VisualDensity(horizontal: -2, vertical: -3),
-        chipTheme: Theme.of(context).chipTheme.copyWith(
+        chipTheme: theme.chipTheme.copyWith(
           labelPadding: const EdgeInsets.symmetric(horizontal: 5),
           padding: const EdgeInsets.symmetric(horizontal: 4),
-          labelStyle: const TextStyle(fontSize: 12),
+          backgroundColor: colorScheme.surface,
+          selectedColor: colorScheme.secondaryContainer,
+          disabledColor: colorScheme.surface.withValues(alpha: 0.65),
+          checkmarkColor: colorScheme.onSecondaryContainer,
+          side: BorderSide(color: colorScheme.outlineVariant),
+          labelStyle: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: colorScheme.onSurface,
+          ),
+          secondaryLabelStyle: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: colorScheme.onSecondaryContainer,
+          ),
         ),
       ),
       child: Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.72),
+          color: Colors.black.withValues(alpha: 0.86),
           borderRadius: BorderRadius.circular(16),
         ),
         child: SingleChildScrollView(
@@ -1007,7 +1024,7 @@ class const _ControlDrawer() extends ConsumerWidget {
           const SizedBox(width: 10),
           // モード・アクションボタン（左上 HUD と被らない高さに収めつつ折り返し一覧表示）
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 142),
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 196),
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
