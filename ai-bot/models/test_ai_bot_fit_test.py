@@ -51,7 +51,8 @@ class TestAiBotFitTest(unittest.TestCase):
                 self.assertTrue(part.is_valid, f"{name} is not valid")
                 solids = part.solids()
                 self.assertEqual(len(solids), 1, f"{name} has {len(solids)} disjoint solids")
-                self.assertGreater(part.volume, 2000.0)
+                min_vol = 1000.0 if name == "cliff_tof" else 2000.0
+                self.assertGreater(part.volume, min_vol)
                 bb = part.bounding_box()
                 self.assertAlmostEqual(bb.min.Z, 0.0, delta=0.05)
                 self.assertAlmostEqual((bb.min.X + bb.max.X) / 2.0, 0.0, delta=0.05)

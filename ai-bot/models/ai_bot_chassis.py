@@ -6,12 +6,12 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       搭載する直径188mmの安全丸型バンパー 2WD 自律コンパニオンロボット用シャーシ一式。
     - 下部シャーシ・上部カバー・ドロップイン式クレードル・任意後付けやわらかトップクリップ・背面USB-C充電クランプ・底面スキッドの 6 パーツを生成する
       (ai_bot_bottom.step, ai_bot_top.step, ai_bot_cradle.step, ai_bot_cradle_clip.step, ai_bot_rear_usbc_clamp.step, ai_bot_hardware.step)。
-    - 下部シャーシ (v3.2.4 改良版):
+    - 下部シャーシ (v3.2.5 改良版):
       ・背面外部 USB-C 充電クレードル＆押さえクランプを sauyeal Type-C L字延長ケーブル (0.25M) 実測値準拠へ最適化 (v3.2.1〜v3.2.3):
         - メス側実測 (アルミ殻 12.4×6.7×23.0mm ＋ テーパー黒ゴムブーツ 10.0mm ＝ 計 33.0mm / 末端段差 7.0×6.4mm / 網組径 Ø4.6mm / オス L 字前方突出 18.7mm) に合わせ、U 溝内幅を 12.8mm、耳高さを 7.0mm、外壁窓を 12.8×7.4(+3.6mm 45°屋根) へ最適化。
         - 別体クランプ (`ai_bot_rear_usbc_clamp.step`) 先端の物理背当て壁 (r=60.5mm, 壁厚 2.4mm) へ狭い幅 5.0mm U 字スリット（後端両角 1.4mm 45°面取り付）を設け、Ø4.6mm 網組ケーブルを逃がしつつ 7.0×6.4mm の黒ゴム末端段差を左右各 1.0mm の肩で確実にブロック（サポートゼロ・左 TT モーター／基板／上蓋非干渉）。
-      ・ToF レーザー測距センサー (GY-VL53L0XV2 × 4) 全 4 箇所を実測値 (25.1×12.9mm / 2穴ピッチ 20.0mm / 穴径 Ø3.1mm) 準拠の 2 穴 M3 ネジ止め固定へ刷新 (v3.2.0):
-        - 下向き崖 ToF (0x32 / 0x33): 4 面ポケット壁を廃止し、20.0mm ピッチの垂直スタンドオフ (Ø8.2mm × 2・上端 M3 インサート穴 Ø4.6×5mm＋下部逃し 5mm・中央 Ø13.6mm 光学窓) で上から M3×6〜8mm 留め。短辺引っ掛かりを原理的にゼロ化。
+      ・ToF レーザー測距センサー (GY-VL53L0XV2 × 4) 全 4 箇所を実測値 (25.1×12.9mm / 2穴ピッチ 20.0mm / 穴径 Ø3.1mm) 準拠の 2 穴 M3 ネジ止め固定へ刷新 (v3.2.0 / v3.2.5):
+        - 下向き崖 ToF (0x32 / 0x33): 4 面ポケット壁廃止を維持しつつ、光学ケラレ＆半透明 PETG 迷光反射を完全排除するため垂直スタンドオフ高さを Z=24.0mm → Z=8.0mm（床まで 24.0mm、スタンドオフ高 5.0mm / 25層）へ低背化 (v3.2.5)。中央 Ø11.0mm ストレート光学窓により受光窓 4.0mm 基準で全角 47.3° の無遮蔽視野を確保（ST AN4907 35° キープアウト Ø9.04mm を大きく包含し、内側スタンドオフ隙間 11.8mm とも完全非干渉）。上端 M3 インサート穴 Ø4.6×5mm ＋ 45° 無オーバーハング遷移コーン ＋ 底板貫通 Ø3.4mm 逃げ穴で M3×6〜8mm 上止め／底面 M3×10mm＋ナット留め両対応。
         - 水平前後 ToF (0x30 / 0x31): カードスロットを廃止し、外壁フラット座面 (|Y|=92.4mm) からの M3×8mm ボルト＋内側フラットボス (|Y|=89.0mm)＋内側 M3 ナットで 2 点固定（12mm 幅 45° ペンタゴン窓）。
       ・タイヤ軸の嵌合深化 (+1.2mm): ホイールハウス内壁厚を 4.0mm → 2.8mm（TTモーター M3 ボルト頭座ぐり 1.2mm・残肉 1.6mm・後部シリコンバンド逃げ凹み 1.8mm）へ最適化し、タイヤをより奥深く確実に差し込める化。
       ・水平前後 ToF 上の 90°/270° 上蓋ボス退避: M3 インサートボスの 45° ガセット開始高さを Z=36.4mm → Z=40.4mm へ +4.0mm 引き上げ、既印刷 ai_bot_top.step 互換を保ちつつ挿入・取り出し余裕を拡大。
@@ -47,7 +47,7 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
       4) 上部カバー内縁嵌合リップ（PETGクリアランス 0.35mm）のホイールハウス・ボス干渉逃がし。
       5) クレードル下部の 45° 補強ガセット＋上下 45° 尖頭六角放熱窓＋導入スロープ付きフック＋背面3眼・LiDAR完全露出。
       6) 左右丸耳付き GY-VL53L0XV2 (25.0×11.8mm) ×4 対応の前後水平カードスロット（45°ペンタゴン窓）および
-         下向き段差防止耳受けホルダ×2（前: (+48.1, +63.9) 外寄り接線配置 / 後: (+31.0, -70.5), Z=24mm受光面で床距離40mm）。
+         下向き段差防止スタンドオフマウント×2（前: (+48.1, +63.9) 外寄り接線配置 / 後: (+31.0, -70.5), Z=8.0mm受光面で床距離24.0mm・Ø11.0mmストレート窓）。
     - 詳細は同ディレクトリの README.md を参照。
 
 推奨フィラメント:
@@ -68,17 +68,17 @@ AI Bot — iPhone 12 Pro × 2WD Round Chassis (build123d Parametric Model)
 
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mmノズル / 0.20mmピッチ / Arachne / 4ウォール）:
     [Bambu PETG HF / 20% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 印刷時間 約4時間44分（開始準備込 / 純造形 約4時間36分）、フィラメント使用量 202.12g（65.65m / 290層 / サポートなし・警告ゼロ）
+    - ai_bot_bottom.step: 印刷時間 約4時間34分（開始準備込 / 純造形 約4時間27分）、フィラメント使用量 198.38g（64.43m / 290層 / サポートなし・警告ゼロ）
     - ai_bot_top.step: 印刷時間 約2時間21分（開始準備込 / 純造形 約2時間14分）、フィラメント使用量 90.28g（29.32m / 34層 / サポートなし）
     - ai_bot_cradle.step: 印刷時間 約2時間13分（開始準備込 / 純造形 約2時間6分）、フィラメント使用量 46.69g（15.17m / 382層 / ツリーサポート有効・警告ゼロ）
     - ai_bot_rear_usbc_clamp.step: 印刷時間 約14分（開始準備込 / 純造形 約6分）、フィラメント使用量 2.31g（0.75m / 51層 / サポートなし・警告ゼロ）
     - ai_bot_hardware.step: 印刷時間 約19分（開始準備込 / 純造形 約12分）、フィラメント使用量 3.06g（0.99m / 65層 / サポートなし・警告ゼロ）
-    - 必須5パーツ合計: 印刷時間 約9時間51分（開始準備込 / 純造形 約9時間14分）、フィラメント使用量 344.46g（111.88m）
+    - 必須5パーツ合計: 印刷時間 約9時間41分（開始準備込 / 純造形 約9時間5分）、フィラメント使用量 340.72g（110.66m）
     - [任意] ai_bot_cradle_clip.step: 印刷時間 約21分（純造形 約14分）、フィラメント使用量 2.11g（0.69m / 80層 / サポートなし）
     [Bambu PETG Translucent (半透明PETG) / 15% Gyroid (clip・rear_usbc_clamp は 100% 直線)]
-    - ai_bot_bottom.step: 約8時間40分（純造形 約8時間32分）・194.58g / ai_bot_top.step: 約3時間41分・84.69g /
+    - ai_bot_bottom.step: 約8時間28分（純造形 約8時間21分）・191.43g / ai_bot_top.step: 約3時間41分・84.69g /
       ai_bot_cradle.step: 約2時間34分（純造形 約2時間26分）・44.54g (tree(auto)・警告ゼロ) / ai_bot_rear_usbc_clamp.step: 約17分（純造形 約9分）・2.25g /
-      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間30分・328.96g）
+      ai_bot_hardware.step: 約18分（純造形 約10分）・2.90g（必須5パーツ合計 約15時間18分・325.81g）
     - [任意] ai_bot_cradle_clip.step: 約19分（純造形 約11分）・2.06g（サポートなし）
 
 履歴とプロンプト経緯:
@@ -246,9 +246,9 @@ CLIFF_FRONT_R = 80.0         # 前方 (0x32) 中心半径 (最外端 r=84.7mm < 
 CLIFF_FRONT_X = CLIFF_FRONT_R * math.cos(math.radians(CLIFF_FRONT_ANG_DEG))   # +48.145mm
 CLIFF_FRONT_Y = CLIFF_FRONT_R * math.sin(math.radians(CLIFF_FRONT_ANG_DEG))   # +63.891mm
 CLIFF_FRONT_ROT_DEG = CLIFF_FRONT_ANG_DEG - 90.0                              # -37.0° (長辺が外周接線方向)
-CLIFF_TOF_Z = 24.0           # センサー受光面高さ（床まで 24.0 + 16.0 = 40.0mm）
-CLIFF_POST_R = 4.1           # 垂直スタンドオフ外半径 (Ø8.2mm: Ø4.6mm M3インサート周囲に 1.8mm = 4.5ライン肉厚)
-CLIFF_APERTURE_R = 6.8       # 底面光学窓半径 (Ø13.6mm: 25° FoV 錐体 Ø12.8mm を余裕包含、11.3°テーパーでサポート不要)
+CLIFF_TOF_Z = 8.0            # センサー受光面高さ (FLOOR_T 3.0 + 5.0mm スタンドオフ = 25層・床まで 24.0mm: 35°キープアウト Ø9.04mm を余裕回避)
+CLIFF_POST_R = 4.1           # 垂直スタンドオフ外半径 (Ø8.2mm: Ø4.6mm M3インサート周囲に 1.8mm = 4.5ライン肉厚・内側隙間 11.8mm)
+CLIFF_APERTURE_R = 5.5       # 底面ストレート光学窓半径 (Ø11.0mm: 4.0mm受光窓基準で全角47.3°無遮蔽、スタンドオフ内縁 ±5.9mm との間に0.40mmランド確保)
 
 # 背面 2 極電源スイッチ (uxcell KCD1-104 ノギス実測: フランジ 20.8×14.8mm/厚2.1mm, 胴体 18.7×12.6×14.4mm, 階段状ギザギザ爪 22.0mm/段差3.6mm)
 # ※ 円筒外壁へ厳密垂直 (SW_ANG_DEG=252.5°) に貫通させ、縦穴 19.9mm (+1.2mm余裕) ＋ 内側爪係合部のみ 2.8->1.8mm 段落としで斜め抜きしやすい硬さに調整
@@ -671,8 +671,9 @@ def build_bottom_chassis():
                     mode=Mode.SUBTRACT,
                 )
 
-        # 11. 玄関段差防止・下向き VL53L0X マウント (20.0mmピッチ 垂直スタンドオフ×2 + M3ヒートセットインサート2点留め)
-        #     4面ポケット壁を完全廃止し、短辺12.9mmや配線干渉をゼロ化しつつ中央 Ø13.6mm 光学窓＆11.3°錐体逃げを確保
+        # 11. 玄関段差防止・下向き VL53L0X マウント (20.0mmピッチ 低背垂直スタンドオフ×2 + M3ヒートセットインサート2点留め)
+        #     受光面 Z=8.0mm（床まで 24.0mm）＆ 中央ストレート Ø11.0mm 光学窓により、4.0mm 受光窓基準で全角 47.3° の無遮蔽視野を確保
+        #     （ST AN4907 35° キープアウト Ø9.04mm を大きく包含し、半透明 PETG の迷光反射・短辺干渉を原理的にゼロ化）
         cliff_placements = (
             (CLIFF_FRONT_X, CLIFF_FRONT_Y, CLIFF_FRONT_ROT_DEG),
             (CLIFF_TOF_X, -CLIFF_TOF_Y, 0.0),
@@ -696,7 +697,7 @@ def build_bottom_chassis():
                 )
             add(c_posts.part)
 
-            # 11b. 中央光学貫通窓 (Ø13.6mm) ＆ 25° FoV 錐体逃げ (11.3°セルフサポート角、インサート部 Z>=14mm は完全非干渉)
+            # 11b. 中央ストレート光学貫通窓 (Ø11.0mm: 内側スタンドオフ隙間 11.8mm の内側に 0.40mm ランドを残し削り込みゼロ)
             with Locations(pose * Pos(0.0, 0.0, -0.5)):
                 Cylinder(
                     radius=CLIFF_APERTURE_R,
@@ -704,16 +705,10 @@ def build_bottom_chassis():
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                     mode=Mode.SUBTRACT,
                 )
-            with Locations(pose * Pos(0.0, 0.0, 0.0)):
-                Cone(
-                    bottom_radius=CLIFF_APERTURE_R,
-                    top_radius=2.0,
-                    height=CLIFF_TOF_Z,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    mode=Mode.SUBTRACT,
-                )
 
-            # 11c. 上端 M3 ヒートセットインサート穴 (Ø4.6×5.0mm) ＋ 下部ネジ先端逃げ穴 (Ø3.4×5.0mm: M3×6〜10mm 全対応)
+            # 11c. 上端 M3 ヒートセットインサート穴 (Ø4.6×5.0mm) ＋ 45°無オーバーハング遷移コーン ＋ 下部貫通逃げ穴 (Ø3.4mm)
+            #      M3×6〜8mm 上止め（床側非突出）・底面からの M3×10mm ボルト＋上側ナット留め両対応
+            trans_h = (M3_INSERT_D - M3_CLEAR_D) / 2.0  # 0.6mm (厳密45.0°上向きテーパー)
             for sx in (-1.0, 1.0):
                 px_loc = pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, CLIFF_TOF_Z - M3_INSERT_DEPTH)
                 with Locations(px_loc):
@@ -723,10 +718,18 @@ def build_bottom_chassis():
                         align=(Align.CENTER, Align.CENTER, Align.MIN),
                         mode=Mode.SUBTRACT,
                     )
-                with Locations(pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, CLIFF_TOF_Z - M3_INSERT_DEPTH - 5.0)):
+                with Locations(pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, FLOOR_T - trans_h)):
+                    Cone(
+                        bottom_radius=M3_CLEAR_D / 2.0,
+                        top_radius=M3_INSERT_D / 2.0,
+                        height=trans_h,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        mode=Mode.SUBTRACT,
+                    )
+                with Locations(pose * Pos(sx * (TOF_HOLE_PITCH / 2.0), 0.0, -0.5)):
                     Cylinder(
                         radius=M3_CLEAR_D / 2.0,
-                        height=5.5,
+                        height=FLOOR_T + 0.5,
                         align=(Align.CENTER, Align.CENTER, Align.MIN),
                         mode=Mode.SUBTRACT,
                     )

@@ -19,6 +19,7 @@ from ai_bot_chassis import (
     CASTER_H,
     CASTER_OFFSET_Y,
     CHASSIS_DIA,
+    CLIFF_APERTURE_R,
     CLIFF_FRONT_ROT_DEG,
     CLIFF_FRONT_X,
     CLIFF_FRONT_Y,
@@ -404,16 +405,23 @@ class TestAiBotChassis(unittest.TestCase):
                 0.1,
                 f"Cliff VL53L0X 6-pin solder row {label} collides with standoffs",
             )
+            # 受光窓 4.0mm (top_radius=2.0) 基準の ST AN4907 35° キープアウト錐体 (片側 17.5°)
+            keepout_r = 2.0 + CLIFF_TOF_Z * math.tan(math.radians(17.5))
+            self.assertGreaterEqual(
+                CLIFF_APERTURE_R,
+                keepout_r + 0.8,
+                f"Cliff aperture radius {CLIFF_APERTURE_R:.2f}mm lacks margin over 35-deg keep-out {keepout_r:.2f}mm",
+            )
             fov_cone = Cone(
-                bottom_radius=6.4,
-                top_radius=1.0,
+                bottom_radius=keepout_r,
+                top_radius=2.0,
                 height=CLIFF_TOF_Z,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
             ).translate((cx, cy, 0.0))
             self.assertLess(
                 _intersect_vol(bottom, fov_cone),
                 0.1,
-                f"Cliff ToF 25-deg FoV cone {label} occluded by bottom chassis",
+                f"Cliff ToF 35-deg keep-out cone {label} occluded by bottom chassis",
             )
             # 左右 2 穴 (X_local=±10.0mm) の M3 インサート穴＆ネジ先端逃げ穴が貫通開孔していること
             for sx in (-1.0, 1.0):

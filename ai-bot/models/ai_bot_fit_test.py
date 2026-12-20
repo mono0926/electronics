@@ -8,7 +8,7 @@ AI Bot — ハメ合い検証用 最小限フィッティングテストパー�
     - 以下の 4 種の最小限テストピース（すべてサポート不要・Z=0 フラット・XY 原点中心化済）を
       `fit_tests/` ディレクトリへ STEP 出力する:
         1. `ai_bot_fit_wheel_mount.step` : TTモーター・M3座ぐり(1.2mm)・内壁(2.8mm)・タイヤ嵌合確認用
-        2. `ai_bot_fit_cliff_tof.step`    : 下向き崖 ToF (20.0mmピッチ垂直スタンドオフ×2・M3インサート穴・Ø13.6mm光学窓) 確認用
+        2. `ai_bot_fit_cliff_tof.step`    : 下向き崖 ToF (20.0mmピッチ低背スタンドオフ×2・Z=8.0mm・M3インサート穴・Ø11.0mmストレート光学窓) 確認用
         3. `ai_bot_fit_horiz_tof.step`    : 水平前 ToF (20.0mmピッチ2穴M3ネジ止めボス・45°ペンタゴン窓＋90°M3ボス) 確認用
         4. `ai_bot_fit_switch_usbc.step`  : 背面電源SW穴 (13.0×19.9mm・内側1.8mm爪逃げ付)＋背面USB-C充電クレードル嵌合＆隣接クリアランス確認用
     - すべて Bambu Lab P2S（0.4mm ノズル / 0.20mm Standard / Arachne / 4ウォール）での出力を前提とする。
@@ -26,7 +26,7 @@ AI Bot — ハメ合い検証用 最小限フィッティングテストパー�
 印刷統計（Bambu Studio 実スライス値 — P2S / 0.4mm / 0.20mm Standard / Arachne / 4ウォール / サポートなし）:
     [Bambu PETG HF / 20% Gyroid]
     - ai_bot_fit_wheel_mount.step : 印刷時間 約41分（開始準備込 / 純造形 約34分）、フィラメント使用量 8.97g（2.91m / 158層 / 警告ゼロ）
-    - ai_bot_fit_cliff_tof.step   : 印刷時間 約30分（開始準備込 / 純造形 約22分）、フィラメント使用量 3.09g（1.00m / 120層 / 警告ゼロ）
+    - ai_bot_fit_cliff_tof.step   : 印刷時間 約16分（開始準備込 / 純造形 約8分）、フィラメント使用量 1.43g（0.46m / 40層 / 警告ゼロ）
     - ai_bot_fit_horiz_tof.step   : 印刷時間 約59分（開始準備込 / 純造形 約52分）、フィラメント使用量 8.14g（2.64m / 290層 / 警告ゼロ）
     - ai_bot_fit_switch_usbc.step : 印刷時間 約1時間8分（開始準備込 / 純造形 約1時間1分）、フィラメント使用量 17.63g（5.73m / 290層 / 警告ゼロ）
 
@@ -100,10 +100,10 @@ def build_fit_wheel_mount(bottom=None):
 
 
 def build_fit_cliff_tof(bottom=None):
-    """下向き崖 ToF マウント（20.0mmピッチ垂直スタンドオフ×2＋M3インサート穴・Ø13.6mm光学窓）検証用ピース。"""
+    """下向き崖 ToF マウント（20.0mmピッチ低背スタンドオフ×2・Z=8.0mm＋M3インサート穴・Ø11.0mm光学窓）検証用ピース。"""
     src = bottom if bottom is not None else build_bottom_chassis()
     ox = TOF_HOLE_PITCH + 2.0 * CLIFF_POST_R + 2.0  # 30.2mm (外周壁 r=91.2mm 非接触)
-    oy = 2.0 * CLIFF_APERTURE_R + 2.4               # 16.0mm (底板リング 1.2mm で2本スタンドオフを連結)
+    oy = 2.0 * CLIFF_APERTURE_R + 2.4               # 13.4mm (底板リング 1.2mm で2本スタンドオフを連結)
     crop = Box(ox, oy, CLIFF_TOF_Z + 1.0, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate(
         (CLIFF_TOF_X, -CLIFF_TOF_Y, -0.5)
     )
