@@ -26,6 +26,7 @@ import 'package:ai_bot_app/domain/ambient_senses.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/body_sense.dart';
 import 'package:ai_bot_app/domain/bot_memory.dart';
+import 'package:ai_bot_app/domain/calibration.dart';
 import 'package:ai_bot_app/domain/character_profile.dart';
 import 'package:ai_bot_app/domain/choreography.dart';
 import 'package:ai_bot_app/domain/companion_life.dart';
@@ -45,6 +46,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+part 'robot_controller_calibration.dart';
 part 'robot_controller_companion.dart';
 part 'robot_controller_hide_and_seek.dart';
 part 'robot_controller_live.dart';
@@ -187,6 +189,10 @@ final accelerometerStreamProvider = Provider<Stream<AccelerometerEvent>>(
   (ref) => accelerometerEventStream(),
 );
 
+final gyroscopeStreamProvider = Provider<Stream<GyroscopeEvent>>(
+  (ref) => gyroscopeEventStream(),
+);
+
 final robotControllerProvider = NotifierProvider<RobotController, RobotUiState>(
   RobotController.new,
 );
@@ -215,6 +221,7 @@ class RobotController() extends Notifier<RobotUiState> {
   StreamSubscription<BleConnectionStatus>? _bleStatusSub;
   StreamSubscription<String>? _bleErrSub;
   StreamSubscription<BotTelemetry>? _telemSub;
+  StreamSubscription<BotCalibration>? _calibSub;
   StreamSubscription<FaceDetectionResult>? _visionSub;
   StreamSubscription<ArkitSpatialUpdate>? _spatialSub;
   StreamSubscription<DeviceThermalLevel>? _thermalSub;
@@ -243,6 +250,8 @@ class RobotController() extends Notifier<RobotUiState> {
   int _navEpoch = 0;
   int _spatialEpoch = 0;
   int _hideAndSeekEpoch = 0;
+  int _calibrationEpoch = 0;
+  bool _calibrationCancelRequested = false;
   bool _isNavigating = false;
   bool _isStartingSpatial = false;
   OccupancyGrid? _latestSpatialGrid;
@@ -599,7 +608,12 @@ class RobotController() extends Notifier<RobotUiState> {
             nextBanner = _defaultBanner(state.settings);
           }
       }
-      state = state.copyWith(bleStatus: status, statusBanner: nextBanner);
+      state = state.copyWith(
+        bleStatus: status,
+        supportsHardwareCalibration: _ble.supportsHardwareCalibration,
+        calibration: _ble.currentCalibration,
+        statusBanner: nextBanner,
+      );
     });
     _bleErrSub = _ble.errorStream.listen((err) {
       _bleBannerIsError = true;
@@ -608,6 +622,15 @@ class RobotController() extends Notifier<RobotUiState> {
     _telemSub = _ble.telemetryStream.listen((telem) {
       _lastTelemetryAt = telem.receivedAt ?? DateTime.now();
       state = state.copyWith(telemetry: telem);
+    });
+    _calibSub = _ble.calibrationStream.listen((calib) {
+      if (!ref.mounted) {
+        return;
+      }
+      state = state.copyWith(
+        calibration: calib,
+        supportsHardwareCalibration: _ble.supportsHardwareCalibration,
+      );
     });
     _visionSub = _camera.visionStream.listen(_onFaceUpdated);
     _spatialSub = _spatial.spatialStream.listen(_onSpatialUpdated);
@@ -733,7 +756,7 @@ class RobotController() extends Notifier<RobotUiState> {
       return;
     }
 
-    _gyroSub = gyroscopeEventStream().listen(
+    _gyroSub = ref.read(gyroscopeStreamProvider).listen(
       _onGyroEvent,
       onError: (Object _) {
         // センサー非対応環境
@@ -1377,6 +1400,7 @@ class RobotController() extends Notifier<RobotUiState> {
     unawaited(_bleStatusSub?.cancel());
     unawaited(_bleErrSub?.cancel());
     unawaited(_telemSub?.cancel());
+    unawaited(_calibSub?.cancel());
     unawaited(_visionSub?.cancel());
     unawaited(_spatialSub?.cancel());
     unawaited(_thermalSub?.cancel());

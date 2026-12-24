@@ -4,6 +4,7 @@ import 'package:ai_bot_app/application/robot_controller.dart';
 import 'package:ai_bot_app/data/ble_robot_service.dart';
 import 'package:ai_bot_app/domain/ble_protocol.dart';
 import 'package:ai_bot_app/domain/robot_state.dart';
+import 'package:ai_bot_app/ui/screens/calibration_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -317,6 +318,9 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
     final capabilityGaps = ref.watch(
       robotControllerProvider.select((u) => u.capabilityGaps),
     );
+    final calibration = ref.watch(
+      robotControllerProvider.select((u) => u.calibration),
+    );
     final ctrl = ref.read(robotControllerProvider.notifier);
     final ble = ref.read(bleServiceProvider);
 
@@ -460,6 +464,25 @@ class _SettingsScreenState() extends ConsumerState<SettingsScreen> {
                   ),
                 ),
               ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 4),
+              child: OutlinedButton.icon(
+                key: const Key('open_calibration_screen_btn'),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CalibrationScreen(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.tune),
+                label: Text(
+                  'センサー・直進キャリブレーション'
+                  '（崖 CF:${calibration.cliffFrontStopMm} / '
+                  'CR:${calibration.cliffRearStopMm}mm）',
+                ),
+              ),
             ),
             const Divider(),
             Text(

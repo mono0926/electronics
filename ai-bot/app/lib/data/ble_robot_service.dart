@@ -39,21 +39,30 @@ class BleRobotService({
   final _devicesController =
       StreamController<List<DiscoveredBotDevice>>.broadcast();
   final _errorController = StreamController<String>.broadcast();
+  final _calibrationController = StreamController<BotCalibration>.broadcast();
 
   Stream<BleConnectionStatus> get statusStream => _statusController.stream;
   Stream<BotTelemetry> get telemetryStream => _telemetryController.stream;
   Stream<List<DiscoveredBotDevice>> get devicesStream =>
       _devicesController.stream;
   Stream<String> get errorStream => _errorController.stream;
+  Stream<BotCalibration> get calibrationStream =>
+      _calibrationController.stream;
 
   BleConnectionStatus _status = BleConnectionStatus.demo;
   BleConnectionStatus get status => _status;
+
+  BotCalibration _calibration = BotCalibration.defaults;
+  BotCalibration get currentCalibration => _calibration;
 
   BluetoothDevice? _connectedDevice;
   BluetoothDevice? _autoConnectTarget;
   BluetoothCharacteristic? _cmdChar;
   BluetoothCharacteristic? _telemChar;
   BluetoothCharacteristic? _authChar;
+  BluetoothCharacteristic? _calibChar;
+
+  bool get supportsHardwareCalibration => _demoMode || _calibChar != null;
   String _authPin = BleProtocol.defaultBlePin;
   String? _preferredDeviceId;
   StreamSubscription<List<int>>? _telemSub;
@@ -206,8 +215,13 @@ class BleRobotService({
       }
       _demoTicks++;
       final wave = (math.sin(_demoTicks * 0.15) * 140).round();
-      final frontMm = (620 + wave).clamp(220, 1200);
-      final rearMm = (780 - wave).clamp(240, 1400);
+      final frontMm = (620 + wave + _calibration.frontOffsetMm).clamp(
+        1,
+        2000,
+      );
+      final rearMm = (780 - wave + _calibration.rearOffsetMm).clamp(1, 2000);
+      const cliffFrontMm = 42;
+      const cliffRearMm = 45;
       final lastAt = _lastCommandAt;
       if (_lastEstop &&
           (lastAt == null ||
@@ -218,12 +232,18 @@ class BleRobotService({
         BotTelemetry(
           frontMm: frontMm,
           rearMm: rearMm,
-          cliffFrontMm: 42,
-          cliffRearMm: 45,
+          cliffFrontMm: cliffFrontMm,
+          cliffRearMm: cliffRearMm,
           safetyFlags:
               BleProtocol.flagFrontTofOk |
               BleProtocol.flagRearTofOk |
-              (_lastEstop ? BleProtocol.flagEstopActive : 0),
+              (_lastEstop ? BleProtocol.flagEstopActive : 0) |
+              (cliffFrontMm > _calibration.cliffFrontStopMm
+                  ? BleProtocol.flagCliffFront
+                  : 0) |
+              (cliffRearMm > _calibration.cliffRearStopMm
+                  ? BleProtocol.flagCliffRear
+                  : 0),
           safetyFlags2:
               BleProtocol.flag2CliffFrontOk | BleProtocol.flag2CliffRearOk,
           uptime100ms: (_demoTicks * 2) & 0xFFFF,
@@ -504,6 +524,7 @@ class BleRobotService({
     _cmdChar = null;
     _telemChar = null;
     _authChar = null;
+    _calibChar = null;
     _resetLatchedCommand();
     _updateStatus(BleConnectionStatus.disconnected);
     _startAutoReconnectIfEligible();
@@ -566,6 +587,8 @@ class BleRobotService({
             _telemChar = c;
           } else if (uuid == BleProtocol.authCharUuid) {
             _authChar = c;
+          } else if (uuid == BleProtocol.calibrationCharUuid) {
+            _calibChar = c;
           }
         }
       }
@@ -589,6 +612,21 @@ class BleRobotService({
         );
         await _disconnectInternal(suspendAutoReconnect: true);
         return;
+      }
+
+      if (_calibChar != null) {
+        try {
+          final rawCalib = await _calibChar!.read();
+          final decoded = BleProtocol.decodeCalibration(rawCalib);
+          if (decoded != null) {
+            _calibration = decoded;
+            if (!_disposed && !_calibrationController.isClosed) {
+              _calibrationController.add(decoded);
+            }
+          }
+        } on Object catch (_) {
+          // キャリブレーション未対応または読取失敗時はデフォルト値を維持
+        }
       }
 
       if (_telemChar != null) {
@@ -712,6 +750,40 @@ class BleRobotService({
     }
   }
 
+  /// ESP32 の NVS（またはデモモード状態）へキャリブレーション値を書き込む。
+  Future<bool> writeCalibration(
+    BotCalibration calib, {
+    bool resetToDefaults = false,
+  }) async {
+    final target = resetToDefaults ? BotCalibration.defaults : calib.clamped();
+    if (_demoMode) {
+      _calibration = target;
+      if (!_disposed && !_calibrationController.isClosed) {
+        _calibrationController.add(target);
+      }
+      return true;
+    }
+    final char = _calibChar;
+    if (_status != BleConnectionStatus.connected || char == null) {
+      return false;
+    }
+    try {
+      final payload = BleProtocol.encodeCalibration(
+        target,
+        resetToDefaults: resetToDefaults,
+      );
+      await char.write(payload);
+      _calibration = target;
+      if (!_disposed && !_calibrationController.isClosed) {
+        _calibrationController.add(target);
+      }
+      return true;
+    } on Object catch (e) {
+      _emitError('BLE キャリブレーション書込失敗: $e');
+      return false;
+    }
+  }
+
   Future<void> disconnect() => _disconnectInternal(suspendAutoReconnect: true);
 
   Future<void> _disconnectInternal({
@@ -732,6 +804,7 @@ class BleRobotService({
     _cmdChar = null;
     _telemChar = null;
     _authChar = null;
+    _calibChar = null;
     try {
       await _connectedDevice?.disconnect();
     } on Object catch (_) {
@@ -844,5 +917,6 @@ class BleRobotService({
     await _telemetryController.close();
     await _devicesController.close();
     await _errorController.close();
+    await _calibrationController.close();
   }
 }

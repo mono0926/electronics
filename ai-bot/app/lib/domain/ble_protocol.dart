@@ -11,11 +11,23 @@ class BleProtocol._() {
   static const String telemetryCharUuid =
       'a1b07003-5e4d-4c3b-9a2f-10a1b0700001';
   static const String authCharUuid = 'a1b07004-5e4d-4c3b-9a2f-10a1b0700001';
+  static const String calibrationCharUuid =
+      'a1b07005-5e4d-4c3b-9a2f-10a1b0700001';
 
   static const String defaultBlePin = '202612';
   static const int authNonceLength = 8;
   static const int authResponseLength = 8;
   static const int authResultOk = 0x01;
+
+  static const int calibrationMagic = 0xC1;
+  static const int calibrationPayloadLength = 10;
+  static const int calibFlagSave = 1 << 0;
+  static const int calibFlagReset = 1 << 1;
+  static const int defaultCliffStopMm = 90;
+  static const int minCliffStopMm = 45;
+  static const int maxCliffStopMm = 220;
+  static const int minTofOffsetMm = -100;
+  static const int maxTofOffsetMm = 100;
 
   static const int commandHeader = 0xA5;
   static const int cmdFlagEstop = 1 << 0;
@@ -104,6 +116,118 @@ class BleProtocol._() {
       receivedAt: receivedAt ?? DateTime.now(),
     );
   }
+
+  /// ESP32 キャリブレーション設定コマンド (10 Bytes, Little Endian) を生成する。
+  static Uint8List encodeCalibration(
+    BotCalibration calib, {
+    bool saveToNvs = true,
+    bool resetToDefaults = false,
+  }) {
+    var flags = 0;
+    if (saveToNvs) {
+      flags |= calibFlagSave;
+    }
+    if (resetToDefaults) {
+      flags |= calibFlagReset;
+    }
+    final clamped = resetToDefaults ? BotCalibration.defaults : calib.clamped();
+    final data = ByteData(calibrationPayloadLength)
+      ..setUint8(0, calibrationMagic)
+      ..setUint8(1, flags)
+      ..setUint16(2, clamped.cliffFrontStopMm, Endian.little)
+      ..setUint16(4, clamped.cliffRearStopMm, Endian.little)
+      ..setInt16(6, clamped.frontOffsetMm, Endian.little)
+      ..setInt16(8, clamped.rearOffsetMm, Endian.little);
+    return data.buffer.asUint8List();
+  }
+
+  /// ESP32 から読み取ったキャリブレーション値 (10 Bytes, Little Endian) をパースする。
+  static BotCalibration? decodeCalibration(List<int> bytes) {
+    if (bytes.length < calibrationPayloadLength) {
+      return null;
+    }
+    final data = ByteData.sublistView(Uint8List.fromList(bytes));
+    if (data.getUint8(0) != calibrationMagic) {
+      return null;
+    }
+    final rawCf = data.getUint16(2, Endian.little);
+    final rawCr = data.getUint16(4, Endian.little);
+    final rawFo = data.getInt16(6, Endian.little);
+    final rawRo = data.getInt16(8, Endian.little);
+    return BotCalibration(
+      cliffFrontStopMm: rawCf == 0
+          ? defaultCliffStopMm
+          : rawCf.clamp(minCliffStopMm, maxCliffStopMm),
+      cliffRearStopMm: rawCr == 0
+          ? defaultCliffStopMm
+          : rawCr.clamp(minCliffStopMm, maxCliffStopMm),
+      frontOffsetMm: rawFo.clamp(minTofOffsetMm, maxTofOffsetMm),
+      rearOffsetMm: rawRo.clamp(minTofOffsetMm, maxTofOffsetMm),
+    );
+  }
+}
+
+/// ESP32 の NVS に保存されるセンサーキャリブレーション値。
+class const BotCalibration({
+  final int cliffFrontStopMm = BleProtocol.defaultCliffStopMm,
+  final int cliffRearStopMm = BleProtocol.defaultCliffStopMm,
+  final int frontOffsetMm = 0,
+  final int rearOffsetMm = 0,
+}) {
+  static const defaults = BotCalibration();
+
+  BotCalibration clamped() => BotCalibration(
+    cliffFrontStopMm: cliffFrontStopMm.clamp(
+      BleProtocol.minCliffStopMm,
+      BleProtocol.maxCliffStopMm,
+    ),
+    cliffRearStopMm: cliffRearStopMm.clamp(
+      BleProtocol.minCliffStopMm,
+      BleProtocol.maxCliffStopMm,
+    ),
+    frontOffsetMm: frontOffsetMm.clamp(
+      BleProtocol.minTofOffsetMm,
+      BleProtocol.maxTofOffsetMm,
+    ),
+    rearOffsetMm: rearOffsetMm.clamp(
+      BleProtocol.minTofOffsetMm,
+      BleProtocol.maxTofOffsetMm,
+    ),
+  );
+
+  BotCalibration copyWith({
+    int? cliffFrontStopMm,
+    int? cliffRearStopMm,
+    int? frontOffsetMm,
+    int? rearOffsetMm,
+  }) => BotCalibration(
+    cliffFrontStopMm: cliffFrontStopMm ?? this.cliffFrontStopMm,
+    cliffRearStopMm: cliffRearStopMm ?? this.cliffRearStopMm,
+    frontOffsetMm: frontOffsetMm ?? this.frontOffsetMm,
+    rearOffsetMm: rearOffsetMm ?? this.rearOffsetMm,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BotCalibration &&
+          cliffFrontStopMm == other.cliffFrontStopMm &&
+          cliffRearStopMm == other.cliffRearStopMm &&
+          frontOffsetMm == other.frontOffsetMm &&
+          rearOffsetMm == other.rearOffsetMm;
+
+  @override
+  int get hashCode => Object.hash(
+    cliffFrontStopMm,
+    cliffRearStopMm,
+    frontOffsetMm,
+    rearOffsetMm,
+  );
+
+  @override
+  String toString() =>
+      'BotCalibration(CF=$cliffFrontStopMm, CR=$cliffRearStopMm, '
+      'offF=$frontOffsetMm, offR=$rearOffsetMm)';
 }
 
 /// ESP32 から通知されるテレメトリデータ。

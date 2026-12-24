@@ -66,6 +66,7 @@ static const char* SERVICE_UUID      = "a1b07001-5e4d-4c3b-9a2f-10a1b0700001";
 static const char* CHAR_CMD_UUID     = "a1b07002-5e4d-4c3b-9a2f-10a1b0700001";
 static const char* CHAR_TELEM_UUID   = "a1b07003-5e4d-4c3b-9a2f-10a1b0700001";
 static const char* CHAR_AUTH_UUID    = "a1b07004-5e4d-4c3b-9a2f-10a1b0700001";
+static const char* CHAR_CALIB_UUID   = "a1b07005-5e4d-4c3b-9a2f-10a1b0700001";
 
 // アプリ層 BLE 認証 PIN（公開リポのため初期値は汎用値。シリアル p<新PIN> で NVS へ変更可）
 #ifndef AI_BOT_DEFAULT_BLE_PIN
@@ -115,9 +116,19 @@ constexpr uint32_t SHORT_BRAKE_MS       = 150;  // 崖・ESTOP時の短絡ブレ
 constexpr uint32_t WDT_TIMEOUT_SEC      = 3;    // ESP32 タスクウォッチドッグ (秒)
 constexpr uint32_t TELEM_INTERVAL_MS    = 100;  // Notify 周期 (10Hz)
 constexpr uint16_t OBSTACLE_STOP_MM     = 150;  // 衝突ガード距離 (mm)
-constexpr uint16_t CLIFF_STOP_MM        = 90;   // 玄関段差ガード距離 (mm: 平坦床~40mm)
+constexpr uint16_t CLIFF_STOP_MM        = 90;   // 玄関段差ガード初期値 (mm: NVS 校正値で上書き可)
+constexpr uint16_t CLIFF_STOP_MIN_MM    = 45;
+constexpr uint16_t CLIFF_STOP_MAX_MM    = 220;
+constexpr int16_t  TOF_OFFSET_MIN_MM    = -100;
+constexpr int16_t  TOF_OFFSET_MAX_MM    = 100;
 constexpr uint16_t TOF_INVALID_MM       = 0xFFFF;
 constexpr int      DEGRADED_MAX_PCT     = 40;   // センサー欠落時の安全デグレード上限速度 (%)
+
+// キャリブレーション特性プロトコル (10 Bytes, Little Endian)
+constexpr uint8_t  CALIB_MAGIC          = 0xC1;
+constexpr size_t   CALIB_PAYLOAD_LEN    = 10;
+constexpr uint8_t  CALIB_FLAG_SAVE      = (1 << 0);
+constexpr uint8_t  CALIB_FLAG_RESET     = (1 << 1);
 
 // テレメトリ safety_flags (Byte 4) ビット定義
 constexpr uint8_t FLAG_FRONT_BLOCKED = (1 << 0);
@@ -162,7 +173,11 @@ void initSingleToF(
     Adafruit_VL53L0X& sensor,
     TofSensorState& st);
 TofReadResult readSingleToF(Adafruit_VL53L0X& sensor, uint16_t& outMm);
-void pollSingleToF(Adafruit_VL53L0X& sensor, TofSensorState& st, uint32_t now);
+void pollSingleToF(
+    Adafruit_VL53L0X& sensor,
+    TofSensorState& st,
+    uint32_t now,
+    int16_t offsetMm = 0);
 
 // ============================================================================
 // グローバル状態
@@ -189,6 +204,13 @@ uint8_t  authNonce[AUTH_NONCE_LEN] = {0};
 uint8_t  authFailCount             = 0;
 String   activeBlePin              = AI_BOT_DEFAULT_BLE_PIN;
 Preferences authPrefs;
+Preferences calibPrefs;
+
+uint16_t cliffFrontStopMm = CLIFF_STOP_MM;
+uint16_t cliffRearStopMm  = CLIFF_STOP_MM;
+int16_t  frontOffsetMm    = 0;
+int16_t  rearOffsetMm     = 0;
+volatile bool calibSavePending = false;
 
 int      currentLeftPct  = 0;
 int      currentRightPct = 0;
@@ -207,6 +229,7 @@ uint32_t      serialTestUntil  = 0;
 BLEServer*         pBleServer     = nullptr;
 BLECharacteristic* pTelemetryChar = nullptr;
 BLECharacteristic* pAuthChar      = nullptr;
+BLECharacteristic* pCalibChar     = nullptr;
 
 void computeAuthDigest(const uint8_t nonce[AUTH_NONCE_LEN], const String& pin, uint8_t out32[32]) {
   const size_t pinLen = pin.length();
@@ -230,6 +253,55 @@ void refreshAuthChallenge() {
   if (pAuthChar != nullptr) {
     pAuthChar->setValue(authNonce, AUTH_NONCE_LEN);
   }
+}
+
+void encodeCalibPayload(uint8_t out[CALIB_PAYLOAD_LEN]) {
+  portENTER_CRITICAL(&cmdMux);
+  const uint16_t cf = cliffFrontStopMm;
+  const uint16_t cr = cliffRearStopMm;
+  const int16_t  fo = frontOffsetMm;
+  const int16_t  ro = rearOffsetMm;
+  portEXIT_CRITICAL(&cmdMux);
+
+  out[0] = CALIB_MAGIC;
+  out[1] = 0x00;
+  out[2] = static_cast<uint8_t>(cf & 0xFF);
+  out[3] = static_cast<uint8_t>((cf >> 8) & 0xFF);
+  out[4] = static_cast<uint8_t>(cr & 0xFF);
+  out[5] = static_cast<uint8_t>((cr >> 8) & 0xFF);
+  const uint16_t ufo = static_cast<uint16_t>(fo);
+  const uint16_t uro = static_cast<uint16_t>(ro);
+  out[6] = static_cast<uint8_t>(ufo & 0xFF);
+  out[7] = static_cast<uint8_t>((ufo >> 8) & 0xFF);
+  out[8] = static_cast<uint8_t>(uro & 0xFF);
+  out[9] = static_cast<uint8_t>((uro >> 8) & 0xFF);
+}
+
+void refreshCalibCharacteristic() {
+  if (pCalibChar == nullptr) {
+    return;
+  }
+  uint8_t buf[CALIB_PAYLOAD_LEN];
+  encodeCalibPayload(buf);
+  pCalibChar->setValue(buf, CALIB_PAYLOAD_LEN);
+}
+
+void persistCalibrationToNvs() {
+  portENTER_CRITICAL(&cmdMux);
+  const uint16_t cf = cliffFrontStopMm;
+  const uint16_t cr = cliffRearStopMm;
+  const int16_t  fo = frontOffsetMm;
+  const int16_t  ro = rearOffsetMm;
+  portEXIT_CRITICAL(&cmdMux);
+
+  calibPrefs.putUShort("cf_stop", cf);
+  calibPrefs.putUShort("cr_stop", cr);
+  calibPrefs.putShort("f_off", fo);
+  calibPrefs.putShort("r_off", ro);
+  refreshCalibCharacteristic();
+  Serial.printf(
+      "[CALIB] Saved NVS: CliffF=%umm CliffR=%umm OffF=%dmm OffR=%dmm\n",
+      cf, cr, fo, ro);
 }
 
 // ============================================================================
@@ -423,6 +495,64 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
   }
 };
 
+class CalibCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* pCharacteristic) override {
+    if (!bleAuthenticated) {
+      Serial.println("[CALIB] Rejected write (unauthenticated)");
+      return;
+    }
+    auto val = pCharacteristic->getValue();
+    if (val.length() < CALIB_PAYLOAD_LEN) {
+      Serial.println("[CALIB] Rejected write (invalid length)");
+      return;
+    }
+    const uint8_t* data = reinterpret_cast<const uint8_t*>(val.c_str());
+    if (data[0] != CALIB_MAGIC) {
+      Serial.println("[CALIB] Rejected write (invalid magic)");
+      return;
+    }
+    const uint8_t flags = data[1];
+    if (flags & CALIB_FLAG_RESET) {
+      portENTER_CRITICAL(&cmdMux);
+      cliffFrontStopMm = CLIFF_STOP_MM;
+      cliffRearStopMm  = CLIFF_STOP_MM;
+      frontOffsetMm    = 0;
+      rearOffsetMm     = 0;
+      calibSavePending = true;
+      portEXIT_CRITICAL(&cmdMux);
+      refreshCalibCharacteristic();
+      Serial.println("[CALIB] Reset requested via BLE");
+      return;
+    }
+
+    const uint16_t rawCf = static_cast<uint16_t>(data[2]) |
+                           (static_cast<uint16_t>(data[3]) << 8);
+    const uint16_t rawCr = static_cast<uint16_t>(data[4]) |
+                           (static_cast<uint16_t>(data[5]) << 8);
+    const int16_t rawFo = static_cast<int16_t>(
+        static_cast<uint16_t>(data[6]) |
+        (static_cast<uint16_t>(data[7]) << 8));
+    const int16_t rawRo = static_cast<int16_t>(
+        static_cast<uint16_t>(data[8]) |
+        (static_cast<uint16_t>(data[9]) << 8));
+
+    portENTER_CRITICAL(&cmdMux);
+    if (rawCf != 0) {
+      cliffFrontStopMm = constrain(rawCf, CLIFF_STOP_MIN_MM, CLIFF_STOP_MAX_MM);
+    }
+    if (rawCr != 0) {
+      cliffRearStopMm = constrain(rawCr, CLIFF_STOP_MIN_MM, CLIFF_STOP_MAX_MM);
+    }
+    frontOffsetMm = constrain(rawFo, TOF_OFFSET_MIN_MM, TOF_OFFSET_MAX_MM);
+    rearOffsetMm  = constrain(rawRo, TOF_OFFSET_MIN_MM, TOF_OFFSET_MAX_MM);
+    if (flags & CALIB_FLAG_SAVE) {
+      calibSavePending = true;
+    }
+    portEXIT_CRITICAL(&cmdMux);
+    refreshCalibCharacteristic();
+  }
+};
+
 // ============================================================================
 // ToF センサー (VL53L0X × 4: 水平前後 + 下向き前後) 初期化＆非ブロッキング読取
 // ============================================================================
@@ -491,7 +621,11 @@ TofReadResult readSingleToF(Adafruit_VL53L0X& sensor, uint16_t& outMm) {
   return TofReadResult::kValid;
 }
 
-void pollSingleToF(Adafruit_VL53L0X& sensor, TofSensorState& st, uint32_t now) {
+void pollSingleToF(
+    Adafruit_VL53L0X& sensor,
+    TofSensorState& st,
+    uint32_t now,
+    int16_t offsetMm) {
   if (!st.available) {
     st.healthy = false;
     st.distMm  = TOF_INVALID_MM;
@@ -500,9 +634,15 @@ void pollSingleToF(Adafruit_VL53L0X& sensor, TofSensorState& st, uint32_t now) {
   uint16_t d = TOF_INVALID_MM;
   const TofReadResult res = readSingleToF(sensor, d);
   switch (res) {
-    case TofReadResult::kValid:
+    case TofReadResult::kValid: {
+      const int32_t adj = static_cast<int32_t>(d) + static_cast<int32_t>(offsetMm);
+      st.distMm   = static_cast<uint16_t>(constrain(adj, 1, 2000));
+      st.lastOkMs = now;
+      st.healthy  = true;
+      break;
+    }
     case TofReadResult::kOutOfRange:
-      st.distMm   = d;
+      st.distMm   = TOF_INVALID_MM;
       st.lastOkMs = now;
       st.healthy  = true;
       break;
@@ -521,10 +661,15 @@ void pollSingleToF(Adafruit_VL53L0X& sensor, TofSensorState& st, uint32_t now) {
 }
 
 void updateToFSensors(uint32_t now) {
-  pollSingleToF(loxFront,      frontTof,      now);
-  pollSingleToF(loxRear,       rearTof,       now);
-  pollSingleToF(loxCliffFront, cliffFrontTof, now);
-  pollSingleToF(loxCliffRear,  cliffRearTof,  now);
+  portENTER_CRITICAL(&cmdMux);
+  const int16_t snapFrontOff = frontOffsetMm;
+  const int16_t snapRearOff  = rearOffsetMm;
+  portEXIT_CRITICAL(&cmdMux);
+
+  pollSingleToF(loxFront,      frontTof,      now, snapFrontOff);
+  pollSingleToF(loxRear,       rearTof,       now, snapRearOff);
+  pollSingleToF(loxCliffFront, cliffFrontTof, now, 0);
+  pollSingleToF(loxCliffRear,  cliffRearTof,  now, 0);
 }
 
 // ============================================================================
@@ -584,6 +729,27 @@ void handleSerialCommands() {
         }
         break;
       }
+      case 'c': { // キャリブレーション値表示
+        portENTER_CRITICAL(&cmdMux);
+        const uint16_t cf = cliffFrontStopMm;
+        const uint16_t cr = cliffRearStopMm;
+        const int16_t  fo = frontOffsetMm;
+        const int16_t  ro = rearOffsetMm;
+        portEXIT_CRITICAL(&cmdMux);
+        Serial.printf(
+            "[CALIB] CliffF=%umm CliffR=%umm OffF=%dmm OffR=%dmm\n",
+            cf, cr, fo, ro);
+        break;
+      }
+      case 'C': // キャリブレーション初期化
+        portENTER_CRITICAL(&cmdMux);
+        cliffFrontStopMm = CLIFF_STOP_MM;
+        cliffRearStopMm  = CLIFF_STOP_MM;
+        frontOffsetMm    = 0;
+        rearOffsetMm     = 0;
+        portEXIT_CRITICAL(&cmdMux);
+        persistCalibrationToNvs();
+        break;
       case 't': // ToF & 状態表示
         Serial.printf(
             "[STATUS] BLE=%d Auth=%d Front=%umm(ok=%d) Rear=%umm(ok=%d) "
@@ -650,6 +816,28 @@ void setup() {
     activeBlePin = savedPin;
   }
 
+  // NVS からセンサーキャリブレーション値を読込
+  calibPrefs.begin("ai-bot-cal", false);
+  cliffFrontStopMm = constrain(
+      calibPrefs.getUShort("cf_stop", CLIFF_STOP_MM),
+      CLIFF_STOP_MIN_MM,
+      CLIFF_STOP_MAX_MM);
+  cliffRearStopMm = constrain(
+      calibPrefs.getUShort("cr_stop", CLIFF_STOP_MM),
+      CLIFF_STOP_MIN_MM,
+      CLIFF_STOP_MAX_MM);
+  frontOffsetMm = constrain(
+      calibPrefs.getShort("f_off", 0),
+      TOF_OFFSET_MIN_MM,
+      TOF_OFFSET_MAX_MM);
+  rearOffsetMm = constrain(
+      calibPrefs.getShort("r_off", 0),
+      TOF_OFFSET_MIN_MM,
+      TOF_OFFSET_MAX_MM);
+  Serial.printf(
+      "[CALIB] Loaded NVS: CliffF=%umm CliffR=%umm OffF=%dmm OffR=%dmm\n",
+      cliffFrontStopMm, cliffRearStopMm, frontOffsetMm, rearOffsetMm);
+
   BLEDevice::init(DEVICE_NAME);
   pBleServer = BLEDevice::createServer();
   pBleServer->setCallbacks(new BotServerCallbacks());
@@ -670,6 +858,12 @@ void setup() {
       BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE);
   pAuthChar->setCallbacks(new AuthCallbacks());
   refreshAuthChallenge();
+
+  pCalibChar = pService->createCharacteristic(
+      CHAR_CALIB_UUID,
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE);
+  pCalibChar->setCallbacks(new CalibCallbacks());
+  refreshCalibCharacteristic();
 
   pService->start();
   BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
@@ -696,6 +890,17 @@ void loop() {
 
   handleSerialCommands();
 
+  bool doSaveCalib = false;
+  portENTER_CRITICAL(&cmdMux);
+  if (calibSavePending) {
+    doSaveCalib = true;
+    calibSavePending = false;
+  }
+  portEXIT_CRITICAL(&cmdMux);
+  if (doSaveCalib) {
+    persistCalibrationToNvs();
+  }
+
   // 1. ToF 読取
   static uint32_t lastTofMs = 0;
   if (now - lastTofMs >= TOF_READ_INTERVAL_MS) {
@@ -710,13 +915,15 @@ void loop() {
 
     // BLE タスクからの指令値をアトミックにスナップショット
     portENTER_CRITICAL(&cmdMux);
-    const int8_t   snapTargetL   = targetLeftPct;
-    const int8_t   snapTargetR   = targetRightPct;
-    const uint8_t  snapCmdFlags  = cmdFlags;
-    const uint32_t snapLastCmdMs = lastCmdMs;
-    const bool     snapBleConn   = bleConnected;
-    const bool     snapBleAuth   = bleAuthenticated;
-    const bool     snapTestAct   = serialTestActive;
+    const int8_t   snapTargetL        = targetLeftPct;
+    const int8_t   snapTargetR        = targetRightPct;
+    const uint8_t  snapCmdFlags       = cmdFlags;
+    const uint32_t snapLastCmdMs      = lastCmdMs;
+    const bool     snapBleConn        = bleConnected;
+    const bool     snapBleAuth        = bleAuthenticated;
+    const bool     snapTestAct        = serialTestActive;
+    const uint16_t snapCliffFrontStop = cliffFrontStopMm;
+    const uint16_t snapCliffRearStop  = cliffRearStopMm;
     portEXIT_CRITICAL(&cmdMux);
 
     const bool anyMissingSensor =
@@ -803,10 +1010,10 @@ void loop() {
     // 玄関段差（崖）ガード：BYPASS_TOF でも絶対にバイパス不可・凍結エラーも即段差扱い
     const bool cliffFrontTriggered =
         cliffFrontTof.available &&
-        (!cliffFrontTof.healthy || cliffFrontTof.distMm > CLIFF_STOP_MM);
+        (!cliffFrontTof.healthy || cliffFrontTof.distMm > snapCliffFrontStop);
     const bool cliffRearTriggered =
         cliffRearTof.available &&
-        (!cliffRearTof.healthy || cliffRearTof.distMm > CLIFF_STOP_MM);
+        (!cliffRearTof.healthy || cliffRearTof.distMm > snapCliffRearStop);
     bool cliffBrakeNow = false;
     if (cliffFrontTriggered) {
       flags |= FLAG_CLIFF_FRONT;

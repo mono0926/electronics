@@ -56,6 +56,8 @@
 - **Telemetry Characteristic (Read / Notify)**: `a1b07003-5e4d-4c3b-9a2f-10a1b0700001`
 - **Auth Characteristic (Read / Write)**: `a1b07004-5e4d-4c3b-9a2f-10a1b0700001`
   - 接続ごとに ESP32 が暗号学的乱数 `nonce`（8 Bytes）を生成し、クライアントは `SHA-256(nonce || PIN)` の先頭 8 Bytes を Write して定数時間検証を通過するまで駆動指令・`BYPASS_TOF` をすべて拒否（緊急停止 `ESTOP` のみ常時受理）。3 回連続失敗で自動切断。PIN 初期値は `202612`、シリアル `p<新PIN>` で NVS 保存変更可能。
+- **Calibration Characteristic (Read / Write / 任意・後方互換)**: `a1b07005-5e4d-4c3b-9a2f-10a1b0700001`
+  - 認証済みセッションのみ Write 受理。ESP32 内部 NVS (`ai-bot-cal`) へ前後崖センサー閾値と前後水平 ToF オフセットを永続保存（未実装の旧ファームにも問題なく接続でき、アプリ側で非対応表示のみ出す）。
 
 ### 3-1. 制御コマンド（iPhone → ESP32：4 Bytes）
 送信周期：**50ms（20Hz）推奨**
@@ -79,6 +81,18 @@
 | `6..7` | `uint16` | `uptime_100ms` | 起動経過時間（0.1秒単位、ロールオーバーあり） |
 | `8..9` | `uint16` | `cliff_front_mm` | 下向き前（崖）ToF 距離（mm）。未接続 / 範囲外は `0xFFFF` |
 | `10..11` | `uint16` | `cliff_rear_mm` | 下向き後（崖）ToF 距離（mm）。未接続 / 範囲外は `0xFFFF` |
+
+### 3-2b. キャリブレーション設定（双方向 Read / Write：10 Bytes・Little Endian）
+シリアルモニターでは `c` で現在値表示、`C` で初期値リセット＋NVS 保存。
+
+| Byte | 型 | 内容 | 範囲・意味 |
+| :---: | :---: | :--- | :--- |
+| `0` | `uint8` | マジック | `0xC1` 固定 |
+| `1` | `uint8` | フラグ | `bit0 (0x01)`: NVS へ永続保存<br>`bit1 (0x02)`: デフォルト値へリセット（`CF/CR=90mm`, `offset=0mm`） |
+| `2..3` | `uint16` | `cliff_front_stop_mm` | 前方下向き崖停止閾値（`45〜220mm`, 既定 `90mm`, `0` は変更なし） |
+| `4..5` | `uint16` | `cliff_rear_stop_mm` | 後方下向き崖停止閾値（`45〜220mm`, 既定 `90mm`, `0` は変更なし） |
+| `6..7` | `int16` | `front_offset_mm` | 前方水平 ToF 距離補正（`-100〜+100mm`, 既定 `0mm`） |
+| `8..9` | `int16` | `rear_offset_mm` | 後方水平 ToF 距離補正（`-100〜+100mm`, 既定 `0mm`） |
 
 ### 3-3. ESP32 側安全機能（＋ iPhone 側コマンドリース連携）
 1. **500ms BLE ウォッチドッグ ＋ iPhone 側 350ms コマンドリース**:
